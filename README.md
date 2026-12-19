@@ -2,7 +2,7 @@
 
 基于 Java / Spring Boot 3 的 AI 助手平台。后台服务提供一份 OpenAPI 文档，接口即可注册为大模型工具；Agent 运行时在越权拦截、敏感确认和上下文裁剪的约束下调用这些工具完成业务操作，推理过程通过 SSE 实时推送。
 
-平台的定位是员工的统一入口：登录和对话由平台自己完成，业务系统不做 AI 改造。它不是供其他前端直接复用的 AI 中间件，身份接入与用户映射尚未实现。当前只覆盖静态服务凭证与全量契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
+当前形态是自带控制台的单企业入口：登录和对话由平台自己完成，业务系统不做 AI 改造；面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——飞书机器人、业务系统页面等都可以作为调用方，但身份联邦与用户映射尚未实现，所以当下不能当作通用中间件直接复用。当前只覆盖静态服务凭证与全量契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
 
 ## 架构
 
@@ -44,7 +44,7 @@ cp .env.example .env
 #    JWT_SECRET 必填（至少 32 字节）：openssl rand -base64 48
 #    需要知识库检索时再填 EMBEDDING_API_KEY；留空则知识库模块不装配，其余功能不受影响
 
-# 2. 起 MySQL(3307) + pgvector(5433) + 应用(8000)
+# 2. 起 PostgreSQL(5433，业务库 + 知识库同实例两库) + 应用(8000)
 docker compose up -d --build
 
 # 3. 浏览器打开 http://localhost:8000/ 开始对话
@@ -85,7 +85,7 @@ Actuator（`health` / `prometheus`）在独立管理端口 8081，不与业务�
 
 | 指标 | 数值 | 方法 |
 |---|---|---|
-| SSE 并发长连接 | 40 并发 200/200，P50 1.03s / P95 1.32s / P99 1.35s（分位差 <330ms，无线程饥饿） | 并发压测，每请求含：MySQL 会话落库 + 进程内工具层查询 + 上游调用与错误事件回传 |
+| SSE 并发长连接 | 40 并发 200/200，P50 1.03s / P95 1.32s / P99 1.35s（分位差 <330ms，无线程饥饿） | 并发压测，每请求含：数据库会话落库 + 进程内工具层查询 + 上游调用与错误事件回传 |
 | Token 裁剪收益 | 30 轮长会话总 Token 降 31.8%（166,656 → 113,716）；单次调用 prompt 末轮降 78.6%（7860 → 1684）；代价是裁剪导致遗忘、多出 20 次重查（阈值需按场景调优，见决策 03） | 开/关裁剪 A/B 实测（qwen-turbo，usage 全量记录） |
 | 敏感操作确认 | confirm_request → 人工授权 → 执行 → CANCELLED 全链路实测 | LLM 驱动 cancel 工具的真实会话 |
 
@@ -93,7 +93,7 @@ Actuator（`health` / `prometheus`）在独立管理端口 8081，不与业务�
 
 ## 技术栈
 
-Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-Plus · MySQL 8.4 · SSE · WireMock · Docker Compose
+Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-Plus · PostgreSQL 16（pgvector）· SSE · WireMock · Docker Compose
 
 ## 测试
 

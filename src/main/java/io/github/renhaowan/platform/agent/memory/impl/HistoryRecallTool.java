@@ -96,15 +96,16 @@ public class HistoryRecallTool {
         limit = Math.max(1, Math.min(MAX_LIMIT, limit));
         try {
             List<Hit> hits = new ArrayList<>();
+            // PostgreSQL 的 LIKE 区分大小写，用 ILIKE 保持与 MySQL 时代一致的检索体验
             for (ChatMessage m : chatMessageMapper.selectList(new QueryWrapper<ChatMessage>()
-                    .eq("session_key", sessionKey).like("content", keyword)
+                    .eq("session_key", sessionKey).apply("content ILIKE {0}", "%" + keyword + "%")
                     .orderByAsc("id").last("LIMIT " + limit))) {
                 String label = "[消息 #" + m.getId() + "][" + m.getRole()
                         + (m.getToolName() == null ? "" : " → " + m.getToolName()) + "]";
                 hits.add(new Hit(m.getCreatedAt(), label + " " + snippet(m.getContent())));
             }
             for (Checkpoint c : checkpointMapper.selectList(new QueryWrapper<Checkpoint>()
-                    .eq("session_key", sessionKey).like("summary", keyword)
+                    .eq("session_key", sessionKey).apply("summary ILIKE {0}", "%" + keyword + "%")
                     .orderByAsc("id").last("LIMIT " + limit))) {
                 hits.add(new Hit(c.getCreatedAt(),
                         "[里程碑 #" + c.getId() + "][" + TIME_FMT.format(c.getCreatedAt()) + "] " + snippet(c.getSummary())));

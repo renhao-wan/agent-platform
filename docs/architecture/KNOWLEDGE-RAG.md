@@ -171,7 +171,7 @@ Spring AI 接入的坑：OpenAI 自动配置只认一个 `base-url`，chat 已�
 
 | 候选 | 优点 | 不选的理由 |
 |---|---|---|
-| MySQL JSON 列 + 内存余弦 | 不新增组件 | 全量加载后计算，权限过滤只能在算完之后做；无索引；规模上百块即开始难堪。本质是自己写半个向量库 |
+| JSON 列 + 内存余弦 | 不新增组件 | 全量加载后计算，权限过滤只能在算完之后做；无索引；规模上百块即开始难堪。本质是自己写半个向量库 |
 | Qdrant / Milvus | 专业、性能强 | 多一个需要运维的组件；本项目数据量远未到需要它的程度；且元数据过滤要另学一套语法 |
 | PostgreSQL + pgvector | 一个容器；相似度与元数据过滤在同一条 SQL；HNSW 成熟 | 需要额外一个 DataSource |
 
@@ -189,7 +189,7 @@ LIMIT 4;                                                  -- top-k
 
 索引与参数：HNSW（建索引慢、查询快、无需预训练），`m = 16`、`ef_construction = 64`，查询时 `hnsw.ef_search = 40`。这是 pgvector 的常规起点，语料规模下无需调优。
 
-部署：`pgvector/pgvector:pg16` 容器，端口 5433，独立于 MySQL（3307）。业务数据在 MySQL，知识向量在 Postgres，两类数据生命周期与访问模式不同，不强行合并。
+部署：`pgvector/pgvector:pg16` 容器，端口 5433，同实例两个 library：业务库 agent_platform 与知识库 knowledge（端口 5433）。两类数据仍分属两个 database，知识库是可选增强，删掉数据卷可重建。
 
 ---
 

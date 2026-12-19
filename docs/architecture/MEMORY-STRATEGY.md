@@ -24,7 +24,7 @@
 
 1. 嵌入对象质量天然差。对话消息短、碎、上下文依赖："就订那个""按刚才的来"单独拿出来嵌入，向量里几乎没有可匹配的语义；指代（"那个"）必须结合前文才能消解。要让检索可用，就得先做会话级聚块或预摘要，而"怎么生成高质量摘要块"又回到决策 03 已经否掉的"每轮 LLM 摘要"（成本延迟双翻倍）。也就是说，RAG 在对话场景的第一步就依赖一个尚未解决的问题。
 
-2. 成本模型错位：写入时付费，读取时付费不了。RAG 为每条消息付一次嵌入调用和向量库写入，不管它将来是否会被再次需要，而历史里真正会被再次引用的只是少数关键结论（重查询实验里模型反复要的只是房间号、预订号这类事实）。工具调回把成本挪到读取侧：缺了才查，查的是现成的 MySQL，毫秒级，没有额外调用费。为 90% 以上不会再被引用的消息预付嵌入成本并不划算。
+2. 成本模型错位：写入时付费，读取时付费不了。RAG 为每条消息付一次嵌入调用和向量库写入，不管它将来是否会被再次需要，而历史里真正会被再次引用的只是少数关键结论（重查询实验里模型反复要的只是房间号、预订号这类事实）。工具调回把成本挪到读取侧：缺了才查，查的是现成的 PostgreSQL，毫秒级，没有额外调用费。为 90% 以上不会再被引用的消息预付嵌入成本并不划算。
 
 3. 基础设施与评估负担不成比例。RAG 要引入嵌入模型接入、向量库选型与运维、切块策略、top-k 调参，还要一套检索质量评估，否则调不了参，等于新增一个子系统。工具调回用的是已经在生产路径上的 chat_message、checkpoint 两张表和一个内部工具类。当前规模是单会话 8 步 ReAct 上限、30 轮长会话已是压测级负载、6000 token 阈值下 30 轮才触发一次裁剪，这个数据量级撑不起一条向量检索链路的成本。
 
@@ -66,7 +66,7 @@
 工具契约（名称 `recallHistory`、参数 `keyword/limit`、调用方式）与数据层（chat_message 全量落库）都已经固定，未来升级只换 `HistoryRecallTool.execute()` 内部实现：
 
 ```
-LIKE（现状） → MySQL 全文索引（仍零新增依赖） → 嵌入 + 向量检索（届时才引入向量库）
+ILIKE（现状） → PostgreSQL 全文索引（仍零新增依赖） → 嵌入 + 向量检索（届时才引入向量库）
 ```
 
 每一步都是上一段的直接替换，调用方与模型侧零改动。这个决策的核心不是拒绝 RAG，而是把 RAG 推迟到数据规模证明它必要的时刻，并用工具抽象把迁移成本隔离在一个类里。
@@ -92,10 +92,10 @@ LIKE（现状） → MySQL 全文索引（仍零新增依赖） → 嵌入 + 向
 
 ### 8.2 表结构
 
-MySQL 侧只放任务与水位线；向量放 Postgres，与知识库共用同一个 pgvector 实例和私有连接池（不注册为 `DataSource` bean，否则 MyBatis 的单候选条件会失效）。
+业务库只放任务与水位线；向量放 knowledge 库，与知识库共用同一个 PostgreSQL 实例和私有连接池（不注册为 `DataSource` bean，否则 MyBatis 的单候选条件会失效）。
 
 ```sql
--- MySQL：索引任务，与 knowledge_index_job 同模式
+-- PostgreSQL：索引任务，与 knowledge_index_job 同模式
 CREATE TABLE memory_index_job (
     id              BIGINT AUTO_INCREMENT PRIMARY KEY,
     session_key     CHAR(36)     NOT NULL,
@@ -110,7 +110,7 @@ CREATE TABLE memory_index_job (
     KEY idx_memory_job_status (status, id)
 );
 
--- MySQL：已索引到哪条消息
+-- PostgreSQL：已索引到哪条消息
 CREATE TABLE session_memory_cursor (
     session_key              CHAR(36) NOT NULL PRIMARY KEY,
     indexed_until_message_id BIGINT   NOT NULL,
@@ -162,7 +162,7 @@ CREATE INDEX idx_memory_chunk_embedding
 ### 8.5 异步执行与重试
 
 - 对话路径只入队，不等待 embedding。裁剪本身已是同步开销，不能再叠加一次外部调用。
-- 独立线程池或定时扫描领取 PENDING：MySQL 8 用 `SELECT ... FOR UPDATE SKIP LOCKED`，一次取一批。
+- 独立线程池或定时扫描领取 PENDING：PostgreSQL 用 `SELECT ... FOR UPDATE SKIP LOCKED`，一次取一批。
 - 批量嵌入，减少请求次数。
 - 重试：指数退避，最多 3 次；4xx（鉴权、配额、参数）不重试，重试不会让它成功，只会放大故障时间。
 - `RUNNING` 超时（如 10 分钟）按 `updated_at` 回收为 `FAILED` 或重新 `PENDING`，避免进程崩溃后任务永久卡住。
@@ -220,7 +220,7 @@ CREATE INDEX idx_memory_chunk_embedding
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
-| 1 | MySQL `FULLTEXT` + `ngram` 替换 LIKE | 中文分词生效，工具契约不变，单测覆盖空结果与降级 |
+| 1 | PostgreSQL 全文索引 替换 LIKE | 中文分词生效，工具契约不变，单测覆盖空结果与降级 |
 | 2 | 片段向量化最小闭环：表、任务、cursor、双通道 | 水位线不漏不重、失败可续跑、会话隔离、embedding 故障退化为关键词 |
 | 3 | 评估与调优 | 固定评估集可复跑，Recall@5 不低于关键词基线 |
 | 4 | 清理与多实例互斥 | 删会话级联删除；并发领取不重复处理 |

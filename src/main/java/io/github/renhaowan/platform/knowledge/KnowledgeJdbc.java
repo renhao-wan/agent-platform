@@ -4,10 +4,10 @@ import com.zaxxer.hikari.HikariDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * 知识库专用连接（Postgres）。
- * <p>不作为 {@code DataSource} bean 暴露：业务数据在 MySQL、知识向量在 Postgres，
- * 把第二个 DataSource 注册进容器会让 MyBatis 的 {@code @ConditionalOnSingleCandidate} 失去唯一候选，
- * 反而威胁现有数据源装配。这里用私有包装持有连接池，容器销毁时关闭。
+ * 知识库专用连接（PostgreSQL）。
+ * <p>不作为 {@code DataSource} bean 暴露：业务库 agent_platform 与知识库 knowledge 虽是同一 PG 实例，
+ * 仍是两个 database；把第二个 DataSource 注册进容器会让 MyBatis 的 {@code @ConditionalOnSingleCandidate}
+ * 失去唯一候选，反而威胁现有数据源装配。这里用私有包装持有连接池，容器销毁时关闭。
  */
 public class KnowledgeJdbc implements AutoCloseable {
 

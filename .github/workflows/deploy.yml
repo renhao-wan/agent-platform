@@ -65,9 +65,11 @@ jobs:
 
           # 服务器只保留运行所需文件，不 clone 平台仓库；.env 由人工维护，不覆盖
           ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" \
-            "mkdir -p /opt/idtp/agent-platform/deploy /opt/idtp/agent-platform/knowledge"
+            "mkdir -p /opt/idtp/agent-platform/deploy /opt/idtp/agent-platform/knowledge /opt/idtp/agent-platform/docker/postgres-init"
           rsync -az --delete -e "ssh $SSH_OPTS" knowledge/ \
             "$SSH_USER@$SSH_HOST:/opt/idtp/agent-platform/knowledge/"
+          rsync -az --delete -e "ssh $SSH_OPTS" docker/postgres-init/ \
+            "$SSH_USER@$SSH_HOST:/opt/idtp/agent-platform/docker/postgres-init/"
           rsync -az -e "ssh $SSH_OPTS" docker-compose.yml \
             "$SSH_USER@$SSH_HOST:/opt/idtp/agent-platform/"
           rsync -az -e "ssh $SSH_OPTS" deploy/Caddyfile \

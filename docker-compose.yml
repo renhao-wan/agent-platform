@@ -1,26 +1,10 @@
-# 平台自带的运行编排：MySQL + pgvector + agent-platform
+# 平台自带的运行编排：PostgreSQL（业务库 + 知识向量，同实例两库）+ agent-platform
 # 用法：docker compose up -d --build
-#   本地 IDE 跑应用时只需中间件：docker compose up -d mysql pgvector
+#   本地 IDE 跑应用时只需中间件：docker compose up -d pgvector
 # 应用镜像由本目录 Dockerfile 多阶段构建（自带 jar），无需宿主机先 mvn package
 services:
-  mysql:
-    # 显式定名，否则默认是 <目录名>-<服务名>-<序号>（这里会叠成 agent-platform-mysql-1）
-    container_name: agent-platform-mysql
-    image: mysql:8.4
-    environment:
-      MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: agent_platform
-    ports:
-      - "${MYSQL_PORT_BINDING:-3307:3306}"
-    volumes:
-      - mysql-data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-uroot", "-proot"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-
-  # 知识库向量存储。业务数据在 MySQL，向量在 Postgres，两边互不迁移（docs/architecture/KNOWLEDGE-RAG.md §6）
+  # PostgreSQL（pgvector 镜像）：business 库 agent_platform + 知识库 knowledge。
+  # 第二个库由 docker/postgres-init 在空数据卷首次启动时创建（docker-entrypoint-initdb.d）。
   pgvector:
     container_name: agent-platform-pgvector
     image: pgvector/pgvector:pg16
@@ -29,9 +13,10 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - "${PGVECTOR_PORT_BINDING:-5433:5432}"
+      - "${PG_PORT_BINDING:-5433:5432}"
     volumes:
       - pgvector-data:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d knowledge"]
       interval: 5s
@@ -52,7 +37,9 @@ services:
       # 制度文档挂载在镜像外：改文档后重启容器或调用 reindex 即生效，不必重建镜像
       - ./knowledge:/app/knowledge:ro
     environment:
-      SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/agent_platform?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://pgvector:5432/agent_platform"
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
       # 从本目录 .env 读（已 gitignore）；照 .env.example 复制一份
       LLM_API_KEY: ${LLM_API_KEY:-missing-key}
       LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
@@ -71,8 +58,6 @@ services:
       # 业务系统跑在隔壁 business-systems 栈里，与本栈不在一个 docker 网络，故经宿主机发布端口访问
       GATEWAY_BACKEND_HOST: host.docker.internal
     depends_on:
-      mysql:
-        condition: service_healthy
       pgvector:
         condition: service_healthy
 
@@ -98,7 +83,6 @@ services:
       - agent-platform
 
 volumes:
-  mysql-data:
   pgvector-data:
   caddy-data:
   caddy-config:

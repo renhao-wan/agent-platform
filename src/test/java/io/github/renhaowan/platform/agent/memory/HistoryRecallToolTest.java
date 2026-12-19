@@ -116,6 +116,24 @@ class HistoryRecallToolTest {
     }
 
     @Test
+    void keywordSearchUsesCaseInsensitiveIlikeForPostgres() {
+        when(chatMessageMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of());
+        when(checkpointMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of());
+
+        tool().execute("s1", "{\"keyword\":\"b305\"}");
+
+        org.mockito.ArgumentCaptor<QueryWrapper> msgCaptor =
+                org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        org.mockito.ArgumentCaptor<QueryWrapper> cpCaptor =
+                org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        org.mockito.Mockito.verify(chatMessageMapper).selectList(msgCaptor.capture());
+        org.mockito.Mockito.verify(checkpointMapper).selectList(cpCaptor.capture());
+        // PostgreSQL 的 LIKE 区分大小写，必须用 ILIKE 才能保持不区分大小写的检索
+        assertThat(msgCaptor.getValue().getSqlSegment()).contains("ILIKE");
+        assertThat(cpCaptor.getValue().getSqlSegment()).contains("ILIKE");
+    }
+
+    @Test
     void mapperFailureDegradesToSoftHint() {
         when(chatMessageMapper.selectList(any(QueryWrapper.class))).thenThrow(new RuntimeException("db down"));
 

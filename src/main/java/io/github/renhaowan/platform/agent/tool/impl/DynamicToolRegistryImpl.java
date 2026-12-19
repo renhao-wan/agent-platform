@@ -50,7 +50,7 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
 
     /**
      * 重拉清单并整体替换该桶（先构建后切换，失败保留旧数据——查库失败不影响在跑对话）。
-     * <p>故障形态提示：工具清单来自数据库，MySQL 不可用时首次刷新会拿到空桶，
+     * <p>故障形态提示：工具清单来自数据库，PostgreSQL 不可用时首次刷新会拿到空桶，
      * 表现为"模型看不到任何工具"，而非报错。
      */
     private synchronized Bucket refresh() {

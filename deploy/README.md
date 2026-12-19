@@ -48,8 +48,9 @@ DEMO_DOMAIN=                        # 没有域名就留空，Caddy 用 :80
 BASIC_AUTH_USER=demo
 BASIC_AUTH_HASH='$2a$14$...'        # 单引号！bcrypt 里的 $ 会被 compose 当作变量插值
 APP_PORT_BINDING=127.0.0.1:8000:8000
-MYSQL_PORT_BINDING=127.0.0.1:3307:3306
-PGVECTOR_PORT_BINDING=127.0.0.1:5433:5432
+PG_PORT_BINDING=127.0.0.1:5433:5432
+# DB_USERNAME=postgres                # 默认 postgres
+# DB_PASSWORD=postgres                # 生产务必改强密码，并同步修改上面的 PostgreSQL 密码
 ```
 
 生成 Basic Auth 哈希：
@@ -90,7 +91,7 @@ ssh-keygen -t ed25519 -C "github-actions-idtp" -f ~/.ssh/idtp_deploy -N ""
 先部署业务系统，再部署平台（平台启动时拉三个系统的契约，业务系统不在会等到下一轮对账）：
 
 1. `business-systems` 推 `main`：测试 → 构建 booking 镜像 → 同步 stub 目录与 compose → 拉镜像启动。
-2. `agent-platform` 推 `main`：测试 → 构建平台镜像 → 同步 compose/Caddyfile/knowledge → 拉镜像启动 → 探活。
+2. `agent-platform` 推 `main`：测试 → 构建平台镜像 → 同步 compose/Caddyfile/knowledge/postgres-init → 拉镜像启动 → 探活。
 
 打开 `http://服务器IP/`（或域名）应弹出 Basic Auth；登录后发一句话，SSE 事件应逐条出现，而不是等回答结束一次性刷出。入口有问题时看 `docker compose --profile prod logs caddy`。
 
@@ -108,7 +109,9 @@ cd /opt/idtp/business-systems
 BOOKING_IMAGE=ghcr.io/<owner>/business-systems/meeting-booking:<上一个 sha> docker compose up -d
 ```
 
-- 备份（演示环境可加 cron）：`docker exec agent-platform-mysql mysqldump -uroot -proot agent_platform | gzip > backup.sql.gz`
+- 备份（演示环境可加 cron）：
+  `docker exec agent-platform-pgvector pg_dump -U postgres agent_platform | gzip > backup-agent-platform.sql.gz`
+  `docker exec agent-platform-pgvector pg_dump -U postgres knowledge | gzip > backup-knowledge.sql.gz`
 
 ## 7. 首次部署后改密码
 
@@ -125,8 +128,8 @@ PY
 ```
 
 ```bash
-docker exec -i agent-platform-mysql mysql -uroot -proot agent_platform \
-  -e "UPDATE app_user SET password_hash='<上面的输出>' WHERE username='admin';"
+docker exec -i agent-platform-pgvector psql -U postgres -d agent_platform \
+  -c "UPDATE app_user SET password_hash='<上面的输出>' WHERE username='admin';"
 ```
 
 ## 8. 边界
