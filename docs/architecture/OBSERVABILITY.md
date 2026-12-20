@@ -23,7 +23,7 @@
 | 飞书转发器 | agent-platform-alert-forwarder | `127.0.0.1:9095`（`/healthz`） | Alertmanager webhook → 飞书自定义机器人（关键词 / 签名） |
 | Loki | agent-platform-loki | `127.0.0.1:3100` | 日志存储（7 天保留） |
 | Promtail | agent-platform-promtail | 无暴露端口 | 经只读 Docker socket 采集全部容器 stdout/stderr |
-| Grafana | agent-platform-grafana | `127.0.0.1:3000`（默认 admin/admin） | 预置数据源与「agent-platform 总览」看板 |
+| Grafana | agent-platform-grafana | `127.0.0.1:3000`（账号 admin，密码为必填的 `GRAFANA_ADMIN_PASSWORD`） | 预置数据源与「agent-platform 总览」看板 |
 
 ## 3. 启动与访问
 
@@ -31,21 +31,25 @@
 # 只起平台 + PostgreSQL（默认）
 docker compose up -d --build
 
-# 同时起可观测性组件
+# 同时起可观测性组件（GRAFANA_ADMIN_PASSWORD 必填，compose 缺失即报错）
 docker compose --profile monitoring up -d --build
 
 # 只停 Grafana 省内存（4G 紧张时），其余监控继续工作
 docker compose stop grafana
 ```
 
-`.env` 里配置飞书告警（照 `.env.example`）：
+> 发布 workflow 默认只启 `--profile prod`（平台 + Caddy），不会自动拉起监控，也不会把监控容器当孤儿删除；因此手动停掉的 Grafana 在下次发布后仍保持停止。需要监控时在服务器手动执行一次 `docker compose --profile monitoring up -d --no-build`。
+>
+> 注意：Docker Compose 在按 profile 过滤之前会解析全部服务，所以 `GRAFANA_ADMIN_PASSWORD` 的 `:?` 校验对**任何** compose 命令都生效——即使不启用 monitoring profile，`.env` 也必须设置这一项（否则 `docker compose up -d`、`--profile prod` 发布都会直接报错）。
+
+`.env` 里配置飞书告警与 Grafana 密码（照 `.env.example`）：
 
 ```dotenv
 FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/xxxx
 # 机器人安全设置：开了「签名校验」填 SECRET；开了「自定义关键词」填 KEYWORD
 FEISHU_WEBHOOK_SECRET=
 FEISHU_WEBHOOK_KEYWORD=告警
-# Grafana 管理员密码（默认 admin/admin，上线务必改）
+# 必填（compose 解析全部服务时用 :? 校验，缺失或为空直接报错；即使暂不启用监控也要设置）
 GRAFANA_ADMIN_PASSWORD=改成强密码
 ```
 
@@ -113,7 +117,7 @@ docker exec agent-platform-pgvector psql -U postgres -d agent_platform \
 | `knowledge.embedding.calls` → `knowledge_embedding_calls_total` | Counter | `model`, `result` | embedding 调用成功 / 失败（索引与检索共用） |
 | `knowledge.embedding.duration` → `knowledge_embedding_duration_seconds_*` | Timer | `model`, `result` | embedding 调用耗时 |
 
-> P95 告警依赖 `_bucket`：`application.yml` 的 `management.metrics.distribution.percentiles-histogram` 已为上述 Timer 与 `http.server.requests` 开启；新增参与 P95 的 Timer 时要同步加进去。
+> P95 告警依赖 `_bucket`：`application.yml` 的 `management.metrics.distribution.percentiles-histogram` 已为上述 Timer 与 `http.server.requests` 开启；新增参与 P95 的 Timer 时要同步加进去。Micrometer 默认桶上限约 30s，`maximum-expected-value` 已把 `platform.llm.duration` 放宽到 120s、`platform.chat.duration` 放宽到 300s，避免长耗时样本落进 `+Inf` 造成 P95 低报；新增长耗时 Timer 时同样要按超时上限设置。
 
 ## 6. 告警规则
 
@@ -157,7 +161,8 @@ docker compose logs --tail=50 agent-platform-alert-forwarder
 
 ## 8. 资源与边界
 
-- 监控组件只在 `monitoring` profile 启动；内存粗算（ROADMAP 阶段 3）：Prometheus 200–300M、Loki 200–300M、Promtail ~50M、Alertmanager ~50M、转发器 ~30M、Grafana 200–300M，全开约 0.7–1.1G；4G 紧张时 `docker compose stop grafana` 用命令行兜底。
+- 监控组件只在 `monitoring` profile 启动，且不在发布 workflow 的默认启动范围内（`--profile prod` 只启平台 + Caddy）；内存粗算（ROADMAP 阶段 3）：Prometheus 200–300M、Loki 200–300M、Promtail ~50M、Alertmanager ~50M、转发器 ~30M、Grafana 200–300M，全开约 0.7–1.1G；compose 已设 `mem_limit` 防失控（Prometheus 300m、Loki 300m、Grafana 300m、Promtail 128m、Alertmanager 100m、转发器 64m），4G 紧张时 `docker compose stop grafana` 用命令行兜底。
 - 日志保留 7 天（Loki compactor）；Prometheus TSDB 保留 15 天（compose 启动参数）。
+- **Promtail 挂载 Docker socket 的安全面**：`/var/run/docker.sock:ro` 的 `:ro` 对 Unix socket 并不真正限制写操作，挂上它等同于把宿主机 Docker API 权限交给该容器（可创建/停止容器、挂载宿主机目录）。这是单机自管部署下为免额外组件的已知取舍；不要把该 socket 暴露给不可信容器，对多租户/生产环境建议换成只读代理（如 docker-socket-proxy）或改用容器运行时日志文件采集。
 - **不上** Jaeger/Tempo/SkyWalking（无分布式链路追踪）、ELK（内存带不动）；出站 traceId 只覆盖到平台调用业务系统的边界，不要求业务后台配合或改代码。
-- 监控端口全部只绑 `127.0.0.1`，经 SSH 隧道访问；生产必须修改 Grafana 默认密码。
+- 监控端口全部只绑 `127.0.0.1`，经 SSH 隧道访问；Grafana 管理员密码在 compose 中为必填（`GRAFANA_ADMIN_PASSWORD`，缺失直接报错，不再提供 admin/admin 默认值），生产仍应设置强密码并定期更换。

@@ -235,7 +235,7 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "JVM 堆内存使用",
+      "title": "JVM 堆内存使用（max 取 Old Gen 池上限，G1 下其它池为 -1）",
       "gridPos": { "h": 8, "w": 8, "x": 8, "y": 24 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -248,8 +248,8 @@
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(jvm_memory_max_bytes{area=\"heap\"})",
-          "legendFormat": "heap max"
+          "expr": "sum(jvm_memory_max_bytes{area=\"heap\",id=~\".*Old.*\"})",
+          "legendFormat": "heap old max（≈ -Xmx）"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },

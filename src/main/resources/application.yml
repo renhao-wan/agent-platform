@@ -6,7 +6,7 @@ server:
 logging:
   pattern:
     # 每行带上请求 traceId（[   ] 为空表示后台线程/启动日志，不在某个请求上下文里）；
-    # Probe 参见 TraceIdFilter / TraceContext。日志采集（Promtail/Loki）与 grep 都按这个格式找。
+    # 参见 TraceIdFilter / TraceContext。日志采集（Promtail/Loki）与 grep 都按这个格式找。
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%X{traceId:-}] [%t] %-40.40logger{39} : %m%n"
 
 spring:
@@ -170,6 +170,11 @@ management:
         "[platform.contract.sync.duration]": true
         "[knowledge.search.duration]": true
         "[knowledge.embedding.duration]": true
+      # 直方图桶默认上限约 30s；LLM 单次读超时 120s、对话含 300s 确认等待与多轮模型调用，
+      # 不放宽上限会让长耗时样本全部落进 +Inf，P95 低报/卡在上限附近。
+      maximum-expected-value:
+        "[platform.llm.duration]": 120s
+        "[platform.chat.duration]": 300s
   endpoints:
     web:
       exposure:

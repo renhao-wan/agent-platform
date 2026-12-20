@@ -45,6 +45,7 @@ cp .env.example .env
 #    编辑 .env，填入 LLM_API_KEY（供应商与模型名见 LLM_BASE_URL / LLM_MODEL）
 #    JWT_SECRET 必填（至少 32 字节）：openssl rand -base64 48
 #    需要知识库检索时再填 EMBEDDING_API_KEY；留空则知识库模块不装配，其余功能不受影响
+#    GRAFANA_ADMIN_PASSWORD 必填（compose 会校验全部服务，即使暂不启用监控）：用作 Grafana 管理员 admin 的密码
 
 # 2. 起 PostgreSQL(5433，业务库 + 知识库同实例两库) + 应用(8000)
 docker compose up -d --build
@@ -52,8 +53,9 @@ docker compose up -d --build
 # 3. 浏览器打开 http://localhost:8000/ 开始对话
 
 # 4. 可选：同时起可观测性组件（Prometheus / Alertmanager / 飞书转发器 / Loki / Promtail / Grafana）
+#    使用 .env 中已设置的 GRAFANA_ADMIN_PASSWORD 作为 Grafana 管理员密码
 docker compose --profile monitoring up -d --build
-# Grafana: http://127.0.0.1:3000（默认 admin/admin，仅本机回环；上线改密码）
+# Grafana: http://127.0.0.1:3000（账号 admin / 你设置的密码，仅本机回环）
 # 飞书告警需在 .env 配 FEISHU_WEBHOOK_URL（及关键词/签名），详见 docs/architecture/OBSERVABILITY.md
 ```
 

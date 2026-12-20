@@ -51,11 +51,11 @@ APP_PORT_BINDING=127.0.0.1:8000:8000
 PG_PORT_BINDING=127.0.0.1:5433:5432
 # DB_USERNAME=postgres                # 默认 postgres
 # DB_PASSWORD=postgres                # 生产务必改强密码，并同步修改上面的 PostgreSQL 密码
-# 可观测性（可选，--profile monitoring）：飞书自定义机器人 webhook 与 Grafana 密码
+# 可观测性：飞书自定义机器人 webhook 与 Grafana 管理员密码（webhook 仅在启用 monitoring 时用到）
 # FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/...
 # FEISHU_WEBHOOK_SECRET=
 # FEISHU_WEBHOOK_KEYWORD=告警
-# GRAFANA_ADMIN_PASSWORD=改成强密码
+GRAFANA_ADMIN_PASSWORD=改成强密码    # 必填：compose 解析全部服务时校验，只启 --profile prod 也必须设置
 ```
 
 生成 Basic Auth 哈希：
@@ -157,16 +157,15 @@ docker exec -i agent-platform-pgvector psql -U postgres -d agent_platform \
 
 ## 10. 可观测性（可选，monitoring profile）
 
-监控组件默认不启动；启用时在服务器多传一次 profile 即可（配置目录 `monitoring/` 已随 workflow 同步）：
-
-镜像与 `monitoring/` 配置随 workflow 同步；workflow 的启动命令已带 `--profile prod --profile monitoring`，部署时一并拉起观测组件（`--remove-orphans` 不会误删它们）。手动运维：
+监控组件默认不启动，发布 workflow 只启 `--profile prod`（平台 + Caddy）；`monitoring/` 配置随 workflow 同步，需要监控时在服务器手动启用一次。之后日常发布不会把监控容器当孤儿删除，也不会把你手动停掉的 Grafana 重新拉起：
 
 ```bash
 cd /opt/idtp/agent-platform
 docker compose --profile monitoring up -d --no-build
 ```
 
-- 需要先在 `.env` 填 `FEISHU_WEBHOOK_URL`（以及机器人开了签名/关键词校验时的 SECRET / KEYWORD）与 `GRAFANA_ADMIN_PASSWORD`。
+- `GRAFANA_ADMIN_PASSWORD` 在 `.env` 中必填：compose 解析全部服务时用 `:?` 校验，缺失或为空会直接让**任何** compose 命令报错（包括只启 `--profile prod` 的发布），所以不要等首次启用监控才设置；Grafana 不再有默认 admin/admin 密码。飞书告警还需 `FEISHU_WEBHOOK_URL`（以及机器人开了签名/关键词校验时的 SECRET / KEYWORD），未配 webhook 时转发器日志提示未配置并丢弃告警。
+- 监控容器已设内存上限：Prometheus 300m、Loki 300m、Grafana 300m、Promtail 128m、Alertmanager 100m、转发器 64m。
 - 所有监控端口（Grafana 3000、Prometheus 9090、Alertmanager 9093、转发器 9095、Loki 3100）以及平台 Actuator 8081 只绑服务器 `127.0.0.1`，经 SSH 隧道访问：`ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 8081:127.0.0.1:8081 user@server`。
-- 4G 内存紧张时 `docker compose stop grafana`，用 `curl 127.0.0.1:8081/actuator/prometheus`、`docker compose logs`、Loki HTTP API 兜底。
+- 4G 内存紧张时 `docker compose stop grafana`（后续发布不会自动拉起），用 `curl 127.0.0.1:8081/actuator/prometheus`、`docker compose logs`、Loki HTTP API 兜底。
 - 指标清单、告警规则与演练步骤见 [docs/architecture/OBSERVABILITY.md](../docs/architecture/OBSERVABILITY.md)；选型见 [决策 12](../docs/decisions/12-可观测性落地.md)。

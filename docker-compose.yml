@@ -84,6 +84,7 @@ services:
     image: prom/prometheus:v2.55.1
     restart: unless-stopped
     profiles: ["monitoring"]
+    mem_limit: 300m
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
@@ -101,6 +102,7 @@ services:
     image: prom/alertmanager:v0.27.0
     restart: unless-stopped
     profiles: ["monitoring"]
+    mem_limit: 100m
     command:
       - "--config.file=/etc/alertmanager/alertmanager.yml"
       - "--storage.path=/alertmanager"
@@ -118,6 +120,7 @@ services:
     image: python:3.12-alpine
     restart: unless-stopped
     profiles: ["monitoring"]
+    mem_limit: 64m
     command: ["python", "-u", "/app/forwarder.py"]
     environment:
       FEISHU_WEBHOOK_URL: ${FEISHU_WEBHOOK_URL:-}
@@ -140,6 +143,7 @@ services:
     image: grafana/loki:3.2.0
     restart: unless-stopped
     profiles: ["monitoring"]
+    mem_limit: 300m
     command: ["-config.file=/etc/loki/loki.yml"]
     volumes:
       - ./monitoring/loki/loki.yml:/etc/loki/loki.yml:ro
@@ -152,6 +156,7 @@ services:
     image: grafana/promtail:3.2.0
     restart: unless-stopped
     profiles: ["monitoring"]
+    mem_limit: 128m
     command: ["-config.file=/etc/promtail/config.yml"]
     volumes:
       - ./monitoring/promtail/promtail.yml:/etc/promtail/config.yml:ro
@@ -165,9 +170,11 @@ services:
     image: grafana/grafana:11.2.0
     restart: unless-stopped
     profiles: ["monitoring"]
+    mem_limit: 300m
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # 必填：缺失时 compose 直接报错，避免带着默认 admin/admin 跑起来
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"

@@ -81,8 +81,8 @@ jobs:
             set -e
             cd /opt/idtp/agent-platform
             export APP_IMAGE='$APP_IMAGE'
-            docker compose --profile prod --profile monitoring pull agent-platform
-            docker compose --profile prod --profile monitoring up -d --remove-orphans --no-build
+            docker compose --profile prod pull agent-platform
+            docker compose --profile prod up -d --remove-orphans --no-build
 
             for i in \$(seq 1 30); do
               if curl -fsS http://127.0.0.1:8000/ >/dev/null; then
