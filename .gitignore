@@ -20,12 +20,6 @@ logs/
 application-local.yml
 .env
 
-# TLS certificates and ACME challenge files (generated on server)
-deploy/certs/*
-!deploy/certs/.gitkeep
-deploy/acme-webroot/*
-!deploy/acme-webroot/.gitkeep
-
 # OS
 .DS_Store
 Thumbs.db
