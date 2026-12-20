@@ -93,6 +93,10 @@ public class ApiClientServiceImpl implements ApiClientService {
         if (client == null) {
             return false;
         }
+        // 控制台登录不查 api_client，停用 console 没有任何效果只会误导管理员
+        if (ApiClientService.CONSOLE_CLIENT_ID.equals(client.getClientId()) && !enabled) {
+            throw new IllegalArgumentException("console 是控制台默认调用方，不能停用");
+        }
         client.setEnabled(enabled ? ApiClient.STATUS_ENABLED : 0);
         client.setUpdatedAt(LocalDateTime.now());
         clientMapper.updateById(client);

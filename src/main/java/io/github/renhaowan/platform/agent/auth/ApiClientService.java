@@ -25,6 +25,7 @@ public interface ApiClientService {
 
     List<ClientView> list();
 
+    /** 启停调用方；客户端不存在返回 false，停用 {@code console} 抛 IllegalArgumentException。 */
     boolean setEnabled(String clientId, boolean enabled);
 
     record ClientView(String clientId, String name, boolean enabled, boolean secretConfigured,

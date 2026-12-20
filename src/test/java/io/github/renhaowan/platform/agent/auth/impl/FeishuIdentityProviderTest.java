@@ -3,6 +3,8 @@ package io.github.renhaowan.platform.agent.auth.impl;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
@@ -15,7 +17,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** 飞书身份提供方：OAuth code 换 open_id（WireMock 模拟飞书 Open API），配置缺失或上游出错一律不放行。 */
+/**
+ * 飞书身份提供方：OAuth code 先换 user_access_token，再带它调 user_info 取 open_id
+ * （WireMock 模拟飞书 Open API），配置缺失或上游出错一律不放行。
+ */
 class FeishuIdentityProviderTest {
 
     private WireMockServer feishu;
@@ -41,14 +46,17 @@ class FeishuIdentityProviderTest {
         return new ExchangeRequest("feishu", null, null, code, "feishu-app", "secret");
     }
 
+    private static com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder okJson(String body) {
+        return aResponse().withStatus(200).withHeader("Content-Type", "application/json").withBody(body);
+    }
+
     private void stubHappyPath() {
         feishu.stubFor(post(urlEqualTo("/open-apis/auth/v3/app_access_token/internal"))
-                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
-                        .withBody("{\"code\":0,\"app_access_token\":\"app-token\"}")));
+                .willReturn(okJson("{\"code\":0,\"app_access_token\":\"app-token\",\"expire\":7200}")));
         feishu.stubFor(post(urlEqualTo("/open-apis/authen/v1/oidc/access_token"))
-                .withHeader("Authorization", containing("Bearer app-token"))
-                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
-                        .withBody("{\"code\":0,\"data\":{\"open_id\":\"ou_resolved\"}}")));
+                .willReturn(okJson("{\"code\":0,\"data\":{\"access_token\":\"u-user-token\",\"expires_in\":7200}}")));
+        feishu.stubFor(get(urlEqualTo("/open-apis/authen/v1/user_info"))
+                .willReturn(okJson("{\"code\":0,\"msg\":\"success\",\"data\":{\"open_id\":\"ou_resolved\"}}")));
     }
 
     @Test
@@ -60,17 +68,60 @@ class FeishuIdentityProviderTest {
         feishu.verify(postRequestedFor(urlEqualTo("/open-apis/auth/v3/app_access_token/internal"))
                 .withRequestBody(equalToJson("{\"app_id\":\"app-id\",\"app_secret\":\"app-secret\"}")));
         feishu.verify(postRequestedFor(urlEqualTo("/open-apis/authen/v1/oidc/access_token"))
+                .withHeader("Authorization", containing("Bearer app-token"))
                 .withRequestBody(equalToJson("{\"grant_type\":\"authorization_code\",\"code\":\"auth-code-1\"}")));
+        feishu.verify(getRequestedFor(urlEqualTo("/open-apis/authen/v1/user_info"))
+                .withHeader("Authorization", containing("Bearer u-user-token")));
     }
 
     @Test
     void feishuErrorResponseIsRejected() {
         stubHappyPath();
         feishu.stubFor(post(urlEqualTo("/open-apis/authen/v1/oidc/access_token"))
-                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
-                        .withBody("{\"code\":20003,\"msg\":\"invalid code\"}")));
+                .willReturn(okJson("{\"code\":20003,\"msg\":\"invalid code\"}")));
 
         assertThat(provider().verify(request("expired-code"))).isEmpty();
+        feishu.verify(0, getRequestedFor(urlEqualTo("/open-apis/authen/v1/user_info")));
+    }
+
+    @Test
+    void missingUserAccessTokenIsRejectedWithoutQueryingUserInfo() {
+        stubHappyPath();
+        feishu.stubFor(post(urlEqualTo("/open-apis/authen/v1/oidc/access_token"))
+                .willReturn(okJson("{\"code\":0,\"data\":{}}")));
+
+        assertThat(provider().verify(request("auth-code-1"))).isEmpty();
+        feishu.verify(0, getRequestedFor(urlEqualTo("/open-apis/authen/v1/user_info")));
+    }
+
+    @Test
+    void userInfoErrorIsRejected() {
+        stubHappyPath();
+        feishu.stubFor(get(urlEqualTo("/open-apis/authen/v1/user_info"))
+                .willReturn(okJson("{\"code\":20005,\"msg\":\"invalid user_access_token\"}")));
+
+        assertThat(provider().verify(request("auth-code-1"))).isEmpty();
+    }
+
+    @Test
+    void missingOpenIdInUserInfoIsRejected() {
+        stubHappyPath();
+        feishu.stubFor(get(urlEqualTo("/open-apis/authen/v1/user_info"))
+                .willReturn(okJson("{\"code\":0,\"data\":{}}")));
+
+        assertThat(provider().verify(request("auth-code-1"))).isEmpty();
+    }
+
+    @Test
+    void appAccessTokenIsCachedBetweenVerifications() {
+        stubHappyPath();
+        FeishuIdentityProvider provider = provider();
+
+        assertThat(provider.verify(request("auth-code-1"))).contains("ou_resolved");
+        assertThat(provider.verify(request("auth-code-2"))).contains("ou_resolved");
+
+        feishu.verify(1, postRequestedFor(urlEqualTo("/open-apis/auth/v3/app_access_token/internal")));
+        feishu.verify(2, postRequestedFor(urlEqualTo("/open-apis/authen/v1/oidc/access_token")));
     }
 
     @Test

@@ -56,8 +56,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env (openssl rand -base64 48)}
       # 知识库：EMBEDDING_API_KEY 为空时整个模块不装配（平台仍可正常运行）
       KNOWLEDGE_DB_URL: "jdbc:postgresql://pgvector:5432/knowledge"
-      KNOWLEDGE_DB_USERNAME: postgres
-      KNOWLEDGE_DB_PASSWORD: postgres
+      KNOWLEDGE_DB_USERNAME: ${DB_USERNAME:-postgres}
+      KNOWLEDGE_DB_PASSWORD: ${DB_PASSWORD:-postgres}
       EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.siliconflow.cn}

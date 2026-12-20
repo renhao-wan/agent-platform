@@ -1,7 +1,6 @@
 package io.github.renhaowan.platform.agent.auth.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.renhaowan.platform.agent.auth.ExchangeRequest;
 import io.github.renhaowan.platform.agent.auth.IdentityProvider;
 import java.net.http.HttpClient;
@@ -20,6 +19,8 @@ import org.springframework.web.client.RestClient;
  * <p>
  * 信任模型：open_id 不由调用方直接传入，而是平台用 app_id/app_secret 换得应用凭证后向飞书
  * 验明 code 得到的，因此不可伪造。未配置 app_id/app_secret 时一律验签失败（不放行）。
+ * 流程：app_access_token（缓存到过期前）→ oidc/access_token 换 user_access_token →
+ * user_info 取 open_id（access_token 接口只返回 token 字段，不含用户信息）。
  * 长连接事件（阶段 4）由 SDK 验签后直接拿到 open_id，不必经过本交换路径。
  */
 @Slf4j
@@ -28,12 +29,18 @@ public class FeishuIdentityProvider implements IdentityProvider {
 
     public static final String PROVIDER = "feishu";
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final long DEFAULT_APP_TOKEN_TTL_SECONDS = 7200;
+    /** 提前 60 秒视为过期，避免边界上拿着即将失效的凭证去换码。 */
+    private static final long APP_TOKEN_EXPIRY_MARGIN_SECONDS = 60;
+
+    private record CachedAppToken(String token, long expiresAtMs) {
+    }
 
     private final RestClient restClient;
     private final String baseUrl;
     private final String appId;
     private final String appSecret;
+    private volatile CachedAppToken cachedAppToken;
 
     public FeishuIdentityProvider(
             @Value("${platform.auth.feishu.base-url:https://open.feishu.cn}") String baseUrl,
@@ -72,19 +79,35 @@ public class FeishuIdentityProvider implements IdentityProvider {
             if (appAccessToken == null) {
                 return Optional.empty();
             }
-            JsonNode userToken = restClient.post()
+            JsonNode tokenResponse = restClient.post()
                     .uri(baseUrl + "/open-apis/authen/v1/oidc/access_token")
                     .header("Authorization", "Bearer " + appAccessToken)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("grant_type", "authorization_code", "code", request.code().strip()))
                     .retrieve()
                     .body(JsonNode.class);
-            if (userToken == null || userToken.path("code").asInt(-1) != 0) {
-                log.warn("飞书授权码换取身份失败：code={}",
-                        userToken == null ? "null" : userToken.path("code").asText());
+            if (tokenResponse == null || tokenResponse.path("code").asInt(-1) != 0) {
+                log.warn("飞书授权码换取 user_access_token 失败：code={}",
+                        tokenResponse == null ? "null" : tokenResponse.path("code").asText());
                 return Optional.empty();
             }
-            String openId = userToken.path("data").path("open_id").asText("");
+            String userAccessToken = tokenResponse.path("data").path("access_token").asText("");
+            if (userAccessToken.isBlank()) {
+                log.warn("飞书授权码响应缺少 access_token");
+                return Optional.empty();
+            }
+            JsonNode userInfo = restClient.get()
+                    .uri(baseUrl + "/open-apis/authen/v1/user_info")
+                    .header("Authorization", "Bearer " + userAccessToken)
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .retrieve()
+                    .body(JsonNode.class);
+            if (userInfo == null || userInfo.path("code").asInt(-1) != 0) {
+                log.warn("飞书获取用户信息失败：code={}",
+                        userInfo == null ? "null" : userInfo.path("code").asText());
+                return Optional.empty();
+            }
+            String openId = userInfo.path("data").path("open_id").asText("");
             return openId.isBlank() ? Optional.empty() : Optional.of(openId);
         } catch (Exception e) {
             log.warn("飞书身份交换调用失败：{}", e.getMessage());
@@ -92,7 +115,12 @@ public class FeishuIdentityProvider implements IdentityProvider {
         }
     }
 
-    private String fetchAppAccessToken() throws Exception {
+    private synchronized String fetchAppAccessToken() throws Exception {
+        long now = System.currentTimeMillis();
+        CachedAppToken cached = cachedAppToken;
+        if (cached != null && now < cached.expiresAtMs()) {
+            return cached.token();
+        }
         JsonNode token = restClient.post()
                 .uri(baseUrl + "/open-apis/auth/v3/app_access_token/internal")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -108,6 +136,12 @@ public class FeishuIdentityProvider implements IdentityProvider {
         if (appToken.isBlank()) {
             appToken = token.path("tenant_access_token").asText("");
         }
-        return appToken.isBlank() ? null : appToken;
+        if (appToken.isBlank()) {
+            return null;
+        }
+        long ttlSeconds = token.path("expire").asLong(DEFAULT_APP_TOKEN_TTL_SECONDS);
+        long cacheSeconds = Math.max(0, ttlSeconds - APP_TOKEN_EXPIRY_MARGIN_SECONDS);
+        cachedAppToken = new CachedAppToken(appToken, now + cacheSeconds * 1000L);
+        return appToken;
     }
 }

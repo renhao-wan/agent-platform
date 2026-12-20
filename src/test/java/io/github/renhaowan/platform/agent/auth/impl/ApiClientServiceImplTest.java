@@ -3,6 +3,7 @@ package io.github.renhaowan.platform.agent.auth.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -72,6 +73,19 @@ class ApiClientServiceImplTest {
         console.setSecretHash(null);
         when(clientMapper.selectById("console")).thenReturn(console);
         assertThat(service().authenticate("console", "anything")).isFalse();
+    }
+
+    @Test
+    void consoleClientCannotBeDisabled() {
+        ApiClient console = new ApiClient();
+        console.setClientId(ApiClientService.CONSOLE_CLIENT_ID);
+        console.setEnabled(ApiClient.STATUS_ENABLED);
+        when(clientMapper.selectById("console")).thenReturn(console);
+
+        assertThatThrownBy(() -> service().setEnabled("console", false))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("console");
+        verify(clientMapper, never()).updateById(any(ApiClient.class));
     }
 
     @Test
