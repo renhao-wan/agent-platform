@@ -1,23 +1,16 @@
 name: build-platform
 
-# 后端路径变更（main 分支）自动测试并推送镜像；也可在 Actions 手动触发。
-# 部署由独立部署仓库 agent-platform-deploy 的 deploy workflow 手动触发并指定 platform_tag。
+# 只在发布 tag（v*）推送时构建并推送镜像，避免每次 main 提交都产生镜像。
+# 发版：git tag -a v0.5.0 -m "release v0.5.0" && git push origin v0.5.0
+# 部署由独立部署仓库 agent-platform-deploy 的 deploy workflow 手动触发，输入 platform_tag=<tag>。
 # 本仓库不持有服务器密钥，也不维护生产部署配置。
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "pom.xml"
-      - "Dockerfile"
-      - "knowledge/**"
-      - ".mvn/**"
-      - ".dockerignore"
-      - ".github/workflows/**"
+    tags:
+      - "v*"
 
 concurrency:
-  group: build-platform-${{ github.ref }}
+  group: build-platform-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -52,7 +45,6 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/agent-platform:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/agent-platform:latest
+            ghcr.io/${{ github.repository_owner }}/agent-platform:${{ github.ref_name }}
           cache-from: type=gha,scope=platform
           cache-to: type=gha,mode=max,scope=platform
