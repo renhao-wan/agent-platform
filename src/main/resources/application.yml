@@ -80,6 +80,12 @@ platform:
         url: http://${GATEWAY_BACKEND_HOST:localhost}:8092/v3/api-docs
         service-key-name: X-Service-Key
         service-key-value: ${STUB_SERVICE_KEY:stub-service-key}
+  # 入站身份联邦（决策 11）：飞书 OAuth code 换取 open_id 所需的 app 凭证（阶段 4 飞书门面用）
+  auth:
+    feishu:
+      base-url: ${FEISHU_OPEN_API_BASE_URL:https://open.feishu.cn}
+      app-id: ${FEISHU_APP_ID:}
+      app-secret: ${FEISHU_APP_SECRET:}
   agent:
     gateway-id: ${AGENT_GATEWAY_ID:gw1}
     max-steps: 8

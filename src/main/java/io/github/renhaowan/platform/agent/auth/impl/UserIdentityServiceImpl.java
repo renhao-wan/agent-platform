@@ -1,0 +1,103 @@
+package io.github.renhaowan.platform.agent.auth.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import io.github.renhaowan.platform.agent.auth.UserIdentityService;
+import io.github.renhaowan.platform.agent.auth.entity.AppUser;
+import io.github.renhaowan.platform.agent.auth.entity.UserIdentity;
+import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.UserIdentityMapper;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.regex.Pattern;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+public class UserIdentityServiceImpl implements UserIdentityService {
+
+    private static final Pattern PROVIDER_PATTERN = Pattern.compile("[a-z0-9_-]{1,32}");
+
+    private final UserIdentityMapper identityMapper;
+    private final AppUserMapper userMapper;
+
+    @Override
+    public Optional<Long> findUserId(String provider, String externalUserId) {
+        if (provider == null || provider.isBlank() || externalUserId == null || externalUserId.isBlank()) {
+            return Optional.empty();
+        }
+        UserIdentity row = identityMapper.selectOne(new QueryWrapper<UserIdentity>()
+                .eq("provider", provider).eq("external_user_id", externalUserId));
+        return row == null ? Optional.empty() : Optional.of(row.getUserId());
+    }
+
+    @Override
+    public List<IdentityView> list(String provider) {
+        QueryWrapper<UserIdentity> query = new QueryWrapper<UserIdentity>()
+                .orderByAsc("provider", "external_user_id");
+        if (provider != null && !provider.isBlank()) {
+            query.eq("provider", provider);
+        }
+        return identityMapper.selectList(query).stream().map(UserIdentityServiceImpl::view).toList();
+    }
+
+    @Override
+    public IdentityView bind(String provider, String externalUserId, Long userId) {
+        String prov = requireProvider(provider);
+        String external = requireExternal(externalUserId);
+        if (userId == null) {
+            throw new IllegalArgumentException("用户 id 不能为空");
+        }
+        AppUser user = userMapper.selectById(userId);
+        if (user == null) {
+            throw new IllegalArgumentException("平台用户不存在：" + userId);
+        }
+        UserIdentity existing = identityMapper.selectOne(new QueryWrapper<UserIdentity>()
+                .eq("provider", prov).eq("external_user_id", external));
+        LocalDateTime now = LocalDateTime.now();
+        if (existing != null) {
+            existing.setUserId(userId);
+            existing.setUpdatedAt(now);
+            identityMapper.updateById(existing);
+            return view(existing);
+        }
+        UserIdentity row = new UserIdentity();
+        row.setProvider(prov);
+        row.setExternalUserId(external);
+        row.setUserId(userId);
+        row.setUpdatedAt(now);
+        identityMapper.insert(row);
+        return view(row);
+    }
+
+    @Override
+    public boolean unbind(String provider, String externalUserId) {
+        if (provider == null || provider.isBlank() || externalUserId == null || externalUserId.isBlank()) {
+            return false;
+        }
+        return identityMapper.delete(new QueryWrapper<UserIdentity>()
+                .eq("provider", provider).eq("external_user_id", externalUserId)) > 0;
+    }
+
+    private static String requireProvider(String provider) {
+        String value = provider == null ? "" : provider.strip();
+        if (!PROVIDER_PATTERN.matcher(value).matches()) {
+            throw new IllegalArgumentException("provider 只允许小写字母、数字、下划线和连字符，最长 32");
+        }
+        return value;
+    }
+
+    private static String requireExternal(String externalUserId) {
+        String value = externalUserId == null ? "" : externalUserId.strip();
+        if (value.isEmpty() || value.length() > 128) {
+            throw new IllegalArgumentException("外部用户标识不能为空且不超过 128 字符");
+        }
+        return value;
+    }
+
+    private static IdentityView view(UserIdentity row) {
+        return new IdentityView(row.getId(), row.getProvider(), row.getExternalUserId(),
+                row.getUserId(), row.getUpdatedAt());
+    }
+}

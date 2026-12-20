@@ -16,10 +16,12 @@ public class TokenRecorderImpl implements TokenRecorder {
     private final LlmUsageMapper usageMapper;
 
     @Override
-    public void record(String sessionKey, String phase, String model, Integer promptTokens, Integer completionTokens) {
+    public void record(String sessionKey, String clientId, String phase, String model,
+                       Integer promptTokens, Integer completionTokens) {
         try {
             LlmUsage usage = new LlmUsage();
             usage.setSessionKey(sessionKey);
+            usage.setClientId(clientId == null || clientId.isBlank() ? "console" : clientId);
             usage.setPhase(phase);
             usage.setModel(model);
             usage.setPromptTokens(promptTokens == null ? 0 : promptTokens);

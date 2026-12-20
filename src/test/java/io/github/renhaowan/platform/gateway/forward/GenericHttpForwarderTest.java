@@ -188,7 +188,7 @@ class GenericHttpForwarderTest {
     }
 
     @Test
-    void onBehalfOfUserHeaderCarriesCallerId() {
+    void onBehalfOfUserHeaderCarriesExternalUserId() {
         AtomicReference<String> received = new AtomicReference<>();
         server.createContext("/whoami", exchange -> {
             received.set(exchange.getRequestHeaders().getFirst(GenericHttpForwarder.ON_BEHALF_OF_HEADER));
@@ -198,10 +198,11 @@ class GenericHttpForwarderTest {
             exchange.close();
         });
 
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/whoami"), null, 7L);
+        // external_user_id 是业务系统用户号（可以是工号这类字符串），不是平台数字 uid
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/whoami"), null, "emp-042");
 
         assertThat(result.success()).isTrue();
-        assertThat(received.get()).isEqualTo("7");
+        assertThat(received.get()).isEqualTo("emp-042");
     }
 
     @Test

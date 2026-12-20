@@ -16,6 +16,8 @@ public class LlmUsage {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String sessionKey;
+    /** 调用方标识（哪个入口发起） */
+    private String clientId;
     private String phase;
     private String model;
     private Integer promptTokens;

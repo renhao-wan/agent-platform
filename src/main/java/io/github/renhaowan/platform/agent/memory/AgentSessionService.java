@@ -19,11 +19,21 @@ public interface AgentSessionService {
     record UsageSummary(int promptTokens, int completionTokens, int totalTokens, int calls) {
     }
 
-    /** 创建会话并绑定归属用户（user_id 决定续聊时的归属校验）。 */
-    String createSession(Long userId);
+    /** 创建会话并绑定归属用户与调用方（user_id 决定续聊归属，client_id 隔离不同入口）。 */
+    String createSession(Long userId, String clientId);
 
-    /** 当前用户的会话，按创建时间倒序（最多 50 条）。 */
-    List<SessionSummary> listSessions(Long userId);
+    /** 当前用户在该调用方下的会话，按创建时间倒序（最多 50 条）。 */
+    List<SessionSummary> listSessions(Long userId, String clientId);
+
+    /** 管理端：按调用方查会话（跨用户，最多 200 条）。 */
+    List<ClientSessionView> listSessionsByClient(String clientId);
+
+    /** 管理端：按调用方汇总 LLM 用量。 */
+    UsageSummary usageOfClient(String clientId);
+
+    /** 管理端会话视图。 */
+    record ClientSessionView(String sessionKey, Long userId, String clientId, LocalDateTime createdAt) {
+    }
 
     void appendMessage(String sessionKey, String role, String content, String toolName,
                        String toolArguments);

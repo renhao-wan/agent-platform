@@ -30,7 +30,7 @@ public class SessionController {
     @GetMapping("/api/v1/sessions")
     public List<AgentSessionService.SessionSummary> sessions() {
         UserPrincipal principal = UserContext.get();
-        return sessionService.listSessions(principal.uid());
+        return sessionService.listSessions(principal.uid(), principal.clientId());
     }
 
     @GetMapping("/api/v1/sessions/{sessionKey}/messages")

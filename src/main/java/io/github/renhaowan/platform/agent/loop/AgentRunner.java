@@ -116,7 +116,8 @@ public class AgentRunner {
             int completion = usage == null ? 0 : usage.getCompletionTokens();
             promptTokens += prompt;
             completionTokens += completion;
-            tokenRecorder.record(sessionKey, "decide", model, prompt, completion);
+            tokenRecorder.record(sessionKey, principal == null ? null : principal.clientId(),
+                    "decide", model, prompt, completion);
 
             AssistantMessage output = response.getResult() == null ? null : response.getResult().getOutput();
             if (output == null) {

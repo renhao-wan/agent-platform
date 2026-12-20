@@ -41,6 +41,7 @@ public class GenericHttpForwarder {
     /**
      * 以系统凭证调用业务系统时，声明"我代表哪个最终用户"的透传头。
      * <p>
+     * 值是平台按来源查 {@code user_mapping} 得到的<b>业务系统自己的用户号</b>（不是平台 uid）。
      * 业务系统只在服务级凭证（{@code X-Service-Key}）校验通过时才采信该头，因此它不构成
      * 越权入口。接收端实现在业务系统仓库（meeting-booking 的 {@code JwtFilter}），
      * 跨仓库无法共享常量，改动本常量时需两边同步。
@@ -67,9 +68,10 @@ public class GenericHttpForwarder {
     }
 
     /**
-     * @param onBehalfOfUserId 最终用户 id，用于业务系统按人归属数据；null 表示不带（无用户上下文）
+     * @param onBehalfOfUserId 业务系统用户号（由 {@code user_mapping} 解析得到），用于业务系统按人归属数据；
+     *                         null 表示不带（无用户上下文）
      */
-    public ForwardResult forward(ToolDefinition tool, JsonNode arguments, Long onBehalfOfUserId) {
+    public ForwardResult forward(ToolDefinition tool, JsonNode arguments, String onBehalfOfUserId) {
         try {
             Map<String, String> pathValues = extractPathValues(tool.getUrlTemplate(), arguments);
             String url = fillTemplate(tool.getUrlTemplate(), pathValues);
@@ -103,7 +105,7 @@ public class GenericHttpForwarder {
             }
             if (onBehalfOfUserId != null) {
                 // 不带此头时，业务系统会把所有操作记在系统账号名下，"查我的预订"就查不出真实数据
-                spec.header(ON_BEHALF_OF_HEADER, String.valueOf(onBehalfOfUserId));
+                spec.header(ON_BEHALF_OF_HEADER, onBehalfOfUserId);
             }
 
             return spec.exchange((request, response) -> {

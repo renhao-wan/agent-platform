@@ -68,6 +68,12 @@ class JwtAuthFilterTest {
                 .isEqualTo(RbacService.ADMIN_TOOL);
         assertThat(JwtAuthFilter.requiredAdminPermission("/admin/console"))
                 .isEqualTo(RbacService.ADMIN_CONSOLE);
+        assertThat(JwtAuthFilter.requiredAdminPermission("/admin/mappings"))
+                .isEqualTo(RbacService.ADMIN_CONSOLE);
+        assertThat(JwtAuthFilter.requiredAdminPermission("/admin/identities/feishu/ou_1"))
+                .isEqualTo(RbacService.ADMIN_CONSOLE);
+        assertThat(JwtAuthFilter.requiredAdminPermission("/admin/clients/console/usage"))
+                .isEqualTo(RbacService.ADMIN_CONSOLE);
     }
 
     @Test
@@ -140,6 +146,24 @@ class JwtAuthFilterTest {
         assertThat(response.getStatus()).isEqualTo(200);
         // 请求结束必须清理 ThreadLocal，避免线程复用时串号
         assertThat(UserContext.get()).isNull();
+    }
+
+    @Test
+    void callerIdFromTokenIsCarriedIntoThePrincipal() throws Exception {
+        when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(new UserPrincipal(1L, "STAFF", Set.of())));
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/tools");
+        request.addHeader(JwtAuthFilter.HEADER_AUTHORIZATION,
+                JwtAuthFilter.BEARER_PREFIX + jwtService.issue(1L, "feishu"));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        FilterChain chain = mock(FilterChain.class);
+        doAnswer(invocation -> {
+            assertThat(UserContext.get().clientId()).isEqualTo("feishu");
+            return null;
+        }).when(chain).doFilter(request, response);
+
+        filter().doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(200);
     }
 
     private MockHttpServletRequest authorizedRequest(String method, String uri, long uid) {

@@ -30,11 +30,12 @@ public class AgentSessionServiceImpl implements AgentSessionService {
     private final LlmUsageMapper usageMapper;
 
     @Override
-    public String createSession(Long userId) {
+    public String createSession(Long userId, String clientId) {
         String sessionKey = java.util.UUID.randomUUID().toString();
         ChatSession session = new ChatSession();
         session.setSessionKey(sessionKey);
         session.setUserId(userId);
+        session.setClientId(clientId == null || clientId.isBlank() ? "console" : clientId);
         sessionMapper.insert(session);
         return sessionKey;
     }
@@ -75,12 +76,14 @@ public class AgentSessionServiceImpl implements AgentSessionService {
     }
 
     @Override
-    public List<SessionSummary> listSessions(Long userId) {
+    public List<SessionSummary> listSessions(Long userId, String clientId) {
         if (userId == null) {
             return List.of();
         }
         List<ChatSession> sessions = sessionMapper.selectList(new QueryWrapper<ChatSession>()
-                .eq("user_id", userId).orderByDesc("id").last("LIMIT 50"));
+                .eq("user_id", userId)
+                .eq("client_id", clientId == null || clientId.isBlank() ? "console" : clientId)
+                .orderByDesc("id").last("LIMIT 50"));
         if (sessions.isEmpty()) {
             return List.of();
         }
@@ -99,6 +102,35 @@ public class AgentSessionServiceImpl implements AgentSessionService {
                         titles.getOrDefault(session.getSessionKey(), "新对话"),
                         session.getCreatedAt()))
                 .toList();
+    }
+
+    @Override
+    public List<ClientSessionView> listSessionsByClient(String clientId) {
+        if (clientId == null || clientId.isBlank()) {
+            return List.of();
+        }
+        return sessionMapper.selectList(new QueryWrapper<ChatSession>()
+                        .eq("client_id", clientId).orderByDesc("id").last("LIMIT 200"))
+                .stream()
+                .map(session -> new ClientSessionView(session.getSessionKey(), session.getUserId(),
+                        session.getClientId(), session.getCreatedAt()))
+                .toList();
+    }
+
+    @Override
+    public UsageSummary usageOfClient(String clientId) {
+        if (clientId == null || clientId.isBlank()) {
+            return new UsageSummary(0, 0, 0, 0);
+        }
+        List<LlmUsage> rows = usageMapper.selectList(new QueryWrapper<LlmUsage>()
+                .eq("client_id", clientId));
+        int prompt = 0;
+        int completion = 0;
+        for (LlmUsage row : rows) {
+            prompt += row.getPromptTokens() == null ? 0 : row.getPromptTokens();
+            completion += row.getCompletionTokens() == null ? 0 : row.getCompletionTokens();
+        }
+        return new UsageSummary(prompt, completion, prompt + completion, rows.size());
     }
 
     /** 会话列表标题：压平空白并截断，完整内容仍在该会话的消息里。 */

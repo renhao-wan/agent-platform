@@ -2,7 +2,7 @@
 
 基于 Java / Spring Boot 3 的 AI 助手平台。后台服务提供一份 OpenAPI 文档，接口即可注册为大模型工具；Agent 运行时在越权拦截、敏感确认和上下文裁剪的约束下调用这些工具完成业务操作，推理过程通过 SSE 实时推送。
 
-当前形态是自带控制台的单企业入口：登录和对话由平台自己完成，业务系统不做 AI 改造；面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——飞书机器人、业务系统页面等都可以作为调用方，但身份联邦与用户映射尚未实现，所以当下不能当作通用中间件直接复用。当前只覆盖静态服务凭证与全量契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
+当前形态是自带控制台的单企业入口：登录和对话由平台自己完成，业务系统不做 AI 改造；面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人等门面入口在后续阶段接入，因此当下仍以控制台为主要入口。当前只覆盖静态服务凭证与全量契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
 
 ## 架构
 
@@ -32,8 +32,9 @@
 2. **零代码工具接入**：存量 OpenAPI 接口自动解析并注册为 Tool，path/query/body 参数转成 inputSchema，文档内的 `$ref` 就地展开给模型；权限要求与敏感度由业务系统在契约里用扩展字段声明（`x-required-permission` / `x-require-confirm`），平台不猜测接口语义。业务后端需要满足的条件，以及不满足时平台的行为，见 [接入规范](docs/integration/BUSINESS-SYSTEM-INTEGRATION.md)。
 3. **ReAct 显式循环**：按规划、执行、反思逐步推进，SSE 分阶段推送 plan / tool_call / tool_result / confirm_request / answer 事件。
 4. **上下文工程**：上下文超出窗口时按滑动窗口与工具轨迹摘要混合裁剪，Token 用量全链路记录。
-5. **轻量 RBAC 与三道权限闸门**：JWT 只带身份（uid），角色与权限在每次请求时回库加载，停用或降权在下一个请求生效；管理端提供角色-权限矩阵。三道闸门分别是清单组装、执行点鉴权和敏感操作人工确认。清单组装把能力与权限要求一并下发给模型，不按权限裁剪，否则模型会把权限问题答成能力问题；执行点鉴权是真正的安全边界；敏感操作需要人工二次确认。校验依据是代码里的用户权限集合，与模型输出无关。
+5. **轻量 RBAC 与三道权限闸门**：JWT 只带身份（uid + 调用方 cid），角色与权限在每次请求时回库加载，停用或降权在下一个请求生效；管理端提供角色-权限矩阵。三道闸门分别是清单组装、执行点鉴权和敏感操作人工确认。清单组装把能力与权限要求一并下发给模型，不按权限裁剪，否则模型会把权限问题答成能力问题；执行点鉴权是真正的安全边界；敏感操作需要人工二次确认。校验依据是代码里的用户权限集合，与模型输出无关。
 6. **Agentic RAG**：制度文档按 Markdown 标题切块并写入 pgvector；检索封装为内部工具 `search_knowledge`，由模型在循环中决定何时检索、用什么 query。可见性在检索 SQL 内过滤，无权内容不进入候选集（[设计](docs/architecture/KNOWLEDGE-RAG.md)）。
+7. **中间件三前提**：出站映射 `user_mapping` 按来源把平台用户映射为业务系统用户号（无映射 fail-closed，不再依赖"同 id"假设）；`api_client` + JWT 调用方标识 `cid` 让会话与用量可按调用方隔离；`user_identity` + `/api/v1/auth/exchange` 支持受信任的外部身份换取平台 JWT（`IdentityProvider` 扩展点已实现 local / feishu）。管理接口 `/admin/mappings`、`/admin/clients`、`/admin/identities`，见 [决策 11](docs/decisions/11-调用方隔离与身份联邦.md)。
 
 ## 快速开始
 
@@ -98,5 +99,5 @@ Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-P
 ## 测试
 
 ```bash
-mvn test    # 289 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、RBAC（身份加载 / 权限映射 / /admin URI 判定）、密码哈希与登录限流、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁与知识检索
+mvn test    # 327 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、RBAC（身份加载 / 权限映射 / /admin URI 判定）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁与知识检索
 ```

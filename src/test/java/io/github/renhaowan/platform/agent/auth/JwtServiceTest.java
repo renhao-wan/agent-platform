@@ -52,4 +52,17 @@ class JwtServiceTest {
         assertThat(jwtService.parseUid(token)).isEqualTo(9L);
         assertThat(token.split("\\.")).hasSize(3);
     }
+
+    @Test
+    void callerIdRoundTripsAsCallerIdentityNotAuthorization() {
+        String token = jwtService.issue(42L, "feishu");
+
+        // cid 是服务端签发的调用方身份（不变），与每请求回库加载的角色/权限是两回事
+        assertThat(jwtService.parse(token)).isEqualTo(new JwtService.TokenClaims(42L, "feishu"));
+    }
+
+    @Test
+    void defaultIssueUsesConsoleCaller() {
+        assertThat(jwtService.parse(jwtService.issue(42L)).clientId()).isEqualTo("console");
+    }
 }

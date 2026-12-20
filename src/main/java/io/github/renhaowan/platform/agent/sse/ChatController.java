@@ -108,7 +108,7 @@ public class ChatController {
 
         String sessionKey;
         if (request.sessionKey() == null || request.sessionKey().isBlank()) {
-            sessionKey = sessionService.createSession(principal.uid());
+            sessionKey = sessionService.createSession(principal.uid(), principal.clientId());
         } else {
             sessionKey = request.sessionKey();
             if (!sessionService.ownsSession(sessionKey, principal.uid())) {

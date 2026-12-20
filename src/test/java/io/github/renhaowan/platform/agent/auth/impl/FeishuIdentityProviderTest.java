@@ -1,0 +1,89 @@
+package io.github.renhaowan.platform.agent.auth.impl;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import io.github.renhaowan.platform.agent.auth.ExchangeRequest;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/** 飞书身份提供方：OAuth code 换 open_id（WireMock 模拟飞书 Open API），配置缺失或上游出错一律不放行。 */
+class FeishuIdentityProviderTest {
+
+    private WireMockServer feishu;
+    private String baseUrl;
+
+    @BeforeEach
+    void start() {
+        feishu = new WireMockServer(options().dynamicPort());
+        feishu.start();
+        baseUrl = "http://localhost:" + feishu.port();
+    }
+
+    @AfterEach
+    void stop() {
+        feishu.stop();
+    }
+
+    private FeishuIdentityProvider provider() {
+        return new FeishuIdentityProvider(baseUrl, "app-id", "app-secret", 2000, 2000);
+    }
+
+    private static ExchangeRequest request(String code) {
+        return new ExchangeRequest("feishu", null, null, code, "feishu-app", "secret");
+    }
+
+    private void stubHappyPath() {
+        feishu.stubFor(post(urlEqualTo("/open-apis/auth/v3/app_access_token/internal"))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":0,\"app_access_token\":\"app-token\"}")));
+        feishu.stubFor(post(urlEqualTo("/open-apis/authen/v1/oidc/access_token"))
+                .withHeader("Authorization", containing("Bearer app-token"))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":0,\"data\":{\"open_id\":\"ou_resolved\"}}")));
+    }
+
+    @Test
+    void authorizationCodeIsExchangedForServerVerifiedOpenId() {
+        stubHappyPath();
+
+        assertThat(provider().verify(request("auth-code-1"))).contains("ou_resolved");
+
+        feishu.verify(postRequestedFor(urlEqualTo("/open-apis/auth/v3/app_access_token/internal"))
+                .withRequestBody(equalToJson("{\"app_id\":\"app-id\",\"app_secret\":\"app-secret\"}")));
+        feishu.verify(postRequestedFor(urlEqualTo("/open-apis/authen/v1/oidc/access_token"))
+                .withRequestBody(equalToJson("{\"grant_type\":\"authorization_code\",\"code\":\"auth-code-1\"}")));
+    }
+
+    @Test
+    void feishuErrorResponseIsRejected() {
+        stubHappyPath();
+        feishu.stubFor(post(urlEqualTo("/open-apis/authen/v1/oidc/access_token"))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":20003,\"msg\":\"invalid code\"}")));
+
+        assertThat(provider().verify(request("expired-code"))).isEmpty();
+    }
+
+    @Test
+    void missingAppCredentialsNeverCallFeishuOrTrustCallerInput() {
+        FeishuIdentityProvider unconfigured = new FeishuIdentityProvider(baseUrl, "", "", 2000, 2000);
+
+        assertThat(unconfigured.verify(request("any-code"))).isEmpty();
+        feishu.verify(0, postRequestedFor(urlEqualTo("/open-apis/auth/v3/app_access_token/internal")));
+    }
+
+    @Test
+    void blankCodeIsRejectedWithoutCallingFeishu() {
+        assertThat(provider().verify(request(" "))).isEmpty();
+        feishu.verify(0, postRequestedFor(urlEqualTo("/open-apis/auth/v3/app_access_token/internal")));
+    }
+}

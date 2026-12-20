@@ -60,7 +60,7 @@ class SessionControllerTest {
 
     @Test
     void sessionsAreListedForCurrentUserOnly() throws Exception {
-        when(sessionService.listSessions(7L)).thenReturn(List.of(
+        when(sessionService.listSessions(7L, "console")).thenReturn(List.of(
                 new AgentSessionService.SessionSummary("sk-1", "帮我订明天下午的会议室", LocalDateTime.of(2026, 10, 20, 10, 0))));
 
         mockMvc.perform(get("/api/v1/sessions")
@@ -70,7 +70,7 @@ class SessionControllerTest {
                 .andExpect(jsonPath("$[0].title").value("帮我订明天下午的会议室"))
                 .andExpect(jsonPath("$[0].createdAt").exists());
 
-        verify(sessionService).listSessions(7L);
+        verify(sessionService).listSessions(7L, "console");
     }
 
     @Test

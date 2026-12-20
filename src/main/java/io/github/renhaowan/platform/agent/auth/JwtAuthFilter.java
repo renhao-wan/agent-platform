@@ -49,8 +49,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
         UserPrincipal principal;
         try {
-            long uid = jwtService.parseUid(header.substring(BEARER_PREFIX.length()).trim());
-            principal = rbacService.loadPrincipal(uid).orElse(null);
+            JwtService.TokenClaims claims = jwtService.parse(header.substring(BEARER_PREFIX.length()).trim());
+            principal = rbacService.loadPrincipal(claims.uid())
+                    .map(loaded -> loaded.withClientId(claims.clientId()))
+                    .orElse(null);
         } catch (JwtException | IllegalArgumentException e) {
             unauthorized(response, "invalid or expired token");
             return;

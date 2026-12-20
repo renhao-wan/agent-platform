@@ -50,7 +50,7 @@ class AgentSessionServiceImplTest {
                 message("sk-old", ChatMessage.ROLE_USER, "查一下我的报销单"),
                 message("sk-old", ChatMessage.ROLE_USER, "再看一下第二笔")));
 
-        List<AgentSessionService.SessionSummary> sessions = service.listSessions(7L);
+        List<AgentSessionService.SessionSummary> sessions = service.listSessions(7L, "console");
 
         assertThat(sessions).extracting(AgentSessionService.SessionSummary::sessionKey)
                 .containsExactly("sk-new", "sk-old");
@@ -64,7 +64,7 @@ class AgentSessionServiceImplTest {
                 session("sk-empty", 7L, LocalDateTime.of(2026, 10, 20, 10, 0))));
         when(messageMapper.selectList(any())).thenReturn(List.of());
 
-        assertThat(service.listSessions(7L))
+        assertThat(service.listSessions(7L, "console"))
                 .extracting(AgentSessionService.SessionSummary::title)
                 .containsExactly("新对话");
     }
@@ -77,7 +77,7 @@ class AgentSessionServiceImplTest {
         when(messageMapper.selectList(any())).thenReturn(List.of(
                 message("sk-long", ChatMessage.ROLE_USER, longText)));
 
-        String title = service.listSessions(7L).get(0).title();
+        String title = service.listSessions(7L, "console").get(0).title();
 
         assertThat(title).hasSize(25).endsWith("…");
         assertThat(longText).startsWith(title.substring(0, 24));
@@ -85,8 +85,41 @@ class AgentSessionServiceImplTest {
 
     @Test
     void listSessionsDoesNotTouchStorageForAnonymousUser() {
-        assertThat(service.listSessions(null)).isEmpty();
+        assertThat(service.listSessions(null, "console")).isEmpty();
         verifyNoInteractions(sessionMapper, messageMapper);
+    }
+
+    @Test
+    void createSessionBindsUserAndCaller() {
+        String key = service.createSession(7L, "feishu");
+
+        ArgumentCaptor<ChatSession> captor = ArgumentCaptor.forClass(ChatSession.class);
+        verify(sessionMapper).insert(captor.capture());
+        assertThat(captor.getValue().getUserId()).isEqualTo(7L);
+        assertThat(captor.getValue().getClientId()).isEqualTo("feishu");
+        assertThat(key).isNotBlank();
+    }
+
+    @Test
+    void listSessionsFiltersByCaller() {
+        when(sessionMapper.selectList(any())).thenReturn(List.of());
+
+        service.listSessions(7L, "feishu");
+
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.QueryWrapper> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper.class);
+        verify(sessionMapper).selectList(captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("client_id");
+    }
+
+    @Test
+    void usageOfClientSumsByCaller() {
+        when(usageMapper.selectList(any())).thenReturn(List.of(usage(100, 20), usage(50, 10)));
+
+        AgentSessionService.UsageSummary usage = service.usageOfClient("feishu");
+
+        assertThat(usage.totalTokens()).isEqualTo(180);
+        assertThat(usage.calls()).isEqualTo(2);
     }
 
     @Test

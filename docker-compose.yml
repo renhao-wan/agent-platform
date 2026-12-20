@@ -8,23 +8,31 @@ services:
   pgvector:
     container_name: agent-platform-pgvector
     image: pgvector/pgvector:pg16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: knowledge
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      # 统一时区与初始化参数：UTF8 编码、C.UTF-8 排序（中英文与 ASCII 顺序稳定），空库初始化一次
+      TZ: Asia/Shanghai
+      PGTZ: Asia/Shanghai
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
     ports:
       - "${PG_PORT_BINDING:-5433:5432}"
     volumes:
       - pgvector-data:/var/lib/postgresql/data
       - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    shm_size: 128mb
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d knowledge"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d knowledge"]
       interval: 5s
       timeout: 3s
       retries: 30
+      start_period: 10s
 
   agent-platform:
     container_name: agent-platform-app
+    restart: unless-stopped
     # 本地默认 build；生产由 CI 推送的镜像覆盖，服务器只 pull 不构建
     image: ${APP_IMAGE:-agent-platform:local}
     build: .
@@ -57,6 +65,10 @@ services:
       WATTAI_API_KEY: ${WATTAI_API_KEY:-}
       # 业务系统跑在隔壁 business-systems 栈里，与本栈不在一个 docker 网络，故经宿主机发布端口访问
       GATEWAY_BACKEND_HOST: host.docker.internal
+      TZ: Asia/Shanghai
+      # 身份交换飞书 OAuth（可选）：未配置时 feishu provider 验签失败（不放行）
+      FEISHU_APP_ID: ${FEISHU_APP_ID:-}
+      FEISHU_APP_SECRET: ${FEISHU_APP_SECRET:-}
     depends_on:
       pgvector:
         condition: service_healthy

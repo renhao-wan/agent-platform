@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
 import io.github.renhaowan.platform.gateway.forward.GenericHttpForwarder;
+import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.util.List;
 import java.util.Optional;
@@ -32,6 +33,7 @@ public class ToolAccessService {
 
     private final ToolRegistryService registryService;
     private final GenericHttpForwarder forwarder;
+    private final UserMappingService userMappingService;
 
     /** 闸门 1：下发该网关全部启用工具。权限要求不在此处裁剪，改由工具描述向模型披露。 */
     public List<ToolDefinition> listForModel(String gatewayId) {
@@ -68,8 +70,9 @@ public class ToolAccessService {
     /**
      * 闸门 2，通过后泛化转发。任何失败都包装成可读文本回喂模型。
      * <p>
-     * {@code user} 取自请求上下文：权限集合用于闸门 2 判定，uid 作为
-     * {@code X-On-Behalf-Of-User} 透传给业务系统，使数据按最终用户归属。
+     * {@code user} 取自请求上下文：权限集合用于闸门 2 判定；转发身份按工具所属来源查
+     * {@code user_mapping}，用业务系统自己的用户号填 {@code X-On-Behalf-Of-User}。
+     * 查不到映射即 fail-closed——不退回平台 uid（同 id 只是演示期假设），循环不中断。
      */
     public ToolCallResult invoke(String gatewayId, UserPrincipal user, String name, String argsJson) {
         Optional<ToolDefinition> tool = registryService.find(gatewayId, name);
@@ -90,8 +93,18 @@ public class ToolAccessService {
             return new ToolCallResult(true, "参数解析失败，需要合法 JSON 对象");
         }
 
+        String sourceKey = tool.get().getSourceKey();
+        if (user == null || sourceKey == null || sourceKey.isBlank()) {
+            return new ToolCallResult(true, "未配置该业务系统账号映射，请联系管理员");
+        }
+        Optional<String> externalUserId = userMappingService.findExternalUserId(sourceKey, user.uid());
+        if (externalUserId.isEmpty() || externalUserId.get().isBlank()) {
+            return new ToolCallResult(true,
+                    "未配置业务系统「" + sourceKey + "」的账号映射，请联系管理员");
+        }
+
         GenericHttpForwarder.ForwardResult result =
-                forwarder.forward(tool.get(), arguments, user == null ? null : user.uid());
+                forwarder.forward(tool.get(), arguments, externalUserId.get());
         if (result.success()) {
             return new ToolCallResult(false, result.body());
         }

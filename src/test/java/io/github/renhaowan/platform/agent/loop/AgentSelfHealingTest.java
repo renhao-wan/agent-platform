@@ -1,6 +1,7 @@
 package io.github.renhaowan.platform.agent.loop;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -34,6 +35,7 @@ import io.github.renhaowan.platform.agent.tool.impl.InProcessToolGateway;
 import io.github.renhaowan.platform.agent.tool.impl.ToolSelectorChain;
 import io.github.renhaowan.platform.gateway.forward.ForwardProperties;
 import io.github.renhaowan.platform.gateway.forward.GenericHttpForwarder;
+import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
 import io.github.renhaowan.platform.gateway.registry.ToolAccessService;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
@@ -70,6 +72,9 @@ class AgentSelfHealingTest {
 
     @Mock
     private ToolRegistryService registryService;
+
+    @Mock
+    private UserMappingService userMappingService;
 
     @Mock
     private AgentSessionService sessionService;
@@ -109,7 +114,7 @@ class AgentSelfHealingTest {
 
     private AgentRunner runner() {
         var forwarder = new GenericHttpForwarder(new ForwardProperties());
-        var toolAccess = new ToolAccessService(registryService, forwarder);
+        var toolAccess = new ToolAccessService(registryService, forwarder, userMappingService);
         var toolGateway = new InProcessToolGateway(toolAccess, properties);
         return new AgentRunner(planner, new ToolSelectorChain(List.of(), Integer.MAX_VALUE),
                 toolRegistry, toolGateway,
@@ -122,6 +127,7 @@ class AgentSelfHealingTest {
         ToolDefinition tool = new ToolDefinition();
         tool.setGatewayId("gw1");
         tool.setName("create_booking");
+        tool.setSourceKey("booking");
         tool.setHttpMethod("POST");
         tool.setUrlTemplate("http://localhost:" + port + "/api/v1/bookings");
         tool.setInputSchema("{\"type\":\"object\",\"properties\":{\"roomId\":{\"type\":\"integer\"}}}");
@@ -159,6 +165,7 @@ class AgentSelfHealingTest {
         when(toolRegistry.callbacks()).thenReturn(List.of());
         when(toolRegistry.requireConfirm(anyString())).thenReturn(false);
         when(registryService.find("gw1", "create_booking")).thenReturn(Optional.of(createBookingTool()));
+        when(userMappingService.findExternalUserId("booking", 1L)).thenReturn(Optional.of("101"));
         when(planner.decide(anyList(), any()))
                 .thenReturn(toolCall("c1", "{\"roomId\":2}"),
                         toolCall("c2", "{\"roomId\":2}"),
@@ -176,8 +183,9 @@ class AgentSelfHealingTest {
         // 两次观察都落库（下一轮模型据此决策）
         verify(sessionService, times(2)).appendMessage(eq("s1"), eq(ChatMessage.ROLE_TOOL),
                 anyString(), eq("create_booking"), any());
-        // 后端侧同样确认收到两次请求，第二次请求体与第一次一致（模型重试原参数）
+        // 后端侧同样确认收到两次请求，请求体一致；透传头是 user_mapping 解析出的业务系统用户号
         backend.verify(2, postRequestedFor(urlEqualTo("/api/v1/bookings"))
-                .withRequestBody(equalToJson("{\"roomId\":2}")));
+                .withRequestBody(equalToJson("{\"roomId\":2}"))
+                .withHeader(GenericHttpForwarder.ON_BEHALF_OF_HEADER, equalTo("101")));
     }
 }
