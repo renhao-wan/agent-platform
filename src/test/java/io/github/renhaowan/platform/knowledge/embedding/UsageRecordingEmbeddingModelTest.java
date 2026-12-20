@@ -1,12 +1,14 @@
 package io.github.renhaowan.platform.knowledge.embedding;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -67,6 +69,27 @@ class UsageRecordingEmbeddingModelTest {
                 .record(anyString(), anyInt(), anyInt());
 
         assertThat(model.call(request)).isSameAs(response);
+    }
+
+    @Test
+    void recordsEmbeddingSuccessAndFailureMetrics() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        UsageRecordingEmbeddingModel metered =
+                new UsageRecordingEmbeddingModel(delegate, repository, "BAAI/bge-m3", registry);
+
+        EmbeddingRequest ok = request("a");
+        when(delegate.call(ok)).thenReturn(response(new DefaultUsage(3, 0)));
+        metered.call(ok);
+        assertThat(registry.counter("knowledge.embedding.calls",
+                "model", "BAAI/bge-m3", "result", "success").count()).isEqualTo(1.0);
+
+        EmbeddingRequest bad = request("b");
+        when(delegate.call(bad)).thenThrow(new IllegalStateException("401 unauthorized"));
+        assertThatThrownBy(() -> metered.call(bad)).isInstanceOf(IllegalStateException.class);
+
+        assertThat(registry.counter("knowledge.embedding.calls",
+                "model", "BAAI/bge-m3", "result", "failure").count()).isEqualTo(1.0);
+        assertThat(registry.find("knowledge.embedding.duration").timer()).isNotNull();
     }
 
     private static EmbeddingRequest request(String... texts) {

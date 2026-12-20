@@ -13,7 +13,9 @@ import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import io.github.renhaowan.platform.agent.tool.ToolGateway;
 import io.github.renhaowan.platform.knowledge.search.KnowledgeSearchTool;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -52,6 +54,7 @@ public class AgentRunner {
     private final ConfirmManager confirmManager;
     private final TokenRecorder tokenRecorder;
     private final AgentProperties properties;
+    private final MeterRegistry meterRegistry;
 
     /**
      * ReAct 主循环（全项目核心流程）：
@@ -70,7 +73,19 @@ public class AgentRunner {
      *                  由 ChatController 在 HTTP 线程显式取出传入，驱动执行点鉴权
      */
     public void run(String sessionKey, String userText, AgentEventEmitter events, UserPrincipal principal) {
+        long turnStartedAt = System.nanoTime();
+        String turnResult = "error";
+        try {
+            turnResult = runLoop(sessionKey, userText, events, principal);
+        } finally {
+            meterRegistry.counter("platform.chat.turns", "result", turnResult).increment();
+            meterRegistry.timer("platform.chat.duration", "result", turnResult)
+                    .record(Duration.ofNanos(System.nanoTime() - turnStartedAt));
+        }
+    }
 
+    /** @return 本轮结束原因，用作指标标签：answer / empty_output / max_steps / client_closed（异常抛出时记 error） */
+    private String runLoop(String sessionKey, String userText, AgentEventEmitter events, UserPrincipal principal) {
         List<Message> history = new ArrayList<>();
         history.add(new SystemMessage(resolveSystemPrompt()));
         for (ChatMessage message : sessionService.loadHistory(sessionKey)) {
@@ -107,9 +122,17 @@ public class AgentRunner {
         for (int step = 0; step < properties.getMaxSteps(); step++) {
             // 连接已断开时不再继续调用模型：结果已无人接收，继续跑只会占住 loop 线程
             if (events.isClosed()) {
-                return;
+                return "client_closed";
             }
-            ChatResponse response = planner.decide(history, tools);
+            long llmStartedAt = System.nanoTime();
+            ChatResponse response;
+            try {
+                response = planner.decide(history, tools);
+            } catch (RuntimeException e) {
+                recordLlmCall(model, "failure", System.nanoTime() - llmStartedAt);
+                throw e;
+            }
+            recordLlmCall(model, "success", System.nanoTime() - llmStartedAt);
             steps++;
             var usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
             int prompt = usage == null ? 0 : usage.getPromptTokens();
@@ -123,7 +146,7 @@ public class AgentRunner {
             if (output == null) {
                 events.error("model returned empty response");
                 events.done(steps, elapsedMs(startedAt), promptTokens, completionTokens);
-                return;
+                return "empty_output";
             }
 
             if (!output.hasToolCalls()) {
@@ -131,7 +154,7 @@ public class AgentRunner {
                 events.answer(answer);
                 sessionService.appendMessage(sessionKey, ChatMessage.ROLE_ASSISTANT, answer, null, null);
                 events.done(steps, elapsedMs(startedAt), promptTokens, completionTokens);
-                return;
+                return "answer";
             }
 
             List<AssistantMessage.ToolCall> calls = output.getToolCalls();
@@ -197,6 +220,13 @@ public class AgentRunner {
 
         events.error("已达最大推理步数 " + properties.getMaxSteps() + "，对话终止");
         events.done(steps, elapsedMs(startedAt), promptTokens, completionTokens);
+        return "max_steps";
+    }
+
+    private void recordLlmCall(String model, String result, long elapsedNanos) {
+        meterRegistry.counter("platform.llm.calls", "model", model, "result", result).increment();
+        meterRegistry.timer("platform.llm.duration", "model", model, "result", result)
+                .record(Duration.ofNanos(elapsedNanos));
     }
 
     private static long elapsedMs(long startedAt) {

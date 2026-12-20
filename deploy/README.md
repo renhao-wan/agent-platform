@@ -11,7 +11,7 @@ GitHub Actions（两个仓库各一份，流程相同）
   └─ 构建镜像 ──▶ ghcr.io/<owner>/…
 
 服务器只保留运行文件，不 clone 任何仓库：
-  /opt/idtp/agent-platform/   docker-compose.yml  deploy/Caddyfile  knowledge/  .env
+  /opt/idtp/agent-platform/   docker-compose.yml  deploy/Caddyfile  knowledge/  monitoring/  .env
   /opt/idtp/business-systems/ docker-compose.yml  expense/  repair/
 ```
 
@@ -51,6 +51,11 @@ APP_PORT_BINDING=127.0.0.1:8000:8000
 PG_PORT_BINDING=127.0.0.1:5433:5432
 # DB_USERNAME=postgres                # 默认 postgres
 # DB_PASSWORD=postgres                # 生产务必改强密码，并同步修改上面的 PostgreSQL 密码
+# 可观测性（可选，--profile monitoring）：飞书自定义机器人 webhook 与 Grafana 密码
+# FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/...
+# FEISHU_WEBHOOK_SECRET=
+# FEISHU_WEBHOOK_KEYWORD=告警
+# GRAFANA_ADMIN_PASSWORD=改成强密码
 ```
 
 生成 Basic Auth 哈希：
@@ -91,7 +96,7 @@ ssh-keygen -t ed25519 -C "github-actions-idtp" -f ~/.ssh/idtp_deploy -N ""
 先部署业务系统，再部署平台（平台启动时拉三个系统的契约，业务系统不在会等到下一轮对账）：
 
 1. `business-systems` 推 `main`：测试 → 构建 booking 镜像 → 同步 stub 目录与 compose → 拉镜像启动。
-2. `agent-platform` 推 `main`：测试 → 构建平台镜像 → 同步 compose/Caddyfile/knowledge/postgres-init → 拉镜像启动 → 探活。
+2. `agent-platform` 推 `main`：测试 → 构建平台镜像 → 同步 compose/Caddyfile/knowledge/postgres-init/monitoring → 拉镜像启动 → 探活。
 
 打开 `http://服务器IP/`（或域名）应弹出 Basic Auth；登录后发一句话，SSE 事件应逐条出现，而不是等回答结束一次性刷出。入口有问题时看 `docker compose --profile prod logs caddy`。
 
@@ -149,3 +154,19 @@ docker exec -i agent-platform-pgvector psql -U postgres -d agent_platform \
 | 手动触发 | 演示环境不需要每次 push 都发布；启用自动发布时加回 `push: branches: [main]` |
 
 代价：依赖 GHCR（大陆拉取可能慢，可换 ACR）；两个镜像包要设为 public；两个仓库各配一次 SSH Secret。
+
+## 10. 可观测性（可选，monitoring profile）
+
+监控组件默认不启动；启用时在服务器多传一次 profile 即可（配置目录 `monitoring/` 已随 workflow 同步）：
+
+镜像与 `monitoring/` 配置随 workflow 同步；workflow 的启动命令已带 `--profile prod --profile monitoring`，部署时一并拉起观测组件（`--remove-orphans` 不会误删它们）。手动运维：
+
+```bash
+cd /opt/idtp/agent-platform
+docker compose --profile monitoring up -d --no-build
+```
+
+- 需要先在 `.env` 填 `FEISHU_WEBHOOK_URL`（以及机器人开了签名/关键词校验时的 SECRET / KEYWORD）与 `GRAFANA_ADMIN_PASSWORD`。
+- 所有监控端口（Grafana 3000、Prometheus 9090、Alertmanager 9093、转发器 9095、Loki 3100）以及平台 Actuator 8081 只绑服务器 `127.0.0.1`，经 SSH 隧道访问：`ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 8081:127.0.0.1:8081 user@server`。
+- 4G 内存紧张时 `docker compose stop grafana`，用 `curl 127.0.0.1:8081/actuator/prometheus`、`docker compose logs`、Loki HTTP API 兜底。
+- 指标清单、告警规则与演练步骤见 [docs/architecture/OBSERVABILITY.md](../docs/architecture/OBSERVABILITY.md)；选型见 [决策 12](../docs/decisions/12-可观测性落地.md)。

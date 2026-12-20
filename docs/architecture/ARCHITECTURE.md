@@ -72,6 +72,8 @@
    模型：平台统一供给（OpenAI 兼容协议，yml 配置可换供应商）→ 只有 ② 用它
    Embedding：SiliconFlow bge-m3（与 chat 模型分离，因为聊天供应商没有 embeddings 接口）
    基础设施：PostgreSQL（同一实例两个 database：工具注册/会话/用量在 agent_platform，知识向量在 knowledge，pgvector）
+   可观测性（monitoring profile）：TraceIdFilter 生成 traceId → MDC 日志 + SSE 事件 + chat_message + 出站 X-Trace-Id
+       Prometheus 抓 8081/actuator/prometheus → Alertmanager → 独立飞书转发器；Promtail → Loki → Grafana（决策 12）
 ```
 
 三个系统都在 `/v3/api-docs` 暴露契约，平台按来源注册表持续对账：启动时一次，之后默认每 5 分钟一次，也可手工触发。契约可访问就等于工具可用，且接口新增、修改、删除都会收敛，不必重启平台（决策 08）。来源清单存在 `tool_source` 表，`platform.gateway.sources` 只是启动种子，管理员可在运行时通过 `POST/PUT/DELETE /admin/sources` 增删改（决策 09 演进路径的第一步）。编辑过的来源归管理端所有，配置不再覆盖；移除来源会把它名下的工具软下线。
@@ -238,6 +240,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 | 契约按来源做快照对账（决策 08） | 每轮拿契约推导的期望状态与库内状态收敛：新增、更新、软下线；`present` 与人工 `enabled` 分离，失败保留 last-known-good |
 | 来源静态配置 + 主动轮询（决策 09） | 变更源不在业务进程内，推模型要求业务改造；拉模型天然自愈。发现层与对账层解耦，演进路径见决策 09 |
 | 知识库 RAG 与会话记忆分治（KNOWLEDGE-RAG.md） | 对话历史短碎、上下文依赖强，语义检索收益低；制度文档长且有结构，适合按标题切块加向量检索 |
+| 可观测性落地（决策 12） | traceId 走 MDC 不引入 OTel；指标沿用 Micrometer 并开启直方图桶；告警转发器独立于平台进程；Loki + Promtail 保留 7 天；监控组件走 `monitoring` profile 且只绑回环，见 [OBSERVABILITY.md](OBSERVABILITY.md) |
 
 ## 7. 实测数据
 
@@ -253,5 +256,6 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 - 多角色、按来源角色。
 - OIDC / 企业 SSO 的完整对接：`IdentityProvider` 扩展点与 `user_identity` / exchange 通道已具备，本轮实现 `local` 与 `feishu`，OIDC 只加实现。
 - 工具级审计与限流、多租户知识库。
+- 分布式链路追踪与 ELK 日志栈：不上 Jaeger/Tempo/SkyWalking、不上 ELK（4G 服务器带不动）；traceId 只在平台内贯通并透传到出站边界，见 [OBSERVABILITY.md](OBSERVABILITY.md)。
 
 每补一项都会牵出配套流程（审批 UI、凭证缓存、共享状态、用户映射），项目会从"接入模式演示"变成半成品通用网关。对外不要声称"任意 OpenAPI 零改造接入"，准确说法是"零 AI 代码加一次性的身份通道适配"。

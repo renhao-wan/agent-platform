@@ -92,7 +92,7 @@ public class KnowledgeConfig {
 
     @Bean
     public EmbeddingModel knowledgeEmbeddingModel(KnowledgeProperties properties,
-            EmbeddingUsageRepository usageRepository) {
+            EmbeddingUsageRepository usageRepository, MeterRegistry meterRegistry) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofMillis(properties.getEmbeddingConnectTimeoutMs()));
         requestFactory.setReadTimeout(Duration.ofMillis(properties.getEmbeddingReadTimeoutMs()));
@@ -117,7 +117,8 @@ public class KnowledgeConfig {
                         .model(properties.getEmbeddingModel())
                         .build(),
                 retryTemplate);
-        return new UsageRecordingEmbeddingModel(delegate, usageRepository, properties.getEmbeddingModel());
+        return new UsageRecordingEmbeddingModel(delegate, usageRepository, properties.getEmbeddingModel(),
+                meterRegistry);
     }
 
     @Bean

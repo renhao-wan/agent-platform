@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -18,6 +19,7 @@ import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
 import io.github.renhaowan.platform.agent.loop.AgentRunner;
 import io.github.renhaowan.platform.agent.memory.AgentSessionService;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -55,6 +57,9 @@ class ChatAuthFilterTest {
     @Autowired
     private JwtService jwtService;
 
+    @Autowired
+    private MeterRegistry meterRegistry;
+
     @MockitoBean
     private AgentRunner agentRunner;
 
@@ -75,6 +80,7 @@ class ChatAuthFilterTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"message\":\"你好\"}"))
                 .andExpect(status().isUnauthorized())
+                .andExpect(header().exists("X-Trace-Id"))
                 .andExpect(jsonPath("$.code").value(401));
     }
 
@@ -104,6 +110,7 @@ class ChatAuthFilterTest {
     @Test
     void chatContinuationOnForeignSessionRejectedWith403Event() throws Exception {
         when(sessionService.ownsSession(FOREIGN_SESSION, 1L)).thenReturn(false);
+        double rejectedBefore = rejectedCount("forbidden");
 
         MvcResult result = mockMvc.perform(post("/api/v1/chat")
                         .header("Authorization", "Bearer " + jwtService.issue(1L))
@@ -114,7 +121,11 @@ class ChatAuthFilterTest {
         result = settleAsync(result);
 
         String body = result.getResponse().getContentAsString();
-        assertThat(body).contains("event:error").contains("403");
+        String traceId = result.getResponse().getHeader("X-Trace-Id");
+        assertThat(traceId).matches("[0-9a-f]{16}");
+        assertThat(body).contains("event:error").contains("403")
+                .contains("\"traceId\":\"" + traceId + "\"");
+        assertThat(rejectedCount("forbidden") - rejectedBefore).isEqualTo(1.0);
         // 归属校验失败：不进入对话循环，也不产生新会话
         verify(agentRunner, never()).run(anyString(), anyString(), any(), any());
         verify(sessionService, never()).createSession(any(), anyString());
@@ -132,7 +143,11 @@ class ChatAuthFilterTest {
                 .andReturn();
         result = settleAsync(result);
 
-        assertThat(result.getResponse().getContentAsString()).contains("event:session");
+        String traceId = result.getResponse().getHeader("X-Trace-Id");
+        assertThat(traceId).matches("[0-9a-f]{16}");
+        assertThat(result.getResponse().getContentAsString())
+                .contains("event:session")
+                .contains("\"traceId\":\"" + traceId + "\"");
         verify(agentRunner).run(org.mockito.ArgumentMatchers.eq(OWN_SESSION), org.mockito.ArgumentMatchers.eq("继续"),
                 any(), org.mockito.ArgumentMatchers.eq(new UserPrincipal(1L, "STAFF", Set.of())));
     }
@@ -140,6 +155,7 @@ class ChatAuthFilterTest {
     @Test
     void concurrentChatOnSameSessionIsRejectedWhileFirstIsRunning() throws Exception {
         when(sessionService.ownsSession(LOCK_SESSION, 1L)).thenReturn(true);
+        double lockedBefore = rejectedCount("session_locked");
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         org.mockito.Mockito.doAnswer(invocation -> {
@@ -167,11 +183,17 @@ class ChatAuthFilterTest {
             // 后来者被拒绝，且没有第二个循环在跑
             assertThat(second.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
                     .contains("正在处理中");
+            assertThat(rejectedCount("session_locked") - lockedBefore).isEqualTo(1.0);
             verify(agentRunner, times(1)).run(anyString(), anyString(), any(), any());
         } finally {
             release.countDown();
             settleAsync(first);
         }
+    }
+
+    private double rejectedCount(String reason) {
+        var counter = meterRegistry.find("platform.chat.rejected").tag("reason", reason).counter();
+        return counter == null ? 0 : counter.count();
     }
 
     private MvcResult settleAsync(MvcResult result) throws Exception {

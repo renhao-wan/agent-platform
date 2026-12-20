@@ -4,6 +4,7 @@ const traceEl = $("trace"), stageEl = $("stage");
 const ZWSP = String.fromCharCode(0x200b);   // 零宽空格：给长 JSON 造可折行点
 
 let sessionKey = sessionStorage.getItem("sessionKey") || null;
+let traceId    = null;   // 本轮对话的 traceId（SSE 事件里带的），报障时给后端 grep 日志用
 let token      = sessionStorage.getItem("token") || null;
 let myName     = sessionStorage.getItem("myName") || "";
 let myRole     = sessionStorage.getItem("myRole") || "";

@@ -25,5 +25,7 @@ public class ChatMessage {
     private String toolName;
     /** TOOL 消息的调用参数，用于审计；超长时截断（见 AgentRunner.MAX_TOOL_ARGUMENTS_CHARS）。 */
     private String toolArguments;
+    /** 产生这条消息的那次请求的 traceId，便于按日志/前端报障号回查对话内容。 */
+    private String traceId;
     private LocalDateTime createdAt;
 }

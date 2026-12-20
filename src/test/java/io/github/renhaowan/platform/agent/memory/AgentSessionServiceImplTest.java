@@ -221,6 +221,20 @@ class AgentSessionServiceImplTest {
         assertThat(captor.getValue().getToolArguments()).isEqualTo("{\"bookingId\":3}");
     }
 
+    @Test
+    void appendMessageRecordsCurrentTraceId() {
+        io.github.renhaowan.platform.common.TraceContext.set("0123456789abcdef");
+        try {
+            service.appendMessage("sk-mine", ChatMessage.ROLE_USER, "帮我订会议室", null, null);
+
+            ArgumentCaptor<ChatMessage> captor = ArgumentCaptor.forClass(ChatMessage.class);
+            verify(messageMapper).insert(captor.capture());
+            assertThat(captor.getValue().getTraceId()).isEqualTo("0123456789abcdef");
+        } finally {
+            io.github.renhaowan.platform.common.TraceContext.clear();
+        }
+    }
+
     private LlmUsage usage(int prompt, int completion) {
         LlmUsage usage = new LlmUsage();
         usage.setPromptTokens(prompt);

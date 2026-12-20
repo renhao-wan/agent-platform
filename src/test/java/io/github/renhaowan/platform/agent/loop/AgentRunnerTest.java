@@ -1,5 +1,7 @@
 package io.github.renhaowan.platform.agent.loop;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -30,6 +32,7 @@ import io.github.renhaowan.platform.agent.memory.TokenRecorder;
 import io.github.renhaowan.platform.agent.sse.AgentEventEmitter;
 import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
 import io.github.renhaowan.platform.agent.tool.ToolGateway;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -72,6 +75,7 @@ class AgentRunnerTest {
     private final UserPrincipal staff = new UserPrincipal(1L, "STAFF", Set.of());
     private final ConfirmManager confirmManager = new ConfirmManagerImpl();
     private final AgentProperties properties = new AgentProperties();
+    private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 
     private AgentRunner runner() {
         // 空责任链 + 阈值置最大 = 不路由、全量直通（等价原 NoopToolSelector）
@@ -80,7 +84,7 @@ class AgentRunnerTest {
                 toolRegistry, toolGateway, new HistoryRecallTool(chatMessageMapper, checkpointMapper),
                 mock(org.springframework.beans.factory.ObjectProvider.class),
                 sessionService, new ContextTrimmerImpl(6000), confirmManager, tokenRecorder,
-                properties);
+                properties, meterRegistry);
     }
 
     private ChatResponse toolCallResponse(String id, String name, String args) {
@@ -245,5 +249,35 @@ class AgentRunnerTest {
         verify(events).error(contains("最大推理步数"));
         verify(events).done(anyInt(), anyLong(), anyInt(), anyInt());
         verify(toolGateway, times(3)).callTool(anyString(), anyString(), any());
+    }
+
+    @Test
+    void recordsTurnAndLlmSuccessMetrics() {
+        when(sessionService.loadHistory("s1")).thenReturn(List.of());
+        when(planner.decide(anyList(), any())).thenReturn(answerResponse("好的"));
+        when(toolRegistry.callbacks()).thenReturn(List.of());
+
+        runner().run("s1", "你好", events, staff);
+
+        assertThat(meterRegistry.counter("platform.chat.turns", "result", "answer").count()).isEqualTo(1.0);
+        assertThat(meterRegistry.counter("platform.llm.calls", "model", "unknown", "result", "success").count())
+                .isEqualTo(1.0);
+        assertThat(meterRegistry.find("platform.chat.duration").tag("result", "answer").timer()).isNotNull();
+        assertThat(meterRegistry.find("platform.llm.duration").tag("model", "unknown").timer()).isNotNull();
+    }
+
+    @Test
+    void llmFailureIsCountedAndPropagated() {
+        when(sessionService.loadHistory("s1")).thenReturn(List.of());
+        when(planner.decide(anyList(), any())).thenThrow(new IllegalStateException("401 unauthorized"));
+        when(toolRegistry.callbacks()).thenReturn(List.of());
+
+        assertThatThrownBy(() -> runner().run("s1", "你好", events, staff))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("401");
+
+        assertThat(meterRegistry.counter("platform.llm.calls", "model", "unknown", "result", "failure").count())
+                .isEqualTo(1.0);
+        assertThat(meterRegistry.counter("platform.chat.turns", "result", "error").count()).isEqualTo(1.0);
     }
 }

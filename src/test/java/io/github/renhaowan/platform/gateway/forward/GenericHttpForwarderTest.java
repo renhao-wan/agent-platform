@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
+import io.github.renhaowan.platform.common.TraceContext;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +22,7 @@ class GenericHttpForwarderTest {
     private final AtomicReference<String> lastQuery = new AtomicReference<>();
     private final AtomicReference<String> lastBody = new AtomicReference<>();
     private final AtomicReference<String> lastRawPath = new AtomicReference<>();
+    private final AtomicReference<String> lastTraceHeader = new AtomicReference<>();
 
     @BeforeEach
     void start() throws Exception {
@@ -28,6 +30,7 @@ class GenericHttpForwarderTest {
         port = server.getAddress().getPort();
         server.createContext("/ping", exchange -> {
             lastQuery.set(exchange.getRequestURI().getRawQuery());
+            lastTraceHeader.set(exchange.getRequestHeaders().getFirst(TraceContext.HEADER));
             byte[] body = "{\"service\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
@@ -90,6 +93,25 @@ class GenericHttpForwarderTest {
         assertThat(result.status()).isEqualTo(200);
         assertThat(result.body()).contains("\"service\":\"ok\"");
         assertThat(lastQuery.get()).contains("name=room-a").contains("capacity=8");
+    }
+
+    @Test
+    void outboundRequestCarriesCurrentTraceId() throws Exception {
+        TraceContext.set("0123456789abcdef");
+        try {
+            forwarder.forward(tool("GET", "http://localhost:" + port + "/ping"), args("{}"), null);
+
+            assertThat(lastTraceHeader.get()).isEqualTo("0123456789abcdef");
+        } finally {
+            TraceContext.clear();
+        }
+    }
+
+    @Test
+    void outboundRequestOmitsTraceHeaderOutsideRequestContext() throws Exception {
+        forwarder.forward(tool("GET", "http://localhost:" + port + "/ping"), args("{}"), null);
+
+        assertThat(lastTraceHeader.get()).isNull();
     }
 
     @Test

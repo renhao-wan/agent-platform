@@ -68,9 +68,13 @@ CREATE TABLE IF NOT EXISTS chat_message (
     content        TEXT         NOT NULL,
     tool_name      VARCHAR(128) NULL,
     tool_arguments TEXT         NULL,
+    trace_id       VARCHAR(32)  NULL,
     created_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- 已有数据卷增量补列（CREATE TABLE IF NOT EXISTS 不会给旧表加列）
+ALTER TABLE chat_message ADD COLUMN IF NOT EXISTS trace_id VARCHAR(32);
 CREATE INDEX IF NOT EXISTS idx_msg_session ON chat_message (session_key, id);
+CREATE INDEX IF NOT EXISTS idx_msg_trace ON chat_message (trace_id);
 
 -- M2.5：上下文裁剪保留的关键里程碑
 CREATE TABLE IF NOT EXISTS checkpoint (

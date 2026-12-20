@@ -3,6 +3,7 @@ package io.github.renhaowan.platform.gateway.forward;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.renhaowan.platform.common.TraceContext;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
@@ -106,6 +107,11 @@ public class GenericHttpForwarder {
             if (onBehalfOfUserId != null) {
                 // 不带此头时，业务系统会把所有操作记在系统账号名下，"查我的预订"就查不出真实数据
                 spec.header(ON_BEHALF_OF_HEADER, onBehalfOfUserId);
+            }
+            String traceId = TraceContext.currentTraceId();
+            if (traceId != null && !traceId.isBlank()) {
+                // 只透传不要求业务系统配合：排障时按 traceId 能对齐平台日志与业务系统访问日志
+                spec.header(TraceContext.HEADER, traceId);
             }
 
             return spec.exchange((request, response) -> {

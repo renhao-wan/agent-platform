@@ -1,6 +1,8 @@
 package io.github.renhaowan.platform.agent.sse;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.renhaowan.platform.common.TraceContext;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -51,17 +53,24 @@ public class AgentEventEmitter {
 
     private final SseEmitter emitter;
     private final ObjectMapper mapper;
+    private final String traceId;
     private final ScheduledFuture<?> heartbeatTask;
     private volatile boolean closed = false;
 
     public AgentEventEmitter(SseEmitter emitter, ObjectMapper mapper) {
-        this(emitter, mapper, DEFAULT_HEARTBEAT_MS);
+        this(emitter, mapper, DEFAULT_HEARTBEAT_MS, TraceContext.currentTraceId());
     }
 
     /** {@code heartbeatIntervalMs <= 0} 关闭保活（测试或不部署在代理后时可用）。 */
     public AgentEventEmitter(SseEmitter emitter, ObjectMapper mapper, long heartbeatIntervalMs) {
+        this(emitter, mapper, heartbeatIntervalMs, TraceContext.currentTraceId());
+    }
+
+    /** traceId 随每条事件下发（前端报障时一并给出，后端按它 grep 日志与 chat_message）。 */
+    public AgentEventEmitter(SseEmitter emitter, ObjectMapper mapper, long heartbeatIntervalMs, String traceId) {
         this.emitter = emitter;
         this.mapper = mapper;
+        this.traceId = traceId;
         this.heartbeatTask = heartbeatIntervalMs > 0
                 ? HEARTBEATS.scheduleAtFixedRate(this::heartbeat,
                         heartbeatIntervalMs, heartbeatIntervalMs, TimeUnit.MILLISECONDS)
@@ -94,12 +103,27 @@ public class AgentEventEmitter {
             return;
         }
         try {
-            emitter.send(SseEmitter.event().name(event).data(mapper.writeValueAsString(data)));
+            emitter.send(SseEmitter.event().name(event).data(mapper.writeValueAsString(withTraceId(data))));
         } catch (Exception e) {
             closed = true;
             cancelHeartbeat();
             log.warn("sse emit failed ({}), drop following events: {}", event, e.getMessage());
         }
+    }
+
+    /** 给事件载荷补上 traceId；调用方传的都是不可变 Map，这里复制一份再追加。 */
+    private Object withTraceId(Object data) {
+        if (traceId == null || traceId.isBlank() || !(data instanceof Map<?, ?> map)) {
+            return data;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() != null) {
+                payload.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+        }
+        payload.putIfAbsent(TraceContext.MDC_KEY, traceId);
+        return payload;
     }
 
     /** 连接是否已断开；AgentRunner 据此停止循环、把待确认操作按拒绝处理。 */

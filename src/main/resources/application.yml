@@ -3,6 +3,12 @@ server:
   # 滚动发布/停机时不立刻掐断在途请求（含正在收尾的对话）；SSE 仍受下面 30 秒上限约束。
   shutdown: graceful
 
+logging:
+  pattern:
+    # 每行带上请求 traceId（[   ] 为空表示后台线程/启动日志，不在某个请求上下文里）；
+    # Probe 参见 TraceIdFilter / TraceContext。日志采集（Promtail/Loki）与 grep 都按这个格式找。
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%X{traceId:-}] [%t] %-40.40logger{39} : %m%n"
+
 spring:
   application:
     name: agent-platform
@@ -154,6 +160,16 @@ management:
   # 需要抓取 prometheus 时由监控侧经内网访问，或另行加认证后再对外。
   server:
     port: ${MANAGEMENT_PORT:8081}
+  metrics:
+    distribution:
+      # 告警与看板的 P95 走 histogram_quantile(…_bucket)，必须显式开启桶导出（默认只有 count/sum/max）
+      percentiles-histogram:
+        "[http.server.requests]": true
+        "[platform.llm.duration]": true
+        "[platform.chat.duration]": true
+        "[platform.contract.sync.duration]": true
+        "[knowledge.search.duration]": true
+        "[knowledge.embedding.duration]": true
   endpoints:
     web:
       exposure:

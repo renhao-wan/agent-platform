@@ -49,6 +49,7 @@ public class AgentSessionServiceImpl implements AgentSessionService {
         message.setContent(content);
         message.setToolName(toolName);
         message.setToolArguments(toolArguments);
+        message.setTraceId(io.github.renhaowan.platform.common.TraceContext.currentTraceId());
         messageMapper.insert(message);
     }
 

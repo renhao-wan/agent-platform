@@ -35,6 +35,7 @@
 5. **轻量 RBAC 与三道权限闸门**：JWT 只带身份（uid + 调用方 cid），角色与权限在每次请求时回库加载，停用或降权在下一个请求生效；管理端提供角色-权限矩阵。三道闸门分别是清单组装、执行点鉴权和敏感操作人工确认。清单组装把能力与权限要求一并下发给模型，不按权限裁剪，否则模型会把权限问题答成能力问题；执行点鉴权是真正的安全边界；敏感操作需要人工二次确认。校验依据是代码里的用户权限集合，与模型输出无关。
 6. **Agentic RAG**：制度文档按 Markdown 标题切块并写入 pgvector；检索封装为内部工具 `search_knowledge`，由模型在循环中决定何时检索、用什么 query。可见性在检索 SQL 内过滤，无权内容不进入候选集（[设计](docs/architecture/KNOWLEDGE-RAG.md)）。
 7. **中间件三前提**：出站映射 `user_mapping` 按来源把平台用户映射为业务系统用户号（无映射 fail-closed，不再依赖"同 id"假设）；`api_client` + JWT 调用方标识 `cid` 让会话与用量可按调用方隔离；`user_identity` + `/api/v1/auth/exchange` 支持受信任的外部身份换取平台 JWT（`IdentityProvider` 扩展点已实现 local / feishu）。管理接口 `/admin/mappings`、`/admin/clients`、`/admin/identities`，见 [决策 11](docs/decisions/11-调用方隔离与身份联邦.md)。
+8. **可观测性**：每个请求生成 traceId 写入 MDC/日志、SSE 事件、`chat_message` 与出站请求头 `X-Trace-Id`，一个编号串起对话与排障；Prometheus 抓取 `8081/actuator/prometheus` 的业务指标，Alertmanager 规则经独立转发器推送到飞书机器人；Promtail → Loki 采集容器日志，Grafana 预置指标 + 日志看板。监控组件放在 compose 的 `monitoring` profile，端口只绑本机回环，见 [OBSERVABILITY.md](docs/architecture/OBSERVABILITY.md) 与 [决策 12](docs/decisions/12-可观测性落地.md)。
 
 ## 快速开始
 
@@ -49,6 +50,11 @@ cp .env.example .env
 docker compose up -d --build
 
 # 3. 浏览器打开 http://localhost:8000/ 开始对话
+
+# 4. 可选：同时起可观测性组件（Prometheus / Alertmanager / 飞书转发器 / Loki / Promtail / Grafana）
+docker compose --profile monitoring up -d --build
+# Grafana: http://127.0.0.1:3000（默认 admin/admin，仅本机回环；上线改密码）
+# 飞书告警需在 .env 配 FEISHU_WEBHOOK_URL（及关键词/签名），详见 docs/architecture/OBSERVABILITY.md
 ```
 
 种子账号：`admin/admin123`（ADMIN）、`staff01/staff123`（STAFF）。
@@ -80,7 +86,9 @@ cd ../business-systems && docker compose up -d --build
 
 当前只支持单实例。敏感确认的挂起状态（`ConfirmManager`）和同会话串行化（`SessionLockRegistry`）都保存在进程内存中：多实例部署时，确认请求可能落到 A 实例、用户的批准落到 B 实例，A 上的循环只能等到超时并视为拒绝；同一会话的并发请求也可能被不同实例同时放行。需要多实例时，把两者换成共享存储加幂等键（确认 token 落库、按会话加分布式锁），并同步调整 `docs/decisions/08-契约快照对账.md` 中定时对账的互斥假设。
 
-Actuator（`health` / `prometheus`）在独立管理端口 8081，不与业务共用 8000；compose 不发布该端口，监控侧通过容器内网访问。
+当前的运行态（确认挂起、同会话锁、登录限流、部分对账互斥）是单实例内存实现；可观测性组件（`monitoring` profile）同样按单实例设计：Promtail 采集本机 Docker 容器日志、Loki 本地文件存储、Prometheus/Alertmanager 单副本，告警消息经独立转发器送到飞书。
+
+Actuator（`health` / `prometheus`）在独立管理端口 8081，不与业务共用 8000；宿主机只绑定回环 `127.0.0.1:8081`（`MANAGEMENT_PORT_BINDING` 可覆盖），Prometheus 经 compose 内网按服务名 `agent-platform:8081` 抓取，不暴露公网。
 
 ## 性能数据
 
@@ -94,10 +102,10 @@ Actuator（`health` / `prometheus`）在独立管理端口 8081，不与业务�
 
 ## 技术栈
 
-Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-Plus · PostgreSQL 16（pgvector）· SSE · WireMock · Docker Compose
+Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-Plus · PostgreSQL 16（pgvector）· SSE · WireMock · Prometheus · Alertmanager · Loki · Promtail · Grafana · Docker Compose
 
 ## 测试
 
 ```bash
-mvn test    # 327 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、RBAC（身份加载 / 权限映射 / /admin URI 判定）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁与知识检索
+mvn test    # 346 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、RBAC（身份加载 / 权限映射 / /admin URI 判定）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁与知识检索、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数
 ```

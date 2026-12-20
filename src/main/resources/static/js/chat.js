@@ -49,6 +49,7 @@ function resetTrace() {
 function newChat() {
   if (busy) return;
   sessionKey = null;
+  traceId = null;
   sessionStorage.removeItem("sessionKey");
   resetTrace();
   $("ident-session").textContent = "待建立";
@@ -195,6 +196,7 @@ async function openSession(key) {
 
     resetTrace();
     sessionKey = key;
+    traceId = null;
     sessionStorage.setItem("sessionKey", key);
     $("ident-session").textContent = key.slice(0, 8);
     $("hint-session").textContent = "会话 " + key.slice(0, 8);
@@ -409,9 +411,10 @@ function handle(event, data) {
   switch (event) {
     case "session":
       sessionKey = data.sessionKey;
+      if (data.traceId) traceId = data.traceId;
       sessionStorage.setItem("sessionKey", sessionKey);
       $("ident-session").textContent = sessionKey.slice(0, 8);
-      $("hint-session").textContent = "会话 " + sessionKey.slice(0, 8);
+      $("hint-session").textContent = "会话 " + sessionKey.slice(0, 8) + (traceId ? " · trace " + traceId : "");
       loadSessions();     // 会话行已落库，历史列表立刻能看到（标题此时还是「新对话」）
       break;
 
@@ -450,7 +453,8 @@ function handle(event, data) {
       setBusy(false);
       setStatus("idle", "空闲");
       closeConfirm();          // 运行已中止，挂起的确认项随之作废，面板不能留着
-      addError(data.message || "未知错误");
+      if (data.traceId) traceId = data.traceId;
+      addError((data.message || "未知错误") + (data.traceId ? "（trace " + data.traceId + "）" : ""));
       break;
 
     case "done": {
