@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
+import io.github.renhaowan.platform.common.QueryKeywords;
 import io.github.renhaowan.platform.common.credential.CredentialAad;
 import io.github.renhaowan.platform.common.credential.CredentialEncryption;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
@@ -455,15 +458,39 @@ public class UserTokenServiceImpl implements UserTokenService {
     }
 
     @Override
-    public List<BindingView> list(String sourceKey, Long userId) {
-        QueryWrapper<UserToken> query = new QueryWrapper<UserToken>()
-                .orderByAsc("source_key", "user_id");
+    public PageResult<BindingView> page(String sourceKey, Long userId, PageQuery page, String keyword, String status) {
+        QueryWrapper<UserToken> query = new QueryWrapper<>();
         if (sourceKey != null && !sourceKey.isBlank()) {
             query.eq("source_key", sourceKey.trim());
         }
         if (userId != null) {
             query.eq("user_id", userId);
         }
+        if (status != null && !status.isBlank()) {
+            String normalizedStatus = status.strip();
+            if (!STATUS_ACTIVE.equals(normalizedStatus) && !STATUS_INVALID.equals(normalizedStatus)) {
+                throw new IllegalArgumentException("status 只能是 ACTIVE 或 INVALID");
+            }
+            query.eq("status", normalizedStatus);
+        }
+        String k = QueryKeywords.normalized(keyword);
+        if (!k.isEmpty()) {
+            String like = QueryKeywords.likePattern(k.toLowerCase());
+            Long uid = QueryKeywords.parseId(k);
+            query.and(w -> {
+                w.apply("LOWER(source_key) LIKE {0}", like)
+                        .or().apply("LOWER(backend_username) LIKE {0}", like)
+                        .or().apply("user_id IN (SELECT id FROM app_user WHERE LOWER(username) LIKE {0})", like);
+                if (uid != null) {
+                    w.or().eq("user_id", uid);
+                }
+            });
+        }
+        long total = QueryKeywords.countOf(tokenMapper.selectCount(query));
+        if (total == 0) {
+            return PageResult.of(List.of(), 0, page);
+        }
+        query.orderByAsc("source_key", "user_id").last(page.limitClause());
         List<UserToken> rows = tokenMapper.selectList(query);
         Map<Long, String> usernames = new LinkedHashMap<>();
         List<Long> userIds = rows.stream().map(UserToken::getUserId).distinct().toList();
@@ -475,9 +502,10 @@ public class UserTokenServiceImpl implements UserTokenService {
             }
         }
         Map<Long, String> finalUsernames = usernames;
-        return rows.stream().map(row -> new BindingView(row.getId(), row.getSourceKey(), row.getUserId(),
-                finalUsernames.get(row.getUserId()), row.getBackendUsername(), row.getStatus(),
+        List<BindingView> items = rows.stream().map(row -> new BindingView(row.getId(), row.getSourceKey(),
+                row.getUserId(), finalUsernames.get(row.getUserId()), row.getBackendUsername(), row.getStatus(),
                 row.getStatusReason(), row.getVerifiedAt(), row.getCreatedAt(), row.getUpdatedAt())).toList();
+        return PageResult.of(items, total, page);
     }
 
     @Override

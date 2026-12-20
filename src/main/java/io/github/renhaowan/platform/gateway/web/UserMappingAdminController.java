@@ -1,11 +1,12 @@
 package io.github.renhaowan.platform.gateway.web;
 
 import io.github.renhaowan.platform.common.ApiResponse;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -38,9 +39,12 @@ public class UserMappingAdminController {
     private final UserMappingService userMappingService;
 
     @GetMapping
-    public ApiResponse<List<UserMappingService.MappingView>> list(
-            @RequestParam(required = false) String sourceKey) {
-        return ApiResponse.ok(userMappingService.list(sourceKey));
+    public ApiResponse<PageResult<UserMappingService.MappingView>> list(
+            @RequestParam(required = false) String sourceKey,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return ApiResponse.ok(userMappingService.page(sourceKey, PageQuery.of(page, size), keyword));
     }
 
     @PutMapping("/{sourceKey}/{userId}")

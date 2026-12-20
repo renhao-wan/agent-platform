@@ -7,6 +7,9 @@ import io.github.renhaowan.platform.agent.auth.entity.AppRole;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.mapper.AppRoleMapper;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
+import io.github.renhaowan.platform.common.QueryKeywords;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -29,12 +32,35 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
     private final AppRoleMapper roleMapper;
 
     @Override
-    public List<UserView> list() {
+    public PageResult<UserView> page(PageQuery page, String keyword, String role, Boolean enabled) {
+        QueryWrapper<AppUser> query = new QueryWrapper<>();
+        String k = QueryKeywords.normalized(keyword);
+        if (!k.isEmpty()) {
+            String like = QueryKeywords.likePattern(k.toLowerCase());
+            Long uid = QueryKeywords.parseId(k);
+            query.and(w -> {
+                w.apply("LOWER(username) LIKE {0}", like);
+                if (uid != null) {
+                    w.or().eq("id", uid);
+                }
+            });
+        }
+        if (role != null && !role.isBlank()) {
+            query.eq("role", role.strip());
+        }
+        if (enabled != null) {
+            query.eq("status", enabled ? AppUser.STATUS_ENABLED : 0);
+        }
+        long total = QueryKeywords.countOf(userMapper.selectCount(query));
+        if (total == 0) {
+            return PageResult.of(List.of(), 0, page);
+        }
+        query.orderByAsc("id").last(page.limitClause());
         Map<String, String> roleNames = roleNames();
-        return userMapper.selectList(new QueryWrapper<AppUser>().orderByAsc("id"))
-                .stream()
+        List<UserView> items = userMapper.selectList(query).stream()
                 .map(user -> AppUserAdminService.view(user, roleNames.get(user.getRole())))
                 .toList();
+        return PageResult.of(items, total, page);
     }
 
     @Override

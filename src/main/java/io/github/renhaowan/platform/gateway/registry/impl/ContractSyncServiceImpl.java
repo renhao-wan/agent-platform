@@ -3,6 +3,9 @@ package io.github.renhaowan.platform.gateway.registry.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.renhaowan.platform.agent.AgentProperties;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
+import io.github.renhaowan.platform.common.QueryKeywords;
 import io.github.renhaowan.platform.gateway.credential.CredentialUnavailableException;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
@@ -181,12 +184,42 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     @Override
     public List<SourceView> sources() {
         return sourceRegistry.listAll().stream()
-                .map(source -> SourceView.of(source,
-                        connectionService.findConnection(source.getSourceKey()).orElse(null),
-                        safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_INVOKE),
-                        safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_CONTRACT_FETCH),
-                        safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_OAUTH_CLIENT)))
+                .map(this::viewOf)
                 .toList();
+    }
+
+    @Override
+    public PageResult<SourceView> pageSources(PageQuery page, String keyword, String status, Boolean enabled) {
+        QueryWrapper<ToolSource> query = new QueryWrapper<>();
+        String k = QueryKeywords.normalized(keyword);
+        if (!k.isEmpty()) {
+            String like = QueryKeywords.likePattern(k.toLowerCase());
+            query.and(w -> w.apply("LOWER(source_key) LIKE {0}", like)
+                    .or().apply("LOWER(contract_url) LIKE {0}", like));
+        }
+        if (status != null && !status.isBlank()) {
+            query.eq("status", status.strip());
+        }
+        if (enabled != null) {
+            query.eq("enabled", enabled ? 1 : 0);
+        }
+        long total = QueryKeywords.countOf(sourceMapper.selectCount(query));
+        if (total == 0) {
+            return PageResult.of(List.of(), 0, page);
+        }
+        query.orderByAsc("source_key").last(page.limitClause());
+        List<SourceView> items = sourceMapper.selectList(query).stream()
+                .map(this::viewOf)
+                .toList();
+        return PageResult.of(items, total, page);
+    }
+
+    private SourceView viewOf(ToolSource source) {
+        return SourceView.of(source,
+                connectionService.findConnection(source.getSourceKey()).orElse(null),
+                safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_INVOKE),
+                safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_CONTRACT_FETCH),
+                safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_OAUTH_CLIENT));
     }
 
     private SourceConnectionService.CredentialSummary safeSummary(String sourceKey, String purpose) {

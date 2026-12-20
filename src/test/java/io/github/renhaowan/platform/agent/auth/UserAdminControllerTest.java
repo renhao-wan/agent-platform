@@ -8,6 +8,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.common.ApiResponse;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -31,12 +33,19 @@ class UserAdminControllerTest {
     }
 
     @Test
-    void listAndCreateDelegateToService() {
+    void listPassesPageAndFiltersAndCreateDelegatesToService() {
         AppUserAdminService.UserView v = view(3L, "STAFF", true);
-        when(service.list()).thenReturn(List.of(v));
+        PageQuery page = PageQuery.of(2, 20);
+        when(service.page(page, "new", "STAFF", true)).thenReturn(PageResult.of(List.of(v), 21, page));
         when(service.create(any())).thenReturn(v);
 
-        assertThat(controller.list().data()).containsExactly(v);
+        ApiResponse<PageResult<AppUserAdminService.UserView>> listed =
+                controller.list(2, 20, "new", "STAFF", true);
+        assertThat(listed.data().items()).containsExactly(v);
+        assertThat(listed.data().total()).isEqualTo(21);
+        assertThat(listed.data().page()).isEqualTo(2);
+        assertThat(listed.data().size()).isEqualTo(20);
+        verify(service).page(page, "new", "STAFF", true);
         assertThat(controller.create(new UserAdminController.CreateUserRequest("newbie", "password123", "STAFF"))
                 .data()).isEqualTo(v);
         verify(service).create(new AppUserAdminService.CreateCommand("newbie", "password123", "STAFF"));

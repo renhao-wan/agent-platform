@@ -3,6 +3,9 @@ package io.github.renhaowan.platform.gateway.mapping.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
+import io.github.renhaowan.platform.common.QueryKeywords;
 import io.github.renhaowan.platform.gateway.mapping.UserMapping;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingMapper;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
@@ -36,12 +39,30 @@ public class UserMappingServiceImpl implements UserMappingService {
     }
 
     @Override
-    public List<MappingView> list(String sourceKey) {
-        QueryWrapper<UserMapping> query = new QueryWrapper<UserMapping>().orderByAsc("source_key", "user_id");
+    public PageResult<MappingView> page(String sourceKey, PageQuery page, String keyword) {
+        QueryWrapper<UserMapping> query = new QueryWrapper<>();
         if (sourceKey != null && !sourceKey.isBlank()) {
-            query.eq("source_key", sourceKey);
+            query.eq("source_key", sourceKey.strip());
         }
-        return mappingMapper.selectList(query).stream().map(UserMappingServiceImpl::view).toList();
+        String k = QueryKeywords.normalized(keyword);
+        if (!k.isEmpty()) {
+            String like = QueryKeywords.likePattern(k.toLowerCase());
+            Long uid = QueryKeywords.parseId(k);
+            query.and(w -> {
+                w.apply("LOWER(external_user_id) LIKE {0}", like);
+                if (uid != null) {
+                    w.or().eq("user_id", uid);
+                }
+            });
+        }
+        long total = QueryKeywords.countOf(mappingMapper.selectCount(query));
+        if (total == 0) {
+            return PageResult.of(List.of(), 0, page);
+        }
+        query.orderByAsc("source_key", "user_id").last(page.limitClause());
+        List<MappingView> items = mappingMapper.selectList(query).stream()
+                .map(UserMappingServiceImpl::view).toList();
+        return PageResult.of(items, total, page);
     }
 
     @Override

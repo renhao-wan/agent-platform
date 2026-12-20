@@ -6,6 +6,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.common.ApiResponse;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -18,12 +20,17 @@ class UserMappingAdminControllerTest {
     private final UserMappingAdminController controller = new UserMappingAdminController(service);
 
     @Test
-    void listIsFilterableBySource() {
+    void listPassesSourcePageAndKeyword() {
         UserMappingService.MappingView view = new UserMappingService.MappingView(
                 1L, "booking", 7L, "101", LocalDateTime.of(2026, 12, 19, 10, 0));
-        when(service.list("booking")).thenReturn(List.of(view));
+        PageQuery page = PageQuery.of(1, 10);
+        when(service.page("booking", page, "101")).thenReturn(PageResult.of(List.of(view), 1, page));
 
-        assertThat(controller.list("booking").data()).containsExactly(view);
+        ApiResponse<PageResult<UserMappingService.MappingView>> response = controller.list("booking", "101", 1, 10);
+
+        assertThat(response.data().items()).containsExactly(view);
+        assertThat(response.data().total()).isEqualTo(1);
+        verify(service).page("booking", page, "101");
     }
 
     @Test

@@ -12,6 +12,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import io.github.renhaowan.platform.agent.AgentProperties;
 import io.github.renhaowan.platform.common.GlobalExceptionHandler;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.registry.ToolCatalogChangedEvent;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
@@ -52,16 +54,34 @@ class ProtocolAdminControllerTest {
         tool.setConfirmOverridden(1);
         tool.setRequireConfirm(1);
         tool.setEnabled(0);
-        when(registry.listAll("gw1")).thenReturn(List.of(tool));
+        PageQuery page = PageQuery.of(1, 10);
+        when(registry.pageAll("gw1", page, null, null, null))
+                .thenReturn(PageResult.of(List.of(tool), 1, page));
 
         mvc.perform(get("/admin/tools"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].requiredPermission").value("iot:read"))
-                .andExpect(jsonPath("$.data[0].contractRequiredPermission").value("booking:cancel"))
-                .andExpect(jsonPath("$.data[0].permissionOverridden").value(true))
-                .andExpect(jsonPath("$.data[0].requireConfirm").value(true))
-                .andExpect(jsonPath("$.data[0].confirmOverridden").value(true))
-                .andExpect(jsonPath("$.data[0].enabled").value(false));
+                .andExpect(jsonPath("$.data.items[0].requiredPermission").value("iot:read"))
+                .andExpect(jsonPath("$.data.items[0].contractRequiredPermission").value("booking:cancel"))
+                .andExpect(jsonPath("$.data.items[0].permissionOverridden").value(true))
+                .andExpect(jsonPath("$.data.items[0].requireConfirm").value(true))
+                .andExpect(jsonPath("$.data.items[0].confirmOverridden").value(true))
+                .andExpect(jsonPath("$.data.items[0].enabled").value(false))
+                .andExpect(jsonPath("$.data.total").value(1));
+    }
+
+    @Test
+    void listPassesPagingAndFiltersToRegistry() throws Exception {
+        PageQuery page = PageQuery.of(2, 20);
+        when(registry.pageAll("gw1", page, "cancel", "booking", "enabled"))
+                .thenReturn(PageResult.of(List.of(tool()), 23, page));
+
+        mvc.perform(get("/admin/tools")
+                        .param("page", "2").param("size", "20")
+                        .param("keyword", "cancel").param("sourceKey", "booking").param("state", "enabled"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(23))
+                .andExpect(jsonPath("$.data.page").value(2))
+                .andExpect(jsonPath("$.data.size").value(20));
     }
 
     @Test

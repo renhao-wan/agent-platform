@@ -6,6 +6,9 @@ import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.entity.UserIdentity;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
 import io.github.renhaowan.platform.agent.auth.mapper.UserIdentityMapper;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
+import io.github.renhaowan.platform.common.QueryKeywords;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -33,13 +36,32 @@ public class UserIdentityServiceImpl implements UserIdentityService {
     }
 
     @Override
-    public List<IdentityView> list(String provider) {
-        QueryWrapper<UserIdentity> query = new QueryWrapper<UserIdentity>()
-                .orderByAsc("provider", "external_user_id");
+    public PageResult<IdentityView> page(PageQuery page, String provider, String keyword) {
+        QueryWrapper<UserIdentity> query = new QueryWrapper<>();
         if (provider != null && !provider.isBlank()) {
-            query.eq("provider", provider);
+            query.eq("provider", provider.strip());
         }
-        return identityMapper.selectList(query).stream().map(UserIdentityServiceImpl::view).toList();
+        String k = QueryKeywords.normalized(keyword);
+        if (!k.isEmpty()) {
+            String like = QueryKeywords.likePattern(k.toLowerCase());
+            Long uid = QueryKeywords.parseId(k);
+            query.and(w -> {
+                w.apply("LOWER(provider) LIKE {0}", like)
+                        .or().apply("LOWER(external_user_id) LIKE {0}", like)
+                        .or().apply("user_id IN (SELECT id FROM app_user WHERE LOWER(username) LIKE {0})", like);
+                if (uid != null) {
+                    w.or().eq("user_id", uid);
+                }
+            });
+        }
+        long total = QueryKeywords.countOf(identityMapper.selectCount(query));
+        if (total == 0) {
+            return PageResult.of(List.of(), 0, page);
+        }
+        query.orderByAsc("provider", "external_user_id").last(page.limitClause());
+        List<IdentityView> items = identityMapper.selectList(query).stream()
+                .map(UserIdentityServiceImpl::view).toList();
+        return PageResult.of(items, total, page);
     }
 
     @Override

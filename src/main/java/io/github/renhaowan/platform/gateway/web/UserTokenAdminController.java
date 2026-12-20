@@ -1,8 +1,9 @@
 package io.github.renhaowan.platform.gateway.web;
 
 import io.github.renhaowan.platform.common.ApiResponse;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -24,10 +25,14 @@ public class UserTokenAdminController {
     private final UserTokenService userTokenService;
 
     @GetMapping
-    public ApiResponse<List<UserTokenService.BindingView>> list(
+    public ApiResponse<PageResult<UserTokenService.BindingView>> list(
             @RequestParam(required = false) String sourceKey,
-            @RequestParam(required = false) Long userId) {
-        return ApiResponse.ok(userTokenService.list(sourceKey, userId));
+            @RequestParam(required = false) Long userId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return ApiResponse.ok(userTokenService.page(sourceKey, userId, PageQuery.of(page, size), keyword, status));
     }
 
     @DeleteMapping("/{sourceKey}/{userId}")

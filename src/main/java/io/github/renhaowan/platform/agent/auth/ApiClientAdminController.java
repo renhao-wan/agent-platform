@@ -2,6 +2,8 @@ package io.github.renhaowan.platform.agent.auth;
 
 import io.github.renhaowan.platform.agent.memory.AgentSessionService;
 import io.github.renhaowan.platform.common.ApiResponse;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -39,8 +41,12 @@ public class ApiClientAdminController {
     private final AgentSessionService sessionService;
 
     @GetMapping
-    public ApiResponse<List<ApiClientService.ClientView>> list() {
-        return ApiResponse.ok(apiClientService.list());
+    public ApiResponse<PageResult<ApiClientService.ClientView>> list(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Boolean enabled) {
+        return ApiResponse.ok(apiClientService.page(PageQuery.of(page, size), keyword, enabled));
     }
 
     @PostMapping

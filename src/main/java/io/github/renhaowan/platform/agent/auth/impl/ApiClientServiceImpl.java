@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.entity.ApiClient;
 import io.github.renhaowan.platform.agent.auth.mapper.ApiClientMapper;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
+import io.github.renhaowan.platform.common.QueryKeywords;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -79,9 +82,25 @@ public class ApiClientServiceImpl implements ApiClientService {
     }
 
     @Override
-    public List<ClientView> list() {
-        return clientMapper.selectList(new QueryWrapper<ApiClient>().orderByAsc("client_id"))
-                .stream().map(ApiClientServiceImpl::view).toList();
+    public PageResult<ClientView> page(PageQuery page, String keyword, Boolean enabled) {
+        QueryWrapper<ApiClient> query = new QueryWrapper<>();
+        String k = QueryKeywords.normalized(keyword);
+        if (!k.isEmpty()) {
+            String like = QueryKeywords.likePattern(k.toLowerCase());
+            query.and(w -> w.apply("LOWER(client_id) LIKE {0}", like)
+                    .or().apply("LOWER(name) LIKE {0}", like));
+        }
+        if (enabled != null) {
+            query.eq("enabled", enabled ? ApiClient.STATUS_ENABLED : 0);
+        }
+        long total = QueryKeywords.countOf(clientMapper.selectCount(query));
+        if (total == 0) {
+            return PageResult.of(List.of(), 0, page);
+        }
+        query.orderByAsc("client_id").last(page.limitClause());
+        List<ClientView> items = clientMapper.selectList(query).stream()
+                .map(ApiClientServiceImpl::view).toList();
+        return PageResult.of(items, total, page);
     }
 
     @Override

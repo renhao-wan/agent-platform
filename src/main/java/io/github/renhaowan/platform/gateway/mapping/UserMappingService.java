@@ -1,5 +1,7 @@
 package io.github.renhaowan.platform.gateway.mapping;
 
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -14,8 +16,8 @@ public interface UserMappingService {
     /** 查某用户在某来源下的业务系统用户号；未配置返回 empty。 */
     Optional<String> findExternalUserId(String sourceKey, Long userId);
 
-    /** 全部映射，可按来源过滤。 */
-    List<MappingView> list(String sourceKey);
+    /** 分页 + 筛选映射：可按来源过滤；keyword 匹配平台用户 ID 或业务系统用户号。 */
+    PageResult<MappingView> page(String sourceKey, PageQuery page, String keyword);
 
     /**
      * 新增或更新映射。唯一键 (source_key, user_id) 与 (source_key, external_user_id) 均不可冲突。

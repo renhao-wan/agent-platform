@@ -1,7 +1,10 @@
 package io.github.renhaowan.platform.gateway.registry.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.common.PlatformToolNames;
+import io.github.renhaowan.platform.common.QueryKeywords;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import io.github.renhaowan.platform.gateway.registry.mapper.ToolDefinitionMapper;
@@ -47,10 +50,35 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
     }
 
     @Override
-    public List<ToolDefinition> listAll(String gatewayId) {
-        return mapper.selectList(new QueryWrapper<ToolDefinition>()
-                .eq("gateway_id", gatewayId)
-                .orderByAsc("name"));
+    public PageResult<ToolDefinition> pageAll(String gatewayId, PageQuery page, String keyword,
+                                              String sourceKey, String state) {
+        QueryWrapper<ToolDefinition> query = new QueryWrapper<>();
+        query.eq("gateway_id", gatewayId);
+        if (sourceKey != null && !sourceKey.isBlank()) {
+            query.eq("source_key", sourceKey.strip());
+        }
+        if (state != null && !state.isBlank()) {
+            switch (state.strip()) {
+                case "enabled" -> query.eq("present", 1).eq("enabled", 1);
+                case "disabled" -> query.eq("present", 1).eq("enabled", 0);
+                case "stale" -> query.eq("present", 0);
+                default -> throw new IllegalArgumentException("state 只能是 enabled、disabled 或 stale");
+            }
+        }
+        String k = QueryKeywords.normalized(keyword);
+        if (!k.isEmpty()) {
+            String like = QueryKeywords.likePattern(k.toLowerCase());
+            query.and(w -> w.apply("LOWER(name) LIKE {0}", like)
+                    .or().apply("LOWER(description) LIKE {0}", like)
+                    .or().apply("LOWER(source_key) LIKE {0}", like));
+        }
+        long total = QueryKeywords.countOf(mapper.selectCount(query));
+        if (total == 0) {
+            return PageResult.of(List.of(), 0, page);
+        }
+        query.orderByAsc("name").last(page.limitClause());
+        List<ToolDefinition> items = mapper.selectList(query);
+        return PageResult.of(items, total, page);
     }
 
     @Override

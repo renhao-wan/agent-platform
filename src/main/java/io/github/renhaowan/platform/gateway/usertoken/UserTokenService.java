@@ -1,5 +1,7 @@
 package io.github.renhaowan.platform.gateway.usertoken;
 
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -43,8 +45,11 @@ public interface UserTokenService {
      */
     void markInvalid(String sourceKey, Long userId, String failedToken, String reason);
 
-    /** 管理端查看全部绑定（不返回令牌/密文），可按来源或用户过滤。 */
-    List<BindingView> list(String sourceKey, Long userId);
+    /**
+     * 管理端分页查看绑定（不返回令牌/密文）：可按来源或用户过滤；
+     * keyword 匹配业务系统、平台用户名、平台用户 ID 或后台用户名，status 为 ACTIVE/INVALID。
+     */
+    PageResult<BindingView> page(String sourceKey, Long userId, PageQuery page, String keyword, String status);
 
     /** 管理员撤销：置为失效并清空密文。 */
     boolean revoke(String sourceKey, Long userId);

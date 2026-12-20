@@ -1,6 +1,8 @@
 package io.github.renhaowan.platform.gateway.web;
 
 import io.github.renhaowan.platform.common.ApiResponse;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.registry.ContractSyncService;
 import io.github.renhaowan.platform.gateway.registry.SourceRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -92,8 +95,14 @@ public class ToolSourceAdminController {
     private final ContractSyncService contractSyncService;
 
     @GetMapping
-    public ApiResponse<List<ContractSyncService.SourceView>> sources() {
-        return ApiResponse.ok(contractSyncService.sources());
+    public ApiResponse<PageResult<ContractSyncService.SourceView>> sources(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Boolean enabled) {
+        return ApiResponse.ok(contractSyncService.pageSources(
+                PageQuery.of(page, size), keyword, status, enabled));
     }
 
     /** 新建来源并立即对账；抓取失败不回滚来源，状态会记为 FAILED 供管理端观察。 */

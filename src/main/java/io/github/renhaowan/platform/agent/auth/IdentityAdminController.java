@@ -1,9 +1,10 @@
 package io.github.renhaowan.platform.agent.auth;
 
 import io.github.renhaowan.platform.common.ApiResponse;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -31,9 +32,12 @@ public class IdentityAdminController {
     private final UserIdentityService userIdentityService;
 
     @GetMapping
-    public ApiResponse<List<UserIdentityService.IdentityView>> list(
-            @RequestParam(required = false) String provider) {
-        return ApiResponse.ok(userIdentityService.list(provider));
+    public ApiResponse<PageResult<UserIdentityService.IdentityView>> list(
+            @RequestParam(required = false) String provider,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return ApiResponse.ok(userIdentityService.page(PageQuery.of(page, size), provider, keyword));
     }
 
     @PutMapping("/{provider}/{externalUserId}")

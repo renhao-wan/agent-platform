@@ -15,6 +15,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.renhaowan.platform.common.GlobalExceptionHandler;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.registry.ContractSyncService;
@@ -231,18 +233,36 @@ class ToolSourceAdminControllerTest {
                         Map.of("authorizeUrl", "https://iot.local/authorize",
                                 "tokenUrl", "https://iot.local/token",
                                 "clientId", "iot-client"), true));
-        when(sync.sources()).thenReturn(List.of(view("booking"), oauthView));
+        PageQuery page = PageQuery.of(1, 10);
+        when(sync.pageSources(page, null, null, null))
+                .thenReturn(PageResult.of(List.of(view("booking"), oauthView), 2, page));
 
         mvc.perform(get("/admin/sources"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].invokeCredentialConfigured").value(true))
-                .andExpect(jsonPath("$.data[0].invokePublicConfig.headerName").value("X-Service-Key"))
-                .andExpect(jsonPath("$.data[0].invokeSecretCiphertext").doesNotExist())
-                .andExpect(jsonPath("$.data[0].secretConfig").doesNotExist())
-                .andExpect(jsonPath("$.data[1].userTokenOAuth.configured").value(true))
-                .andExpect(jsonPath("$.data[1].userTokenOAuth.clientId").value("iot-client"))
-                .andExpect(jsonPath("$.data[1].userTokenOAuth.clientSecretConfigured").value(true))
-                .andExpect(jsonPath("$.data[1].userTokenOAuth.clientSecret").doesNotExist());
+                .andExpect(jsonPath("$.data.items[0].invokeCredentialConfigured").value(true))
+                .andExpect(jsonPath("$.data.items[0].invokePublicConfig.headerName").value("X-Service-Key"))
+                .andExpect(jsonPath("$.data.items[0].invokeSecretCiphertext").doesNotExist())
+                .andExpect(jsonPath("$.data.items[0].secretConfig").doesNotExist())
+                .andExpect(jsonPath("$.data.items[1].userTokenOAuth.configured").value(true))
+                .andExpect(jsonPath("$.data.items[1].userTokenOAuth.clientId").value("iot-client"))
+                .andExpect(jsonPath("$.data.items[1].userTokenOAuth.clientSecretConfigured").value(true))
+                .andExpect(jsonPath("$.data.items[1].userTokenOAuth.clientSecret").doesNotExist())
+                .andExpect(jsonPath("$.data.total").value(2));
+    }
+
+    @Test
+    void listPassesPagingAndFiltersToSyncService() throws Exception {
+        PageQuery page = PageQuery.of(2, 20);
+        when(sync.pageSources(page, "book", "OK", true))
+                .thenReturn(PageResult.of(List.of(view("booking")), 21, page));
+
+        mvc.perform(get("/admin/sources")
+                        .param("page", "2").param("size", "20")
+                        .param("keyword", "book").param("status", "OK").param("enabled", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(21))
+                .andExpect(jsonPath("$.data.page").value(2))
+                .andExpect(jsonPath("$.data.size").value(20));
     }
 
     private static ToolSource source(String key) {

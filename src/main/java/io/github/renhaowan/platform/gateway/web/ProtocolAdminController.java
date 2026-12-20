@@ -2,11 +2,13 @@ package io.github.renhaowan.platform.gateway.web;
 
 import io.github.renhaowan.platform.agent.AgentProperties;
 import io.github.renhaowan.platform.common.ApiResponse;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.registry.ToolCatalogChangedEvent;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.time.LocalDateTime;
-import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.ResponseEntity;
@@ -61,13 +63,18 @@ public class ProtocolAdminController {
 
     /** gatewayId 可选：管理台只有一个运行时网关，缺省取当前配置。 */
     @GetMapping("/tools")
-    public ApiResponse<List<ToolView>> listTools(
-            @RequestParam(required = false) String gatewayId) {
+    public ApiResponse<PageResult<ToolView>> listTools(
+            @RequestParam(required = false) String gatewayId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String sourceKey,
+            @RequestParam(required = false) String state) {
         String scope = gatewayId == null || gatewayId.isBlank()
                 ? agentProperties.getGatewayId()
                 : gatewayId;
-        return ApiResponse.ok(registryService.listAll(scope)
-                .stream().map(ToolView::of).toList());
+        return ApiResponse.ok(registryService.pageAll(scope, PageQuery.of(page, size), keyword, sourceKey, state)
+                .map(ToolView::of));
     }
 
     /** 人工启停。契约对账只改 present，不会覆盖这里设置的 enabled。 */

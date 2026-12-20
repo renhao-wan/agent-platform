@@ -1,10 +1,11 @@
 package io.github.renhaowan.platform.agent.auth;
 
 import io.github.renhaowan.platform.common.ApiResponse;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,8 +39,13 @@ public class UserAdminController {
     private final AppUserAdminService userAdminService;
 
     @GetMapping
-    public ApiResponse<List<AppUserAdminService.UserView>> list() {
-        return ApiResponse.ok(userAdminService.list());
+    public ApiResponse<PageResult<AppUserAdminService.UserView>> list(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String role,
+            @RequestParam(required = false) Boolean enabled) {
+        return ApiResponse.ok(userAdminService.page(PageQuery.of(page, size), keyword, role, enabled));
     }
 
     @PostMapping

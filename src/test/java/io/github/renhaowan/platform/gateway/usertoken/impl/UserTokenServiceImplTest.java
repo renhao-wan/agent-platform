@@ -484,14 +484,17 @@ class UserTokenServiceImplTest {
         UserToken row = token(USER_ID, "enc:v1:key:ciphertext", UserToken.STATUS_ACTIVE);
         row.setBackendUsername("zhang");
         when(tokenMapper.selectOne(any())).thenReturn(row);
+        when(tokenMapper.selectCount(any())).thenReturn(1L);
         when(tokenMapper.selectList(any())).thenReturn(List.of(row));
 
         assertThat(service.revoke(SOURCE, USER_ID)).isTrue();
         verify(tokenMapper).update(eq(null), any());
 
-        List<UserTokenService.BindingView> views = service.list(null, null);
-        assertThat(views).hasSize(1);
-        UserTokenService.BindingView view = views.get(0);
+        io.github.renhaowan.platform.common.PageResult<UserTokenService.BindingView> page =
+                service.page(null, null, io.github.renhaowan.platform.common.PageQuery.of(1, 10), null, null);
+        assertThat(page.total()).isEqualTo(1);
+        assertThat(page.items()).hasSize(1);
+        UserTokenService.BindingView view = page.items().get(0);
         assertThat(view.sourceKey()).isEqualTo(SOURCE);
         assertThat(view.userId()).isEqualTo(USER_ID);
         assertThat(view.platformUsername()).isEqualTo("staff01");

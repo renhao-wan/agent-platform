@@ -1,5 +1,7 @@
 package io.github.renhaowan.platform.gateway.registry;
 
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
@@ -142,4 +144,9 @@ public interface ContractSyncService {
 
     /** 全部来源的最近一次对账状态（含已下线来源）。 */
     List<SourceView> sources();
+
+    /**
+     * 管理端分页来源列表：keyword 匹配来源标识/契约地址，status 为对账状态，enabled 为启停状态。
+     */
+    PageResult<SourceView> pageSources(PageQuery page, String keyword, String status, Boolean enabled);
 }

@@ -10,6 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.renhaowan.platform.common.GlobalExceptionHandler;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -32,19 +34,25 @@ class UserTokenAdminControllerTest {
     }
 
     @Test
-    void listReturnsBindingsWithoutAnyTokenField() throws Exception {
-        when(service.list("iot", null)).thenReturn(List.of(new UserTokenService.BindingView(
-                1L, "iot", 42L, "staff01", "zhang", "INVALID", "业务系统返回 401（令牌失效）",
-                LocalDateTime.of(2026, 12, 20, 10, 0), LocalDateTime.of(2026, 12, 20, 9, 0),
-                LocalDateTime.of(2026, 12, 20, 10, 5))));
+    void listReturnsPagedBindingsWithoutAnyTokenField() throws Exception {
+        PageQuery page = PageQuery.of(2, 20);
+        when(service.page("iot", null, page, "staff", "INVALID")).thenReturn(PageResult.of(
+                List.of(new UserTokenService.BindingView(
+                        1L, "iot", 42L, "staff01", "zhang", "INVALID", "业务系统返回 401（令牌失效）",
+                        LocalDateTime.of(2026, 12, 20, 10, 0), LocalDateTime.of(2026, 12, 20, 9, 0),
+                        LocalDateTime.of(2026, 12, 20, 10, 5))), 21, page));
 
-        String body = mvc.perform(get("/admin/user-tokens").param("sourceKey", "iot"))
+        String body = mvc.perform(get("/admin/user-tokens")
+                        .param("sourceKey", "iot").param("page", "2").param("size", "20")
+                        .param("keyword", "staff").param("status", "INVALID"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].sourceKey").value("iot"))
-                .andExpect(jsonPath("$.data[0].platformUsername").value("staff01"))
-                .andExpect(jsonPath("$.data[0].backendUsername").value("zhang"))
-                .andExpect(jsonPath("$.data[0].status").value("INVALID"))
-                .andExpect(jsonPath("$.data[0].statusReason").value("业务系统返回 401（令牌失效）"))
+                .andExpect(jsonPath("$.data.items[0].sourceKey").value("iot"))
+                .andExpect(jsonPath("$.data.items[0].platformUsername").value("staff01"))
+                .andExpect(jsonPath("$.data.items[0].backendUsername").value("zhang"))
+                .andExpect(jsonPath("$.data.items[0].status").value("INVALID"))
+                .andExpect(jsonPath("$.data.items[0].statusReason").value("业务系统返回 401（令牌失效）"))
+                .andExpect(jsonPath("$.data.total").value(21))
+                .andExpect(jsonPath("$.data.page").value(2))
                 .andReturn().getResponse().getContentAsString();
 
         assertThat(body).doesNotContain("tokenCiphertext").doesNotContain("enc:v1");

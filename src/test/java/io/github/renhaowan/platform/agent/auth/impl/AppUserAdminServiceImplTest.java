@@ -13,6 +13,8 @@ import io.github.renhaowan.platform.agent.auth.entity.AppRole;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.mapper.AppRoleMapper;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -90,16 +92,50 @@ class AppUserAdminServiceImplTest {
     }
 
     @Test
-    void listMapsRoleNames() {
+    void pageMapsRoleNamesAndReturnsTotal() {
+        when(userMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L);
         when(userMapper.selectList(any(QueryWrapper.class)))
                 .thenReturn(List.of(user(1L, "admin", "ADMIN", 1), user(2L, "staff01", "STAFF", 1)));
         when(roleMapper.selectList(any(QueryWrapper.class)))
                 .thenReturn(List.of(role("ADMIN", "管理员"), role("STAFF", "员工")));
 
-        List<AppUserAdminService.UserView> list = service().list();
+        PageResult<AppUserAdminService.UserView> result =
+                service().page(PageQuery.of(1, 10), null, null, null);
 
-        assertThat(list).extracting(AppUserAdminService.UserView::roleName)
+        assertThat(result.total()).isEqualTo(2);
+        assertThat(result.items()).extracting(AppUserAdminService.UserView::roleName)
                 .containsExactly("管理员", "员工");
+    }
+
+    @Test
+    void pageAppliesKeywordRoleStatusAndLimitToQuery() {
+        when(userMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
+        when(userMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(user(1L, "admin", "ADMIN", 1)));
+        when(roleMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(role("ADMIN", "管理员")));
+
+        service().page(PageQuery.of(2, 20), "admin", "ADMIN", true);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<QueryWrapper<AppUser>> captor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(userMapper).selectList(captor.capture());
+        String sql = captor.getValue().getSqlSegment();
+        assertThat(sql).contains("LOWER(username) LIKE", "role =", "status =", "ORDER BY id ASC",
+                "LIMIT 20 OFFSET 20");
+        assertThat(captor.getValue().getParamNameValuePairs().values()).contains("%admin%", "ADMIN", 1);
+    }
+
+    @Test
+    void pageReturnsEmptyWithoutListQueryWhenCountIsZero() {
+        when(userMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+
+        PageResult<AppUserAdminService.UserView> result =
+                service().page(PageQuery.of(2, 20), "ghost", "STAFF", true);
+
+        assertThat(result.items()).isEmpty();
+        assertThat(result.total()).isZero();
+        assertThat(result.page()).isEqualTo(2);
+        assertThat(result.size()).isEqualTo(20);
+        verify(userMapper, never()).selectList(any(QueryWrapper.class));
     }
 
     @Test

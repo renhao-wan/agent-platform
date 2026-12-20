@@ -6,6 +6,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.common.ApiResponse;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -17,12 +19,18 @@ class IdentityAdminControllerTest {
     private final IdentityAdminController controller = new IdentityAdminController(service);
 
     @Test
-    void listCanFilterByProvider() {
+    void listPassesPageProviderAndKeyword() {
         UserIdentityService.IdentityView view = new UserIdentityService.IdentityView(
                 1L, "feishu", "ou_1", 7L, LocalDateTime.of(2026, 12, 19, 10, 0));
-        when(service.list("feishu")).thenReturn(List.of(view));
+        PageQuery page = PageQuery.of(1, 10);
+        when(service.page(page, "feishu", "ou_1")).thenReturn(PageResult.of(List.of(view), 1, page));
 
-        assertThat(controller.list("feishu").data()).containsExactly(view);
+        ApiResponse<PageResult<UserIdentityService.IdentityView>> response =
+                controller.list("feishu", "ou_1", 1, 10);
+
+        assertThat(response.data().items()).containsExactly(view);
+        assertThat(response.data().total()).isEqualTo(1);
+        verify(service).page(page, "feishu", "ou_1");
     }
 
     @Test

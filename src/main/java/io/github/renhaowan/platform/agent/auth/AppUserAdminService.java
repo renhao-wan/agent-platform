@@ -1,8 +1,9 @@
 package io.github.renhaowan.platform.agent.auth;
 
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
 
 /**
@@ -20,7 +21,8 @@ public interface AppUserAdminService {
     record CreateCommand(String username, String password, String role) {
     }
 
-    List<UserView> list();
+    /** 分页 + 筛选用户：keyword 匹配用户名或用户 ID，role 为角色编码，enabled 为启停状态。 */
+    PageResult<UserView> page(PageQuery page, String keyword, String role, Boolean enabled);
 
     /** 创建启用的平台用户；用户名重复、角色不存在、参数非法抛 IllegalArgumentException。 */
     UserView create(CreateCommand command);

@@ -1,8 +1,9 @@
 package io.github.renhaowan.platform.agent.auth;
 
 import io.github.renhaowan.platform.agent.auth.entity.ApiClient;
+import io.github.renhaowan.platform.common.PageQuery;
+import io.github.renhaowan.platform.common.PageResult;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
 
 /**
@@ -23,7 +24,8 @@ public interface ApiClientService {
     /** 新建调用方并生成随机密钥（明文只在此返回一次）。 */
     CreatedClient create(String clientId, String name);
 
-    List<ClientView> list();
+    /** 分页 + 筛选调用方：keyword 匹配调用方标识或名称，enabled 为启停状态。 */
+    PageResult<ClientView> page(PageQuery page, String keyword, Boolean enabled);
 
     /** 启停调用方；客户端不存在返回 false，停用 {@code console} 抛 IllegalArgumentException。 */
     boolean setEnabled(String clientId, boolean enabled);
