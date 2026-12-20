@@ -1,7 +1,7 @@
-# 平台自带的运行编排：PostgreSQL（业务库 + 知识向量，同实例两库）+ agent-platform
+# 平台自带的运行编排：PostgreSQL（业务库 + 知识向量，同实例两库）+ agent-platform + admin-ui（nginx 入口）
 # 用法：docker compose up -d --build
 #   本地 IDE 跑应用时只需中间件：docker compose up -d pgvector
-# 应用镜像由本目录 Dockerfile 多阶段构建（自带 jar），无需宿主机先 mvn package
+# 应用镜像由本目录 Dockerfile 多阶段构建（自带 jar），管理后台镜像由 admin-ui/Dockerfile 构建，无需宿主机预构建
 services:
   # PostgreSQL（pgvector 镜像）：business 库 agent_platform + 知识库 knowledge。
   # 第二个库由 docker/postgres-init 在空数据卷首次启动时创建（docker-entrypoint-initdb.d）。
@@ -37,7 +37,8 @@ services:
     image: ${APP_IMAGE:-agent-platform:local}
     build: .
     ports:
-      - "${APP_PORT_BINDING:-8000:8000}"
+      # 仅本机回环发布：公网入口只有 admin-ui（nginx），本地 IDE / Vite dev proxy 仍可直连 8000
+      - "${APP_PORT_BINDING:-127.0.0.1:8000:8000}"
       # 管理端口（/actuator/prometheus）：Prometheus 经 compose 内网按服务名抓取；
       # 宿主机侧只绑回环，供本机 curl / SSH 隧道访问，不暴露公网。
       - "${MANAGEMENT_PORT_BINDING:-127.0.0.1:8081:8081}"
@@ -78,6 +79,36 @@ services:
     depends_on:
       pgvector:
         condition: service_healthy
+
+  # 唯一公网入口：nginx 托管管理后台 SPA，反代 ^~ /api/ 与 ^~ /admin/ 到平台；
+  # /api/v1/chat 关闭缓冲保证 SSE 逐条到达。TLS 证书放进 ./deploy/certs 后重启本容器自动切 HTTPS。
+  admin-ui:
+    container_name: agent-platform-admin-ui
+    restart: unless-stopped
+    # 本地默认 build；生产由 CI 推送的镜像覆盖，服务器只 pull 不构建
+    image: ${ADMIN_UI_IMAGE:-agent-platform-admin-ui:local}
+    build:
+      context: ./admin-ui
+    ports:
+      - "${HTTP_PORT_BINDING:-80:80}"
+      - "${HTTPS_PORT_BINDING:-443:443}"
+    environment:
+      # 有域名且 deploy/certs 下存在证书（或 live/$DEMO_DOMAIN/）时自动启用 HTTPS
+      DEMO_DOMAIN: ${DEMO_DOMAIN:-}
+      # Basic Auth 可选：两个都非空才启用，只拦管理后台页面（API 走 Bearer JWT，避免 Authorization 头冲突）
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:-}
+      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:-}
+    volumes:
+      - ${TLS_CERT_DIR:-./deploy/certs}:/etc/nginx/certs:ro
+      - ${ACME_WEBROOT_DIR:-./deploy/acme-webroot}:/var/www/acme:ro
+    depends_on:
+      - agent-platform
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
 
   # ---- 可观测性（可选 profile：docker compose --profile monitoring up -d）----
   # 4G 服务器内存紧张时可只停 Grafana（docker compose stop grafana），用 curl 抓指标 +
@@ -193,27 +224,6 @@ services:
       - prometheus
       - loki
 
-  # 仅演示/生产启用（docker compose --profile prod up -d）：自动 HTTPS + Basic Auth + SSE 直通。
-  # 本地开发不需要反向代理，直接访问 :8000。
-  caddy:
-    container_name: agent-platform-caddy
-    image: caddy:2-alpine
-    profiles: ["prod"]
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    environment:
-      # 没有域名时用 :80 走 HTTP + Basic Auth；填域名后 Caddy 自动签发证书并启用 HTTPS
-      DEMO_DOMAIN: ${DEMO_DOMAIN:-:80}
-      BASIC_AUTH_USER: ${BASIC_AUTH_USER:-demo}
-      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:-}
-    depends_on:
-      - agent-platform
-
 volumes:
   pgvector-data:
   prometheus-data:
@@ -221,5 +231,3 @@ volumes:
   loki-data:
   promtail-positions:
   grafana-data:
-  caddy-data:
-  caddy-config:
