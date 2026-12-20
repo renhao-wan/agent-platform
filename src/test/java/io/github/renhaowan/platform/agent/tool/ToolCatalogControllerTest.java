@@ -25,6 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @SpringBootTest(properties = {
         "spring.sql.init.mode=never",
+        "platform.knowledge.enabled=false",
         "platform.rbac.seed-on-startup=false"
 })
 @AutoConfigureMockMvc

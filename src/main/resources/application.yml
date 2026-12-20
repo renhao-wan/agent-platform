@@ -16,19 +16,16 @@ spring:
     timeout-per-shutdown-phase: 30s
   ai:
     model:
-      # embedding 不走 spring.ai.openai（那是 DeepSeek 的聊天端点，没有 embeddings 接口）：
-      # 知识库的向量模型由 KnowledgeConfig 单独构造，指向 SiliconFlow。
+      # 对话与向量模型客户端由平台自建（配置存数据库、管理后台「模型配置」维护，见 DynamicChatModel /
+      # DynamicEmbeddingModel），关闭 Spring AI 的 OpenAI 自动配置，不再从环境变量绑定模型参数。
+      chat: none
       embedding: none
-    openai:
-      # 默认指向 DeepSeek 的 OpenAI 兼容端点（/v1 与不带 /v1 的路径均可用）。
-      # 换供应商只改这三个变量；换到路径不合 OpenAI 约定的服务时，另需设
-      # spring.ai.openai.chat.completions-path 覆盖默认的 /v1/chat/completions。
-      base-url: ${LLM_BASE_URL:https://api.deepseek.com}
-      api-key: ${LLM_API_KEY:missing-key}
-      chat:
-        options:
-          model: ${LLM_MODEL:deepseek-flash}
-          temperature: 0.2
+      # 其余 OpenAI 能力（语音/图片/审核）本项目均不使用；不关闭会因缺少 spring.ai.openai.api-key 启动失败
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
   datasource:
     # PostgreSQL 与知识库同实例两个库：业务库 agent_platform、知识库 knowledge。
     # 宿主机映射端口是 5433（容器内仍是 5432）。
@@ -60,14 +57,19 @@ platform:
     sync-interval-ms: ${GATEWAY_SYNC_INTERVAL_MS:300000}
     # 契约来源种子：启动时写入 tool_source（已存在则不重复插入），之后平台从数据库读取来源清单。
     # 每项是业务系统暴露 OpenAPI 契约的地址（统一为 /v3/api-docs，WireMock 模拟的两个系统也用
-    # 一条映射把自己的契约挂在同一路径上）。契约可访问就等于工具可用，不必手工导入；改了业务
-    # 系统的 @Operation 说明或 x-required-permission 声明，下一次对账即生效（默认 5 分钟，也可
-    # POST /admin/sources/sync 立即触发）。
+    # 一条映射把自己的契约挂在同一路径上）。契约可访问即登记进工具目录，不必手工导入；新工具默认
+    # 禁用，由管理员在工具目录启用并配置权限/确认治理策略。改了业务系统的 @Operation 说明或
+    # x-required-permission 声明，下一次对账会更新契约事实与建议值（默认 5 分钟，也可
+    # POST /admin/sources/sync 立即触发）；管理员的启用与治理配置不被覆盖。
     #
     # id 是对账的归属键，必填且稳定唯一：同一来源在容器内外只是 host 不同，不能因此算成两份契约。
     # 每次启动按本列表种子/刷新 CONFIG 来源；从本列表移除即软下线（工具 present=0，保留行）。
     # 管理员可在运行时用 POST/PUT/DELETE /admin/sources 管理来源，编辑过的来源归管理端所有，
-    # 配置不再覆盖它；工具定义本身永远由契约推导，管理端只读（只能启停）。
+    # 配置不再覆盖它；接口事实永远由契约推导，启用/权限/确认在 /admin/tools 配置。
+    #
+    # 可选 auth-type：来源的鉴权策略类型。当前内置 static-header（缺省）：静态服务凭证头，
+    # 沿用上面的 service-key-name / service-key-value；其他策略等真实后台确认后再按需实现，
+    # 扩展点见 gateway/forward/auth。
     #
     # GATEWAY_BACKEND_HOST 是唯一的拓扑开关：平台跑在容器里时由 docker-compose 覆盖成
     # host.docker.internal。两个仓库各自一份 compose、各占一个 docker 网络，容器解析不到
@@ -139,17 +141,14 @@ platform:
       top-k: 2
       connect-timeout-ms: 2000
       read-timeout-ms: 3000
-  # 知识库 RAG（docs/architecture/KNOWLEDGE-RAG.md）：不配置 EMBEDDING_API_KEY 时整个模块不启动，
-  # 工具不注册、不连 Postgres，平台其余功能与 mvn test 均不受影响。
+  # 知识库 RAG（docs/architecture/KNOWLEDGE-RAG.md）：模块开关看 enabled；向量模型地址/模型/密钥
+  # 在管理后台「模型配置」维护（ai_model_config.embedding）。测试环境置 enabled=false 不连向量库。
   knowledge:
     enabled: ${KNOWLEDGE_ENABLED:true}
     directory: ${KNOWLEDGE_DIR:knowledge}
     vector-store-url: ${KNOWLEDGE_DB_URL:jdbc:postgresql://localhost:5433/knowledge}
     vector-store-username: ${KNOWLEDGE_DB_USERNAME:postgres}
     vector-store-password: ${KNOWLEDGE_DB_PASSWORD:postgres}
-    embedding-base-url: ${EMBEDDING_BASE_URL:https://api.siliconflow.cn}
-    embedding-api-key: ${EMBEDDING_API_KEY:}
-    embedding-model: ${EMBEDDING_MODEL:BAAI/bge-m3}
     embedding-dimensions: 1024
     # 外部 embedding 必须有超时与重试：供应商无响应会同时拖住索引线程与在线检索。
     embedding-connect-timeout-ms: ${EMBEDDING_CONNECT_TIMEOUT_MS:3000}

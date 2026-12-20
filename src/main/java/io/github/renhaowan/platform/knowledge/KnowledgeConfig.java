@@ -1,8 +1,9 @@
 package io.github.renhaowan.platform.knowledge;
 
+import io.github.renhaowan.platform.aimodel.AiModelConfigService;
 import io.github.renhaowan.platform.knowledge.chunk.MarkdownChunker;
+import io.github.renhaowan.platform.knowledge.embedding.DynamicEmbeddingModel;
 import io.github.renhaowan.platform.knowledge.embedding.EmbeddingUsageRepository;
-import io.github.renhaowan.platform.knowledge.embedding.UsageRecordingEmbeddingModel;
 import io.github.renhaowan.platform.knowledge.eval.KnowledgeEvalService;
 import io.github.renhaowan.platform.knowledge.index.KnowledgeDocRepository;
 import io.github.renhaowan.platform.knowledge.index.KnowledgeIndexJobRepository;
@@ -11,32 +12,23 @@ import io.github.renhaowan.platform.knowledge.search.KnowledgeSearchAuditReposit
 import io.github.renhaowan.platform.knowledge.search.KnowledgeSearchService;
 import io.github.renhaowan.platform.knowledge.search.KnowledgeSearchTool;
 import io.micrometer.core.instrument.MeterRegistry;
-import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.document.MetadataMode;
 import org.springframework.ai.embedding.EmbeddingModel;
-import org.springframework.ai.openai.OpenAiEmbeddingModel;
-import org.springframework.ai.openai.OpenAiEmbeddingOptions;
-import org.springframework.ai.openai.api.OpenAiApi;
-import org.springframework.ai.retry.TransientAiException;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
-import org.springframework.retry.support.RetryTemplate;
-import org.springframework.web.client.ResourceAccessException;
-import org.springframework.web.client.RestClient;
 
 /**
- * 知识库装配。整个配置类受 {@link KnowledgeEnabledCondition} 控制——未配置 embedding key
- * 时不连 Postgres、不注册工具，平台其余功能与 {@code mvn test} 均不依赖向量库。
- * <p>为什么手动构造而不走 starter 自动配置：chat 已被 DeepSeek 占用，embedding 要指向
- * SiliconFlow；自动配置会抓主 DataSource（MySQL），也会复用 DeepSeek 的 base-url。
+ * 知识库装配。整个配置类受 {@link KnowledgeEnabledCondition}（platform.knowledge.enabled）控制，
+ * 测试环境置 false 即可不连 Postgres、不注册工具。
+ * <p>为什么手动构造而不走 starter 自动配置：chat 与 embedding 是两套独立配置（模型/密钥/地址），
+ * embedding 配置在管理后台维护，动态客户端见 {@link DynamicEmbeddingModel}；
+ * 自动配置还会抓主 DataSource，也不适合。
  */
 @Slf4j
 @Configuration
@@ -52,7 +44,7 @@ public class KnowledgeConfig {
             throw new IllegalStateException(
                     "知识库 Postgres 不可用（" + properties.getVectorStoreUrl()
                             + "）。请先启动 pgvector（docker compose up -d pgvector），"
-                            + "或清空 EMBEDDING_API_KEY 以禁用知识库。", e);
+                            + "或设置 platform.knowledge.enabled=false 以禁用知识库。", e);
         }
     }
 
@@ -91,34 +83,10 @@ public class KnowledgeConfig {
     }
 
     @Bean
-    public EmbeddingModel knowledgeEmbeddingModel(KnowledgeProperties properties,
-            EmbeddingUsageRepository usageRepository, MeterRegistry meterRegistry) {
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Duration.ofMillis(properties.getEmbeddingConnectTimeoutMs()));
-        requestFactory.setReadTimeout(Duration.ofMillis(properties.getEmbeddingReadTimeoutMs()));
-
-        OpenAiApi api = OpenAiApi.builder()
-                .baseUrl(properties.getEmbeddingBaseUrl())
-                .apiKey(properties.getEmbeddingApiKey())
-                .embeddingsPath("/v1/embeddings")
-                .restClientBuilder(RestClient.builder().requestFactory(requestFactory))
-                .build();
-        // 只对可恢复错误重试：4xx（配额/鉴权/参数错）重试多少次都不会成功
-        RetryTemplate retryTemplate = RetryTemplate.builder()
-                .maxAttempts(properties.getEmbeddingMaxAttempts())
-                .exponentialBackoff(properties.getEmbeddingRetryInitialBackoffMs(),
-                        properties.getEmbeddingRetryMultiplier(),
-                        properties.getEmbeddingRetryMaxBackoffMs())
-                .retryOn(TransientAiException.class)
-                .retryOn(ResourceAccessException.class)
-                .build();
-        EmbeddingModel delegate = new OpenAiEmbeddingModel(api, MetadataMode.EMBED,
-                OpenAiEmbeddingOptions.builder()
-                        .model(properties.getEmbeddingModel())
-                        .build(),
-                retryTemplate);
-        return new UsageRecordingEmbeddingModel(delegate, usageRepository, properties.getEmbeddingModel(),
-                meterRegistry);
+    public EmbeddingModel knowledgeEmbeddingModel(AiModelConfigService configService,
+            KnowledgeProperties properties, EmbeddingUsageRepository usageRepository,
+            MeterRegistry meterRegistry) {
+        return new DynamicEmbeddingModel(configService, properties, usageRepository, meterRegistry);
     }
 
     @Bean
@@ -153,9 +121,9 @@ public class KnowledgeConfig {
     public KnowledgeIndexService knowledgeIndexService(KnowledgeProperties properties,
             KnowledgeDocRepository repository, KnowledgeIndexJobRepository jobRepository,
             VectorStore vectorStore, MarkdownChunker markdownChunker,
-            ExecutorService knowledgeIndexExecutor) {
+            ExecutorService knowledgeIndexExecutor, AiModelConfigService configService) {
         return new KnowledgeIndexService(properties, repository, jobRepository, vectorStore,
-                markdownChunker, knowledgeIndexExecutor);
+                markdownChunker, knowledgeIndexExecutor, () -> configService.embedding().model());
     }
 
     @Bean

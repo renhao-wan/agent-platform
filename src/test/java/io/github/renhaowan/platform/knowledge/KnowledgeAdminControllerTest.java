@@ -30,7 +30,7 @@ class KnowledgeAdminControllerTest {
         ApiResponse<?> response = controller(null).reindex(false);
 
         assertThat(response.code()).isEqualTo(503);
-        assertThat(response.message()).contains("EMBEDDING_API_KEY");
+        assertThat(response.message()).contains("知识库未启用");
     }
 
     @Test
@@ -106,7 +106,7 @@ class KnowledgeAdminControllerTest {
                 .search(new KnowledgeAdminController.SearchBody("年假怎么算", "STAFF", 4));
 
         assertThat(response.code()).isEqualTo(503);
-        assertThat(response.message()).contains("EMBEDDING_API_KEY");
+        assertThat(response.message()).contains("知识库未启用");
     }
 
     @Test

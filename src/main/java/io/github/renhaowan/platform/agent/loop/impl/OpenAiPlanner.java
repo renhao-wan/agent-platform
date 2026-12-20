@@ -4,13 +4,12 @@ import io.github.renhaowan.platform.agent.loop.Planner;
 
 import java.util.List;
 import java.util.Map;
+import io.github.renhaowan.platform.aimodel.AiModelConfigService;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 /**
@@ -26,17 +25,34 @@ import org.springframework.stereotype.Component;
 @Component
 public class OpenAiPlanner implements Planner {
 
-    private final ChatClient chatClient;
-    private final String modelName;
+    private final DynamicChatModel chatModel;
+    private final AiModelConfigService configService;
+    private volatile ChatClient chatClient;
 
-    public OpenAiPlanner(ChatModel chatModel, Environment environment) {
-        this.chatClient = ChatClient.builder(chatModel).build();
-        this.modelName = environment.getProperty("spring.ai.openai.chat.options.model", "");
+    public OpenAiPlanner(DynamicChatModel chatModel, AiModelConfigService configService) {
+        this.chatModel = chatModel;
+        this.configService = configService;
+    }
+
+    /** 首次决策时再构建 ChatClient（构建会读取模型默认参数，避免应用启动期访问数据库）。 */
+    private ChatClient chatClient() {
+        ChatClient client = chatClient;
+        if (client == null) {
+            synchronized (this) {
+                client = chatClient;
+                if (client == null) {
+                    client = ChatClient.builder(chatModel).build();
+                    chatClient = client;
+                }
+            }
+        }
+        return client;
     }
 
     @Override
     public String modelName() {
-        return modelName == null || modelName.isBlank() ? "unknown" : modelName;
+        String model = configService.chat().model();
+        return model == null || model.isBlank() ? "unknown" : model;
     }
 
     /**
@@ -59,6 +75,7 @@ public class OpenAiPlanner implements Planner {
      */
     @Override
     public ChatResponse decide(List<Message> history, List<ToolCallback> tools) {
+        String modelName = modelName();
         OpenAiChatOptions.Builder options = OpenAiChatOptions.builder()
                 .toolCallbacks(tools)
                 .internalToolExecutionEnabled(false);
@@ -67,7 +84,7 @@ public class OpenAiPlanner implements Planner {
         } else if (modelName != null && modelName.startsWith("deepseek")) {
             options.extraBody(Map.of("thinking", Map.of("type", "disabled")));
         }
-        return chatClient.prompt()
+        return chatClient().prompt()
                 .messages(history)
                 .options(options.build())
                 .call()

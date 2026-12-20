@@ -74,6 +74,8 @@ class JwtAuthFilterTest {
                 .isEqualTo(RbacService.ADMIN_CONSOLE);
         assertThat(JwtAuthFilter.requiredAdminPermission("/admin/clients/console/usage"))
                 .isEqualTo(RbacService.ADMIN_CONSOLE);
+        assertThat(JwtAuthFilter.requiredAdminPermission("/admin/ai-models"))
+                .isEqualTo(RbacService.ADMIN_CONSOLE);
     }
 
     @Test

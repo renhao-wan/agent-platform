@@ -39,3 +39,12 @@ ON CONFLICT (client_id) DO NOTHING;
 INSERT INTO user_identity (provider, external_user_id, user_id)
 SELECT 'local', username, id FROM app_user
 ON CONFLICT (provider, external_user_id) DO NOTHING;
+
+-- 模型配置种子：保留默认供应商地址与模型名，密钥为空（由管理员在管理后台「模型配置」填写；
+-- 首次从旧版本升级时若 .env 仍带 LLM_API_KEY / EMBEDDING_API_KEY，启动会一次性导入数据库）。
+INSERT INTO ai_model_config (capability, base_url, api_key, model)
+VALUES ('chat', 'https://api.deepseek.com', '', 'deepseek-flash')
+ON CONFLICT (capability) DO NOTHING;
+INSERT INTO ai_model_config (capability, base_url, api_key, model)
+VALUES ('embedding', 'https://api.siliconflow.cn', '', 'BAAI/bge-m3')
+ON CONFLICT (capability) DO NOTHING;

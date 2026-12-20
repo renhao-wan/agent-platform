@@ -106,6 +106,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         if (uri.startsWith("/admin/tools")) {
             return RbacService.ADMIN_TOOL;
         }
+        if (uri.startsWith("/admin/ai-models")) {
+            return RbacService.ADMIN_CONSOLE;
+        }
         return RbacService.ADMIN_CONSOLE;
     }
 

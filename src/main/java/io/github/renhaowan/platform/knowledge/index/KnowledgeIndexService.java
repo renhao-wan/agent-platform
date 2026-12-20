@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
@@ -39,16 +40,19 @@ public class KnowledgeIndexService {
     private final VectorStore vectorStore;
     private final MarkdownChunker chunker;
     private final ExecutorService executor;
+    /** 当前向量模型名（来自管理后台「模型配置」）：模型切换后下次索引按名比对触发全量重建。 */
+    private final Supplier<String> embeddingModelName;
 
     public KnowledgeIndexService(KnowledgeProperties properties, KnowledgeDocRepository repository,
             KnowledgeIndexJobRepository jobRepository, VectorStore vectorStore,
-            MarkdownChunker chunker, ExecutorService executor) {
+            MarkdownChunker chunker, ExecutorService executor, Supplier<String> embeddingModelName) {
         this.properties = properties;
         this.repository = repository;
         this.jobRepository = jobRepository;
         this.vectorStore = vectorStore;
         this.chunker = chunker;
         this.executor = executor;
+        this.embeddingModelName = embeddingModelName;
     }
 
     /** 启动时调用：后台跑，不阻塞 Web 启动；已有任务在跑则跳过。 */
@@ -137,7 +141,7 @@ public class KnowledgeIndexService {
                 if (!force && existing.isPresent()
                         && KnowledgeDoc.STATUS_INDEXED.equals(existing.get().status())
                         && hash.equals(existing.get().contentHash())
-                        && properties.getEmbeddingModel().equals(existing.get().embeddingModel())
+                        && embeddingModelName.get().equals(existing.get().embeddingModel())
                         && chunkConfig.equals(existing.get().chunkConfig())) {
                     skipped++;
                     continue;
@@ -194,7 +198,7 @@ public class KnowledgeIndexService {
             metadata.put("section", chunk.section());
             metadata.put("visible_permission", visiblePermission);
             metadata.put("chunk_index", i);
-            metadata.put("embedding_model", properties.getEmbeddingModel());
+            metadata.put("embedding_model", embeddingModelName.get());
             // text 带前缀参与向量化；raw_text 保留正文，返回给模型时不重复来源标题
             metadata.put("raw_text", chunk.text());
 
@@ -224,7 +228,7 @@ public class KnowledgeIndexService {
         }
         repository.replaceChunks(docPath, refs);
         repository.upsertDoc(new KnowledgeDoc(docPath, hash, chunkConfig, documents.size(),
-                properties.getEmbeddingModel(), LocalDateTime.now(), KnowledgeDoc.STATUS_INDEXED));
+                embeddingModelName.get(), LocalDateTime.now(), KnowledgeDoc.STATUS_INDEXED));
         log.info("知识文档已索引 {}（{} 块，清理旧块 {}）", docPath, documents.size(), staleIds.size());
     }
 

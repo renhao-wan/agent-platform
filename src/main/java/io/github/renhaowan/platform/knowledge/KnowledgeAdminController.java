@@ -44,7 +44,7 @@ public class KnowledgeAdminController {
     public ApiResponse<?> search(@RequestBody SearchBody body) {
         KnowledgeSearchService service = searchService.getIfAvailable();
         if (service == null) {
-            return ApiResponse.error(503, "知识库未启用（EMBEDDING_API_KEY 为空）");
+            return ApiResponse.error(503, "知识库未启用");
         }
         String query = body.query() == null ? "" : body.query().strip();
         if (query.isEmpty()) {
@@ -64,7 +64,7 @@ public class KnowledgeAdminController {
     public ApiResponse<?> reindex(@RequestParam(defaultValue = "false") boolean force) {
         KnowledgeIndexService service = indexService.getIfAvailable();
         if (service == null) {
-            return ApiResponse.error(503, "知识库未启用（EMBEDDING_API_KEY 为空）");
+            return ApiResponse.error(503, "知识库未启用");
         }
         return service.submitIndex("MANUAL", force)
                 .<ApiResponse<?>>map(jobId -> ApiResponse.ok(Map.of("jobId", jobId)))
@@ -76,7 +76,7 @@ public class KnowledgeAdminController {
     public ApiResponse<?> jobs(@RequestParam(defaultValue = "20") int limit) {
         KnowledgeIndexService service = indexService.getIfAvailable();
         if (service == null) {
-            return ApiResponse.error(503, "知识库未启用（EMBEDDING_API_KEY 为空）");
+            return ApiResponse.error(503, "知识库未启用");
         }
         return ApiResponse.ok(service.jobs(limit));
     }
@@ -85,7 +85,7 @@ public class KnowledgeAdminController {
     public ApiResponse<?> job(@PathVariable long id) {
         KnowledgeIndexService service = indexService.getIfAvailable();
         if (service == null) {
-            return ApiResponse.error(503, "知识库未启用（EMBEDDING_API_KEY 为空）");
+            return ApiResponse.error(503, "知识库未启用");
         }
         return service.job(id)
                 .<ApiResponse<?>>map(ApiResponse::ok)
@@ -96,7 +96,7 @@ public class KnowledgeAdminController {
     public ApiResponse<?> audit(@RequestParam(defaultValue = "50") int limit) {
         KnowledgeSearchAuditRepository repository = auditRepository.getIfAvailable();
         if (repository == null) {
-            return ApiResponse.error(503, "知识库未启用（EMBEDDING_API_KEY 为空）");
+            return ApiResponse.error(503, "知识库未启用");
         }
         return ApiResponse.ok(repository.recent(limit));
     }
@@ -105,7 +105,7 @@ public class KnowledgeAdminController {
     public ApiResponse<?> usage() {
         EmbeddingUsageRepository repository = usageRepository.getIfAvailable();
         if (repository == null) {
-            return ApiResponse.error(503, "知识库未启用（EMBEDDING_API_KEY 为空）");
+            return ApiResponse.error(503, "知识库未启用");
         }
         return ApiResponse.ok(repository.summary());
     }
@@ -115,7 +115,7 @@ public class KnowledgeAdminController {
     public ApiResponse<?> eval(@RequestParam(defaultValue = "4") int topK) {
         KnowledgeEvalService service = evalService.getIfAvailable();
         if (service == null) {
-            return ApiResponse.error(503, "知识库未启用（EMBEDDING_API_KEY 为空）");
+            return ApiResponse.error(503, "知识库未启用");
         }
         try {
             return ApiResponse.ok(service.evaluate(topK));

@@ -2,7 +2,9 @@ package io.github.renhaowan.platform.agent;
 
 import io.github.renhaowan.platform.agent.context.ContextTrimmer;
 import io.github.renhaowan.platform.agent.context.impl.ContextTrimmerImpl;
+import io.github.renhaowan.platform.agent.loop.impl.DynamicChatModel;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
+import io.github.renhaowan.platform.aimodel.AiModelConfigService;
 import io.github.renhaowan.platform.agent.tool.impl.ToolSelectorChain;
 import io.github.renhaowan.platform.agent.tool.impl.WattAiToolSelector;
 import java.util.ArrayList;
@@ -65,19 +67,11 @@ public class AgentConfig {
     }
 
     /**
-     * 给 Spring AI 的 OpenAI 客户端加超时。自动配置注入的是容器里的 {@code RestClient.Builder}，
-     * 这里通过 Spring Boot 的 customizer 生效——否则供应商挂起时 ReAct 循环会无限期占住线程。
+     * 对话模型门面：从数据库读当前模型配置并按需重建客户端（含超时）。
      */
     @Bean
-    public org.springframework.boot.web.client.RestClientCustomizer llmHttpTimeouts(AgentProperties properties) {
-        return builder -> {
-            java.net.http.HttpClient httpClient = java.net.http.HttpClient.newBuilder()
-                    .connectTimeout(java.time.Duration.ofMillis(properties.getLlmConnectTimeoutMs()))
-                    .build();
-            org.springframework.http.client.JdkClientHttpRequestFactory factory =
-                    new org.springframework.http.client.JdkClientHttpRequestFactory(httpClient);
-            factory.setReadTimeout(java.time.Duration.ofMillis(properties.getLlmReadTimeoutMs()));
-            builder.requestFactory(factory);
-        };
+    public DynamicChatModel dynamicChatModel(AiModelConfigService configService,
+            AgentProperties properties) {
+        return new DynamicChatModel(configService, properties);
     }
 }

@@ -13,17 +13,28 @@ CREATE TABLE IF NOT EXISTS tool_definition (
     http_method         VARCHAR(8)   NOT NULL,
     url_template        VARCHAR(512) NOT NULL,
     input_schema        TEXT         NULL,
+    auth_type           VARCHAR(32)  NOT NULL DEFAULT 'static-header',
     auth_header_name    VARCHAR(64)  NULL,
     auth_header_value   VARCHAR(256) NULL,
     require_confirm     SMALLINT     NOT NULL DEFAULT 0,
     required_permission VARCHAR(128) NULL,
-    enabled             SMALLINT     NOT NULL DEFAULT 1,
+    contract_required_permission VARCHAR(128) NULL,
+    contract_require_confirm     SMALLINT     NOT NULL DEFAULT 0,
+    permission_overridden        SMALLINT     NOT NULL DEFAULT 0,
+    confirm_overridden           SMALLINT     NOT NULL DEFAULT 0,
+    enabled             SMALLINT     NOT NULL DEFAULT 0,
     present             SMALLINT     NOT NULL DEFAULT 1,
     created_at          TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at          TIMESTAMP    NULL,
     CONSTRAINT uk_tool_definition_gw_name UNIQUE (gateway_id, name)
 );
 CREATE INDEX IF NOT EXISTS idx_tool_source ON tool_definition (gateway_id, source_key);
+ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS auth_type VARCHAR(32) NOT NULL DEFAULT 'static-header';
+ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS contract_required_permission VARCHAR(128) NULL;
+ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS contract_require_confirm SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS permission_overridden SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS confirm_overridden SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE tool_definition ALTER COLUMN enabled SET DEFAULT 0;
 
 -- 每个契约来源的最近一次对账结果（last-known-good 与失败原因都落库，重启不丢）
 -- origin 决定所有权：CONFIG 由启动种子刷新，管理员编辑后提升为 ADMIN，配置不再覆盖。
@@ -32,6 +43,7 @@ CREATE TABLE IF NOT EXISTS tool_source (
     gateway_id            VARCHAR(64)  NOT NULL,
     contract_url          VARCHAR(512) NOT NULL,
     base_url              VARCHAR(512) NULL,
+    auth_type             VARCHAR(32)  NOT NULL DEFAULT 'static-header',
     service_key_name      VARCHAR(64)  NULL,
     service_key_value     VARCHAR(256) NULL,
     origin                VARCHAR(16)  NOT NULL DEFAULT 'CONFIG',
@@ -49,6 +61,7 @@ CREATE TABLE IF NOT EXISTS tool_source (
     last_success_at       TIMESTAMP    NULL,
     last_error            VARCHAR(512) NULL
 );
+ALTER TABLE tool_source ADD COLUMN IF NOT EXISTS auth_type VARCHAR(32) NOT NULL DEFAULT 'static-header';
 
 -- M2.1：Agent 会话与消息（sessionKey 为聚合根键）
 -- user_id 为归属用户（app_user.id）；NULL 为历史遗留无主会话，续聊放行但新会话一律绑定。
@@ -110,7 +123,7 @@ CREATE TABLE IF NOT EXISTS app_user (
 );
 
 -- RBAC：角色与角色-权限映射。用户保持单角色（app_user.role -> app_role.code），
--- 不引入用户-角色多对多；权限码由平台内置（admin:*）与业务契约（x-required-permission）共同构成。
+-- 不引入用户-角色多对多；权限码由平台内置（admin:*）、业务契约声明与管理员工具治理配置共同构成。
 CREATE TABLE IF NOT EXISTS app_role (
     code        VARCHAR(32)  NOT NULL PRIMARY KEY,
     name        VARCHAR(64)  NOT NULL,
@@ -176,4 +189,14 @@ CREATE TABLE IF NOT EXISTS feishu_conversation (
     updated_at  TIMESTAMP    NULL,
     CONSTRAINT uk_feishu_conversation_open UNIQUE (open_id),
     CONSTRAINT uk_feishu_conversation_session UNIQUE (session_key)
+);
+
+-- 模型配置（能力维度：chat 对话模型 / embedding 知识库向量模型）。
+-- 运行时唯一事实来源：管理后台「模型配置」写库后立即生效，不再依赖部署环境变量。
+CREATE TABLE IF NOT EXISTS ai_model_config (
+    capability VARCHAR(32)  NOT NULL PRIMARY KEY,
+    base_url   VARCHAR(255) NOT NULL,
+    api_key    VARCHAR(512) NOT NULL DEFAULT '',
+    model      VARCHAR(128) NOT NULL,
+    updated_at TIMESTAMP    NULL
 );

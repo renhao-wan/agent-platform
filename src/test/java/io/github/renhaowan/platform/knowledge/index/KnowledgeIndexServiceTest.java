@@ -60,10 +60,9 @@ class KnowledgeIndexServiceTest {
     void setUp() {
         properties = new KnowledgeProperties();
         properties.setDirectory(tempDir.toString());
-        properties.setEmbeddingModel("BAAI/bge-m3");
         executor = Executors.newSingleThreadExecutor();
         service = new KnowledgeIndexService(properties, repository, jobRepository, vectorStore,
-                new MarkdownChunker(800, 50, 100), executor);
+                new MarkdownChunker(800, 50, 100), executor, () -> "BAAI/bge-m3");
 
         lenient().when(repository.find(anyString())).thenReturn(Optional.empty());
         lenient().when(repository.allPaths()).thenReturn(Set.of());
@@ -223,7 +222,7 @@ class KnowledgeIndexServiceTest {
         when(jobRepository.start("MANUAL", true, properties.getJobTimeoutMinutes()))
                 .thenReturn(Optional.of(42L));
         KnowledgeIndexService direct = new KnowledgeIndexService(properties, repository, jobRepository,
-                vectorStore, new MarkdownChunker(800, 50, 100), directExecutor());
+                vectorStore, new MarkdownChunker(800, 50, 100), directExecutor(), () -> "BAAI/bge-m3");
 
         Optional<Long> jobId = direct.submitIndex("MANUAL", true);
 
