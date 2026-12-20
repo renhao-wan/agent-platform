@@ -2,7 +2,7 @@
 
 基于 Java / Spring Boot 3 的 AI 助手平台。后台服务提供一份 OpenAPI 文档，接口即可注册为大模型工具；Agent 运行时在越权拦截、敏感确认和上下文裁剪的约束下调用这些工具完成业务操作，推理过程通过 SSE 实时推送。
 
-当前形态是自带控制台的单企业入口：登录和对话由平台自己完成，业务系统不做 AI 改造；面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人等门面入口在后续阶段接入，因此当下仍以控制台为主要入口。当前只覆盖静态服务凭证与全量契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
+当前形态是自带控制台与飞书机器人门面的单企业入口：登录和对话由平台自己完成，业务系统不做 AI 改造；面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。当前只覆盖静态服务凭证与全量契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
 
 ## 架构
 
@@ -36,6 +36,7 @@
 6. **Agentic RAG**：制度文档按 Markdown 标题切块并写入 pgvector；检索封装为内部工具 `search_knowledge`，由模型在循环中决定何时检索、用什么 query。可见性在检索 SQL 内过滤，无权内容不进入候选集（[设计](docs/architecture/KNOWLEDGE-RAG.md)）。
 7. **中间件三前提**：出站映射 `user_mapping` 按来源把平台用户映射为业务系统用户号（无映射 fail-closed，不再依赖"同 id"假设）；`api_client` + JWT 调用方标识 `cid` 让会话与用量可按调用方隔离；`user_identity` + `/api/v1/auth/exchange` 支持受信任的外部身份换取平台 JWT（`IdentityProvider` 扩展点已实现 local / feishu）。管理接口 `/admin/mappings`、`/admin/clients`、`/admin/identities`，见 [决策 11](docs/decisions/11-调用方隔离与身份联邦.md)。
 8. **可观测性**：每个请求生成 traceId 写入 MDC/日志、SSE 事件、`chat_message` 与出站请求头 `X-Trace-Id`，一个编号串起对话与排障；Prometheus 抓取 `8081/actuator/prometheus` 的业务指标，Alertmanager 规则经独立转发器推送到飞书机器人；Promtail → Loki 采集容器日志，Grafana 预置指标 + 日志看板。监控组件放在 compose 的 `monitoring` profile，端口只绑本机回环，见 [OBSERVABILITY.md](docs/architecture/OBSERVABILITY.md) 与 [决策 12](docs/decisions/12-可观测性落地.md)。
+9. **飞书机器人门面**：与主应用同进程的 `feishu/` 分包，经官方 SDK 长连接订阅 `im.message.receive_v1` 与 `card.action.trigger`；入站事件按 `event_id`/`message_id` 幂等去重，按 `user_identity(provider=feishu)` 找平台用户、以 `client=feishu` 复用同一个 `AgentRunner` 与三道闸门；正文用 CardKit JSON 2.0 流式卡片（500ms 合并刷新、sequence 严格递增、结束后强制同步并关闭流式），敏感操作发独立确认卡片并在 3 秒内校验发起人 `open_id` 后恢复 `ConfirmManager`。未配置 `FEISHU_APP_ID`/`FEISHU_APP_SECRET` 时门面不装配，见 [决策 13](docs/decisions/13-飞书门面.md)。
 
 ## 快速开始
 
@@ -45,6 +46,7 @@ cp .env.example .env
 #    编辑 .env，填入 LLM_API_KEY（供应商与模型名见 LLM_BASE_URL / LLM_MODEL）
 #    JWT_SECRET 必填（至少 32 字节）：openssl rand -base64 48
 #    需要知识库检索时再填 EMBEDDING_API_KEY；留空则知识库模块不装配，其余功能不受影响
+#    需要飞书机器人门面/身份交换时填 FEISHU_APP_ID / FEISHU_APP_SECRET；留空则飞书门面不装配
 #    GRAFANA_ADMIN_PASSWORD 必填（compose 会校验全部服务，即使暂不启用监控）：用作 Grafana 管理员 admin 的密码
 
 # 2. 起 PostgreSQL(5433，业务库 + 知识库同实例两库) + 应用(8000)
@@ -88,6 +90,8 @@ cd ../business-systems && docker compose up -d --build
 
 当前只支持单实例。敏感确认的挂起状态（`ConfirmManager`）和同会话串行化（`SessionLockRegistry`）都保存在进程内存中：多实例部署时，确认请求可能落到 A 实例、用户的批准落到 B 实例，A 上的循环只能等到超时并视为拒绝；同一会话的并发请求也可能被不同实例同时放行。需要多实例时，把两者换成共享存储加幂等键（确认 token 落库、按会话加分布式锁），并同步调整 `docs/decisions/08-契约快照对账.md` 中定时对账的互斥假设。
 
+当前飞书门面同样是单实例实现：长连接客户端、事件去重（TTL 内存表）、每用户入站限流、确认卡片的发起人登记都保存在进程内存；需要多实例时，去重/限流/确认登记需换共享存储，并只让一个实例持有长连接（或改用公网回调 + 负载均衡）。飞书私聊会话映射落库在 `feishu_conversation`，会话历史仍以 `client=feishu` 存在 `chat_session`/`chat_message`。
+
 当前的运行态（确认挂起、同会话锁、登录限流、部分对账互斥）是单实例内存实现；可观测性组件（`monitoring` profile）同样按单实例设计：Promtail 采集本机 Docker 容器日志、Loki 本地文件存储、Prometheus/Alertmanager 单副本，告警消息经独立转发器送到飞书。
 
 Actuator（`health` / `prometheus`）在独立管理端口 8081，不与业务共用 8000；宿主机只绑定回环 `127.0.0.1:8081`（`MANAGEMENT_PORT_BINDING` 可覆盖），Prometheus 经 compose 内网按服务名 `agent-platform:8081` 抓取，不暴露公网。
@@ -104,10 +108,10 @@ Actuator（`health` / `prometheus`）在独立管理端口 8081，不与业务�
 
 ## 技术栈
 
-Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-Plus · PostgreSQL 16（pgvector）· SSE · WireMock · Prometheus · Alertmanager · Loki · Promtail · Grafana · Docker Compose
+Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-Plus · PostgreSQL 16（pgvector）· SSE · 飞书开放平台 `oapi-sdk-java` · WireMock · Prometheus · Alertmanager · Loki · Promtail · Grafana · Docker Compose
 
 ## 测试
 
 ```bash
-mvn test    # 346 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、RBAC（身份加载 / 权限映射 / /admin URI 判定）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁与知识检索、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数
+mvn test    # 386 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、RBAC（身份加载 / 权限映射 / /admin URI 判定）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁与知识检索、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数、飞书门面（事件去重与限流 / 会话映射 / 消息接入 / 流式卡片节流与 sequence / 确认卡片回调 / SDK endpoint 与请求体）
 ```

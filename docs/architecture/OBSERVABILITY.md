@@ -77,6 +77,7 @@ TraceIdFilter（最高优先级）── 生成 16 位十六进制 traceId，写
 ```
 
 - 不采信客户端传入的 `X-Trace-Id`；动态任务（契约定时对账、知识索引）不在请求上下文里，日志中 traceId 为空。
+- 飞书入口没有 HTTP 请求上下文：`FeishuMessageHandler` 为每条入站私聊消息生成新的 traceId 写入 MDC，`ChatTurnService` 在 `agent-loop` 线程沿用同一个值；卡片创建/更新/收尾失败等日志都带 `[traceId]`，`chat_message.trace_id` 同样落库，可按 traceId 从飞书入站日志追到 LLM、工具与出站请求。
 - 查法：
 
 ```bash

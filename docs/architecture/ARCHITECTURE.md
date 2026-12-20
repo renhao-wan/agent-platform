@@ -18,10 +18,11 @@
 
 ### 1.1 部署形态：当前是单企业入口，演进方向是接入中间件
 
-当前形态是自带控制台的单企业入口，中间件三前提已具备（2026-12-19，决策 11），飞书机器人等门面入口在阶段 4 接入：
+当前形态是自带控制台与飞书机器人门面的单企业入口：中间件三前提已具备（2026-12-19，决策 11），飞书机器人门面已在阶段 4 接入（2026-12-20，决策 13）：
 
 ```
 员工浏览器 → 平台（登录 + 对话）→ 工具层 → 各业务系统
+员工飞书私聊 → 长连接事件（同进程 feishu/ 分包）→ 流式卡片 / 确认卡片 → 同一套 Agent 循环与工具层
 外部调用方 → /api/v1/auth/exchange（调用方凭证 + 已验签外部身份）→ 平台 JWT
 ```
 
@@ -35,7 +36,7 @@
 2. **用户映射**：`user_mapping`（出站映射）按来源维护平台用户 → 业务系统用户号；转发时 `X-On-Behalf-Of-User` 填映射值，缺映射 fail-closed，不再靠"两边都从 1 开始"的同 id 假设（决策 11）。
 3. **调用方隔离**：JWT 带调用方标识 `cid`（服务端签发的身份，不含授权），`chat_session` / `llm_usage` 落 `client_id`，管理端可按调用方查会话与用量；`api_client` 管理外部调用方。
 
-边界说明：当前对外入口仍以自带控制台为主，接入中间件的前提已具备但飞书门面（阶段 4）尚未接入；被问到"能否给已有前端做嵌入式 AI"时，回答接口与三前提（身份交换、出站映射、调用方隔离）已就绪，门面适配按阶段推进。这是当前边界，不是未完成的半成品。
+边界说明：当前对外入口为自带控制台与飞书私聊机器人（飞书门面与主应用同进程、复用同一套循环与闸门，见决策 13）；被问到"能否给已有前端做嵌入式 AI"时，回答接口与三前提（身份交换、出站映射、调用方隔离）已就绪，门面入口已按阶段接入。这是当前边界，不是未完成的半成品。
 
 ---
 
@@ -52,6 +53,8 @@
 │                                                                │
 │  ① 用户接入层【已实现】                                            │
 │     员工登录(JWT=身份) → 每次请求回库加载角色/权限，在调用点强制校验          │
+│     飞书门面（同进程 feishu/ 分包）：长连接 im.message.receive_v1 → 幂等去重  │
+│     → user_identity 查人 → CardKit 流式卡片；card.action.trigger → 独立确认卡  │
 │                    │                                           │
 │  ② Agent 运行时【已实现】                                         │
 │     ReAct 显式循环：规划 → 工具调用 → 观察 → 反思 → 回答             │
@@ -71,7 +74,7 @@
 
    模型：平台统一供给（OpenAI 兼容协议，yml 配置可换供应商）→ 只有 ② 用它
    Embedding：SiliconFlow bge-m3（与 chat 模型分离，因为聊天供应商没有 embeddings 接口）
-   基础设施：PostgreSQL（同一实例两个 database：工具注册/会话/用量在 agent_platform，知识向量在 knowledge，pgvector）
+   基础设施：PostgreSQL（同一实例两个 database：工具注册/会话/用量/飞书会话映射在 agent_platform，知识向量在 knowledge，pgvector）
    可观测性（monitoring profile）：TraceIdFilter 生成 traceId → MDC 日志 + SSE 事件 + chat_message + 出站 X-Trace-Id
        Prometheus 抓 8081/actuator/prometheus → Alertmanager → 独立飞书转发器；Promtail → Loki → Grafana（决策 12）
 ```
@@ -183,6 +186,7 @@ AI（提议者）："我想调 admin_delete_user"
 - 角色权限从哪来：`app_role_permission`，管理端 `GET/PUT /admin/rbac/**` 维护；登录响应与每次鉴权都按当前映射解析。
 - 业务调用身份：转发时按来源附服务级凭证 `X-Service-Key`，并带上 `X-On-Behalf-Of-User: {external_user_id}` 声明代表哪个最终用户——该值按工具来源从 `user_mapping` 查出，不是平台 uid；缺映射 fail-closed（不转发，回 `isError` 文本提示联系管理员），业务系统据此把数据记在本人名下（仅在服务凭证校验通过时才采信该头）。
 - 出站映射与调用方：`user_mapping` / `user_identity` / `api_client` 三张表与 `/admin/mappings`、`/admin/identities`、`/admin/clients` 管理接口；`/api/v1/auth/exchange` 的信任边界与调用方隔离见决策 11。
+- 飞书门面：长连接事件由 SDK 验签后得到 `open_id`，按 `user_identity(provider=feishu)` 找平台用户，以 `client=feishu` 进入同一个 `ChatTurnService` / `AgentRunner`；敏感确认发独立卡片，`card.action.trigger` 回调校验点击者 `open_id` 等于发起人后恢复 `ConfirmManager`；飞书会话映射存 `feishu_conversation`（私聊按 `open_id` 维度），见决策 13。
 - "零改造"的准确边界：指业务系统不写任何 AI 代码、对模型零感知，仍只需暴露 OpenAPI；但若它自身有鉴权，平台请求会被对方 401，需要一次性的身份通道适配（服务凭证分支或 SSO / 令牌交换），且 `x-required-permission` / `x-require-confirm` 需业务方显式声明。这是"零 AI 改造"，不是"零改造"。接入要求与验收清单见 [BUSINESS-SYSTEM-INTEGRATION.md](../integration/BUSINESS-SYSTEM-INTEGRATION.md)。
 
 ### 4.4 闸门 2 的核心实现
@@ -241,6 +245,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 | 来源静态配置 + 主动轮询（决策 09） | 变更源不在业务进程内，推模型要求业务改造；拉模型天然自愈。发现层与对账层解耦，演进路径见决策 09 |
 | 知识库 RAG 与会话记忆分治（KNOWLEDGE-RAG.md） | 对话历史短碎、上下文依赖强，语义检索收益低；制度文档长且有结构，适合按标题切块加向量检索 |
 | 可观测性落地（决策 12） | traceId 走 MDC 不引入 OTel；指标沿用 Micrometer 并开启直方图桶；告警转发器独立于平台进程；Loki + Promtail 保留 7 天；监控组件走 `monitoring` profile 且只绑回环，见 [OBSERVABILITY.md](OBSERVABILITY.md) |
+| 飞书门面（决策 13） | 同进程 `feishu/` + 官方 `oapi-sdk-java` 长连接；抽 `AgentEventListener` + `ChatTurnService` 让控制台与飞书复用同一套循环；事件幂等去重 + 私聊会话映射；CardKit 节流合并 + sequence 严格递增 + 独立确认卡片（3 秒内内存应答、校验发起人），见 [决策 13](../decisions/13-飞书门面.md) |
 
 ## 7. 实测数据
 

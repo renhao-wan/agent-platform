@@ -3,7 +3,7 @@
 > 当前未启用。两个仓库的 deploy workflow 只支持手动触发，服务器尚未初始化。
 > 启用时按本文完成服务器初始化、`.env` 与 GitHub Secret，再到 Actions 手动运行。
 
-一台云服务器（大陆）跑两套 compose，公网只暴露 80/443，Caddy 做入口与 Basic Auth。有域名后自动启用 HTTPS；暂时没有域名时用 `http://服务器IP/`。
+一台云服务器（大陆）跑两套 compose，公网只暴露 80/443，Caddy 做入口与 Basic Auth。有域名后自动启用 HTTPS；暂时没有域名时用 `http://服务器IP/`。飞书机器人门面采用长连接，阶段 0.2 已用 `oapi-sdk-java` 2.8.7 实测长连接 + 卡片回调通过，因此只需平台**出站**访问 `open.feishu.cn:443`，不需要公网回调；若未来改用不支持的 SDK 或形态，再按 ROADMAP 备选方案在 Caddy 放行回调路径与 443 入站。
 
 ```
 GitHub Actions（两个仓库各一份，流程相同）
@@ -19,7 +19,7 @@ GitHub Actions（两个仓库各一份，流程相同）
 
 ## 1. 服务器初始化
 
-安全组入站只开 22（限定来源 IP）和 80；有域名后再加 443。
+安全组入站只开 22（限定来源 IP）和 80；有域名后再加 443。出站放通 `open.feishu.cn:443`（飞书长连接与 Open API，机器人门面/身份交换需要；不需要入站回调时不必暴露额外端口）。
 
 > Docker 发布端口会直接写 iptables，绕过 ufw/firewalld；网络边界必须落在云安全组。
 
@@ -51,6 +51,10 @@ APP_PORT_BINDING=127.0.0.1:8000:8000
 PG_PORT_BINDING=127.0.0.1:5433:5432
 # DB_USERNAME=postgres                # 默认 postgres
 # DB_PASSWORD=postgres                # 生产务必改强密码，并同步修改上面的 PostgreSQL 密码
+# 飞书机器人门面与身份交换（可选）：同一个企业自建应用的凭证；留空则飞书门面不装配
+# 权限：im:message、im:message:send_as_bot、cardkit:card:write；事件与回调订阅选长连接
+# FEISHU_APP_ID=cli_xxx
+# FEISHU_APP_SECRET=...
 # 可观测性：飞书自定义机器人 webhook 与 Grafana 管理员密码（webhook 仅在启用 monitoring 时用到）
 # FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/...
 # FEISHU_WEBHOOK_SECRET=
@@ -169,3 +173,11 @@ docker compose --profile monitoring up -d --no-build
 - 所有监控端口（Grafana 3000、Prometheus 9090、Alertmanager 9093、转发器 9095、Loki 3100）以及平台 Actuator 8081 只绑服务器 `127.0.0.1`，经 SSH 隧道访问：`ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 8081:127.0.0.1:8081 user@server`。
 - 4G 内存紧张时 `docker compose stop grafana`（后续发布不会自动拉起），用 `curl 127.0.0.1:8081/actuator/prometheus`、`docker compose logs`、Loki HTTP API 兜底。
 - 指标清单、告警规则与演练步骤见 [docs/architecture/OBSERVABILITY.md](../docs/architecture/OBSERVABILITY.md)；选型见 [决策 12](../docs/decisions/12-可观测性落地.md)。
+
+## 11. 飞书机器人门面（可选）
+
+- 服务器 `.env` 配置 `FEISHU_APP_ID` / `FEISHU_APP_SECRET`（同一个企业自建应用同时服务机器人门面与 `/api/v1/auth/exchange`）；容器启动后应用日志出现 `飞书长连接已就绪` 表示连上；不配则整个 `feishu/` 不装配，平台照常运行。
+- 飞书开放平台：企业自建应用添加机器人能力，开通 `im:message`、`im:message:send_as_bot`、`cardkit:card:write`；「事件与回调」订阅方式选**长连接**，订阅 `im.message.receive_v1` 与 `card.action.trigger`，发布版本。平台侧无需额外入站端口（阶段 0.2 已实测长连接卡片回调通过）。
+- 用户绑定：管理员拿到员工 `open_id` 后调用 `/admin/identities/feishu/{open_id}` 绑定平台账号（`userId` 为平台用户 id，例如 `staff01` 对应 2）；出站业务系统账号仍由 `/admin/mappings` 维护。未绑定的用户私聊机器人会收到「请联系管理员绑定」提示。
+- 当前仅支持与机器人**私聊**发文本消息；群聊、非文本消息会收到提示。回复是 CardKit 流式卡片（状态区 + 正文区），敏感操作另发独立确认卡片，点击后 toast 提示并继续执行；回调超时（默认 300 秒）后点击提示「已超时，请重新发起」。
+- 实现与约束见 [决策 13](../docs/decisions/13-飞书门面.md)。
