@@ -66,17 +66,17 @@ class AiModelConfigServiceImplTest {
 
     @Test
     void providedApiKeyReplacesSecret() {
-        AiModelConfig existing = row("embedding", "https://api.siliconflow.cn", "old-key", "BAAI/bge-m3");
-        when(mapper.selectById("embedding")).thenReturn(existing);
+        AiModelConfig existing = row("chat", "https://api.deepseek.com", "old-key", "deepseek-flash");
+        when(mapper.selectById("chat")).thenReturn(existing);
 
-        ModelView view = service.update("embedding",
-                new UpdateCommand("https://api.siliconflow.cn", "BAAI/bge-m3", " new-key "));
+        ModelView view = service.update("chat",
+                new UpdateCommand("https://api.deepseek.com", "deepseek-chat", " new-key "));
 
         ArgumentCaptor<AiModelConfig> saved = ArgumentCaptor.forClass(AiModelConfig.class);
         verify(mapper).updateById(saved.capture());
         assertThat(saved.getValue().getApiKey()).isEqualTo("new-key");
         assertThat(view.apiKeyConfigured()).isTrue();
-        assertThat(service.embedding().apiKey()).isEqualTo("new-key");
+        assertThat(service.chat().apiKey()).isEqualTo("new-key");
     }
 
     @Test

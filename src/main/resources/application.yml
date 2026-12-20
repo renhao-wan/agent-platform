@@ -16,8 +16,8 @@ spring:
     timeout-per-shutdown-phase: 30s
   ai:
     model:
-      # 对话与向量模型客户端由平台自建（配置存数据库、管理后台「模型配置」维护，见 DynamicChatModel /
-      # DynamicEmbeddingModel），关闭 Spring AI 的 OpenAI 自动配置，不再从环境变量绑定模型参数。
+      # 对话模型客户端由平台自建（配置存数据库、管理后台「模型配置」维护，见 DynamicChatModel），
+      # 关闭 Spring AI 的 OpenAI 自动配置，不再从环境变量绑定模型参数。
       chat: none
       embedding: none
       # 其余 OpenAI 能力（语音/图片/审核）本项目均不使用；不关闭会因缺少 spring.ai.openai.api-key 启动失败
@@ -27,7 +27,7 @@ spring:
         speech: none
         transcription: none
   datasource:
-    # PostgreSQL 与知识库同实例两个库：业务库 agent_platform、知识库 knowledge。
+    # PostgreSQL 业务库 agent_platform。
     # 宿主机映射端口是 5433（容器内仍是 5432）。
     url: jdbc:postgresql://localhost:5433/agent_platform
     username: ${DB_USERNAME:postgres}
@@ -141,38 +141,6 @@ platform:
       top-k: 2
       connect-timeout-ms: 2000
       read-timeout-ms: 3000
-  # 知识库 RAG（docs/architecture/KNOWLEDGE-RAG.md）：模块开关看 enabled；向量模型地址/模型/密钥
-  # 在管理后台「模型配置」维护（ai_model_config.embedding）。测试环境置 enabled=false 不连向量库。
-  knowledge:
-    enabled: ${KNOWLEDGE_ENABLED:true}
-    directory: ${KNOWLEDGE_DIR:knowledge}
-    vector-store-url: ${KNOWLEDGE_DB_URL:jdbc:postgresql://localhost:5433/knowledge}
-    vector-store-username: ${KNOWLEDGE_DB_USERNAME:postgres}
-    vector-store-password: ${KNOWLEDGE_DB_PASSWORD:postgres}
-    embedding-dimensions: 1024
-    # 外部 embedding 必须有超时与重试：供应商无响应会同时拖住索引线程与在线检索。
-    embedding-connect-timeout-ms: ${EMBEDDING_CONNECT_TIMEOUT_MS:3000}
-    embedding-read-timeout-ms: ${EMBEDDING_READ_TIMEOUT_MS:20000}
-    embedding-max-attempts: ${EMBEDDING_MAX_ATTEMPTS:3}
-    embedding-retry-initial-backoff-ms: 500
-    embedding-retry-multiplier: 2.0
-    embedding-retry-max-backoff-ms: 5000
-    top-k: 4
-    top-k-max: 8
-    score-threshold: 0.30
-    # 向量检索为空时用 ILIKE 回查 chunk 表，覆盖制度编号/专有名词这类查询。
-    keyword-fallback-enabled: true
-    max-chars: 800
-    min-chars: 50
-    overlap-chars: 100
-    # 文档间主动节流（毫秒），首灌大量文档时避免打爆供应商配额；0 表示不限。
-    index-delay-ms: ${KNOWLEDGE_INDEX_DELAY_MS:0}
-    # 超过该时长仍为 RUNNING 的任务视为进程中断，下次触发时清理。
-    job-timeout-minutes: 120
-    # 检索审计留存天数；0 表示永久保留。
-    audit-retention-days: 180
-    # 固定评估题库（jsonl），POST /admin/knowledge/eval 使用。
-    eval-file: ${KNOWLEDGE_EVAL_FILE:knowledge/eval/questions.jsonl}
 
 management:
   # Actuator 不与业务共用 8000：管理端口默认只监听容器内网，compose 不发布它。
@@ -187,8 +155,6 @@ management:
         "[platform.llm.duration]": true
         "[platform.chat.duration]": true
         "[platform.contract.sync.duration]": true
-        "[knowledge.search.duration]": true
-        "[knowledge.embedding.duration]": true
       # 直方图桶默认上限约 30s；LLM 单次读超时 120s、对话含 300s 确认等待与多轮模型调用，
       # 不放宽上限会让长耗时样本全部落进 +Inf，P95 低报/卡在上限附近。
       maximum-expected-value:

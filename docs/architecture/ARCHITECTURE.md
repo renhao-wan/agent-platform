@@ -59,7 +59,7 @@
 │  ② Agent 运行时【已实现】                                         │
 │     ReAct 显式循环：规划 → 工具调用 → 观察 → 反思 → 回答             │
 │     SSE 分阶段直播 · 上下文裁剪 · Token 打点 · 敏感操作挂起等确认     │
-│     内部工具本地执行：recallHistory（会话记忆）· search_knowledge（RAG）│
+│     内部工具本地执行：recallHistory（会话记忆）                     │
 │                    │ ToolGateway（进程内方法调用）                  │
 │  ③ 工具层【已实现】                                               │
 │     OpenAPI → Tool 自动注册                                       │
@@ -73,8 +73,7 @@
    ↑ 业务系统零改造：不碰模型、不写 AI 代码，只需提供接口文档（权限/确认声明可选，由平台管理员治理）
 
    模型：平台统一供给（OpenAI 兼容协议，yml 配置可换供应商）→ 只有 ② 用它
-   Embedding：SiliconFlow bge-m3（与 chat 模型分离，因为聊天供应商没有 embeddings 接口）
-   基础设施：PostgreSQL（同一实例两个 database：工具注册/会话/用量/飞书会话映射在 agent_platform，知识向量在 knowledge，pgvector）
+   基础设施：PostgreSQL（工具注册/会话/用量/飞书会话映射等，库 agent_platform）
    可观测性（monitoring profile）：TraceIdFilter 生成 traceId → MDC 日志 + SSE 事件 + chat_message + 出站 X-Trace-Id
        Prometheus 抓 8081/actuator/prometheus → Alertmanager → 独立飞书转发器；Promtail → Loki → Grafana（决策 12）
 ```
@@ -125,8 +124,6 @@
 
 敏感操作分支（取消类工具 `require_confirm=true`）：第 6 步前循环挂起，推 `confirm_request` 事件；用户点"同意/拒绝"后，恢复执行，或者把"用户拒绝"作为观察喂回模型。
 
-知识检索分支（平台内部工具）：问题涉及制度、流程、标准时，模型调用 `search_knowledge`。它与 `recallHistory` 同构，不进工具层、不过闸门 2，由 `AgentRunner` 本地执行：query 向量化，pgvector 相似度检索（权限过滤写进 SQL，无权内容不进候选集），命中块作为观察回填。检索失败同样只返回文本观察，不打断循环（[KNOWLEDGE-RAG.md](KNOWLEDGE-RAG.md)）。
-
 错误自愈（实测）：模型首次 `create` 时间格式错（`14:00:00`），业务系统返回 400，模型自动改为 `14:00` 重试成功。工具失败被包装为 `isError=true` 的文本观察交给模型决策，不打断循环。
 
 前提是业务系统真的用非 2xx 表达失败：`GenericHttpForwarder` 只以"非 2xx 或异常"判定 `isError`。业务系统若把业务异常也装在 HTTP 200 的响应体里（`{"code":1001,"message":"预订不存在"}`），平台拿到的就是一句正常的观察，模型于是把"该时段已被占用"读成"订好了"。业务码是给人排查用的，状态码才是调用方判断成败的依据，接口文档里要写明失败用哪些状态码。唯一例外是幂等重放：它返回的是既有记录，语义上属于成功，保持 2xx。
@@ -145,7 +142,7 @@ JWT 只证明身份，不承载授权。token 只带 `uid` 与调用方标识 `c
 
 数据模型：`app_user.role`（单角色）→ `app_role`（角色元数据）→ `app_role_permission`（角色-权限映射）。`app_role.seeded` 是"默认权限只种一次"的标记：`RbacSeeder` 只在未种过时写入，管理员在界面改过之后重启不会复活默认值。
 
-权限码：`*` 为通配（ADMIN 默认持有）。平台内置 `admin:console` / `admin:source` / `admin:tool` / `admin:knowledge` / `admin:rbac`；业务侧自定义（`booking:cancel`、`expense:approve`、`repair:assign`）；知识块使用 `public` 或任意权限码。管理端提供角色-权限矩阵（查看、覆盖式保存），不做角色 CRUD 与用户角色分配。
+权限码：`*` 为通配（ADMIN 默认持有）。平台内置 `admin:console` / `admin:source` / `admin:tool` / `admin:rbac`；业务侧自定义（`booking:cancel`、`expense:approve`、`repair:assign`）。管理端提供角色-权限矩阵（查看、覆盖式保存），不做角色 CRUD 与用户角色分配。
 
 权限粒度仍在操作上。工具治理采用双层来源：契约 operation 上的 `x-required-permission` / `x-require-confirm` 是可选的建议默认值；管理员在工具目录（`/admin/tools`）配置启用、权限要求与人工确认，管理员显式设置优先于契约声明。两道闸门读取生效值，新导入工具默认禁用。平台依然不编码业务语义："取消要什么权限"由业务契约或管理员治理配置定义，"哪个角色拥有该权限"由管理员配置，删掉一个业务系统后平台逻辑无需改动。见 [决策 15](../decisions/15-工具契约与治理分离.md)。
 
@@ -179,7 +176,7 @@ AI（提议者）："我想调 admin_delete_user"
 
 ### 4.3 现状：三道闸门均已实现
 
-- 接入鉴权：用户 JWT 一套打天下。`/api/v1/chat`、`/api/v1/confirm`、`/api/v1/tools`、`/api/v1/sessions/**` 校验 Bearer token；`/admin/**` 再按 URI 映射权限码：`/admin/rbac` → `admin:rbac`、`/admin/knowledge` → `admin:knowledge`、`/admin/sources` → `admin:source`、`/admin/tools` → `admin:tool`，其余 → `admin:console`（403 输出"需要 X 权限"）。没有第二套凭证体系。
+- 接入鉴权：用户 JWT 一套打天下。`/api/v1/chat`、`/api/v1/confirm`、`/api/v1/tools`、`/api/v1/sessions/**` 校验 Bearer token；`/admin/**` 再按 URI 映射权限码：`/admin/rbac` → `admin:rbac`、`/admin/sources` → `admin:source`、`/admin/tools` → `admin:tool`，其余 → `admin:console`（403 输出"需要 X 权限"）。没有第二套凭证体系。
 - 闸门 1 与闸门 2：都在 `gateway/registry/ToolAccessService`，被 `InProcessToolGateway` 调用，也就是 `AgentRunner` 调工具时的必经之路。
 - 闸门 3：`ConfirmManager` 挂起 + `POST /api/v1/confirm` 恢复（同意、拒绝、超时三态均已实测）。挂起状态与同会话串行化（`SessionLockRegistry`）都是单实例内存实现：多实例部署时确认可能落到 A、批准落到 B，只能等超时；需要多实例时换成共享存储加幂等键。
 - 权限要求从哪来：契约里的 `x-required-permission` / `x-require-confirm` 作为可选建议默认值；管理员可在工具目录用治理策略显式设置（可覆盖契约、也可恢复跟随契约）。生效规则是管理员设置优先，否则取契约声明；新导入工具默认不启用。平台不猜测接口语义——契约没写、管理员也没配时就是未声明，但平台不会自行推断业务含义。
@@ -226,8 +223,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 ## 5. 模型策略
 
 - 模型只被 Agent 运行时使用，工具层和业务系统均不依赖 LLM。
-- 平台统一供给：OpenAI 兼容协议，`yml` 配置供应商（默认 DeepSeek，`LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` 三个环境变量一改即切厂商）。
-- Embedding 独立配置（默认 SiliconFlow `BAAI/bge-m3`）。聊天供应商不提供 embeddings 接口，两者不能共用同一组凭证；未配置 key 时知识库整体不装配；外部调用带 3s/20s 超时与指数退避重试（仅可恢复错误），用量按模型计入 `knowledge_usage`。
+- 平台统一供给：OpenAI 兼容协议，配置存数据库（管理后台「模型配置」维护），管理端修改后下一次请求生效。
 - 演进路径：单模型（现状）→ 模型配置入库热切换 → 按接入方或场景路由不同模型（触发条件：成本分摊或需求分化）。
 
 ## 6. 关键设计决策（详见 docs/decisions/）
@@ -244,7 +240,6 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 | 契约按来源做快照对账（决策 08） | 每轮拿契约推导的期望状态与库内状态收敛：新增、更新、软下线；`present` 与人工治理状态分离，失败保留 last-known-good |
 | 工具契约与管理员治理分离（决策 15） | 契约同步只写接口事实与可选建议声明；启用、权限要求、人工确认由管理员在工具目录配置且不被同步覆盖；新工具默认禁用，权限设计对不能改源码的存量后台同样生效 |
 | 来源静态配置 + 主动轮询（决策 09） | 变更源不在业务进程内，推模型要求业务改造；拉模型天然自愈。发现层与对账层解耦，演进路径见决策 09 |
-| 知识库 RAG 与会话记忆分治（KNOWLEDGE-RAG.md） | 对话历史短碎、上下文依赖强，语义检索收益低；制度文档长且有结构，适合按标题切块加向量检索 |
 | 可观测性落地（决策 12） | traceId 走 MDC 不引入 OTel；指标沿用 Micrometer 并开启直方图桶；告警转发器独立于平台进程；Loki + Promtail 保留 7 天；监控组件走 `monitoring` profile 且只绑回环，见 [OBSERVABILITY.md](OBSERVABILITY.md) |
 | 飞书门面（决策 13） | 同进程 `feishu/` + 官方 `oapi-sdk-java` 长连接；抽 `AgentEventListener` + `ChatTurnService` 让管理后台对话调试与飞书复用同一套循环；事件幂等去重 + 私聊会话映射；CardKit 节流合并 + sequence 严格递增 + 独立确认卡片（3 秒内内存应答、校验发起人），见 [决策 13](../decisions/13-飞书门面.md) |
 | 管理后台与 nginx 入口（决策 14） | 只保留管理后台（管理员/运维/对话调试），用户侧走飞书；前端独立仓库 `agent-platform-admin-ui`（Vue 3 + Element Plus，静态镜像），部署编排与入口网关在独立部署仓库 `agent-platform-deploy`（nginx 网关管 TLS/Basic Auth、反代 `/api/`、`/admin/` 与 SSE 不缓冲）；删除 Caddy 与后端静态页，补齐 `/admin/users`，见 [决策 14](../decisions/14-管理后台与入口.md) |
@@ -262,7 +257,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 - 多实例运行态（确认项、会话锁、登录限流、对账选主）：当前均为单实例实现。
 - 多角色、按来源角色。
 - OIDC / 企业 SSO 的完整对接：`IdentityProvider` 扩展点与 `user_identity` / exchange 通道已具备，本轮实现 `local` 与 `feishu`，OIDC 只加实现。
-- 工具级审计与限流、多租户知识库。
+- 工具级审计与限流。
 - 分布式链路追踪与 ELK 日志栈：不上 Jaeger/Tempo/SkyWalking、不上 ELK（4G 服务器带不动）；traceId 只在平台内贯通并透传到出站边界，见 [OBSERVABILITY.md](OBSERVABILITY.md)。
 
 每补一项都会牵出配套流程（审批 UI、凭证缓存、共享状态、用户映射），项目会从"接入模式演示"变成半成品通用网关。对外不要声称"任意 OpenAPI 零改造接入"，准确说法是"零 AI 代码加一次性的身份通道适配"。

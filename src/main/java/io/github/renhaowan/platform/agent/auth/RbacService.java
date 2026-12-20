@@ -17,12 +17,10 @@ public interface RbacService {
     String ADMIN_CONSOLE = "admin:console";
     String ADMIN_SOURCE = "admin:source";
     String ADMIN_TOOL = "admin:tool";
-    String ADMIN_KNOWLEDGE = "admin:knowledge";
     String ADMIN_RBAC = "admin:rbac";
 
     /** 平台内置权限码（契约声明与管理员治理配置的权限从工具表动态汇总）。 */
-    List<String> BUILTIN_PERMISSIONS = List.of(
-            ADMIN_CONSOLE, ADMIN_SOURCE, ADMIN_TOOL, ADMIN_KNOWLEDGE, ADMIN_RBAC);
+    List<String> BUILTIN_PERMISSIONS = List.of(ADMIN_CONSOLE, ADMIN_SOURCE, ADMIN_TOOL, ADMIN_RBAC);
 
     /**
      * 按用户 id 加载当前身份与权限。用户不存在或已停用返回 empty（调用方翻译为 401）。

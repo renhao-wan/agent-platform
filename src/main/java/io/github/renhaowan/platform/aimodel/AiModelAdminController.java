@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 模型配置管理入口（对话模型 / 知识库向量模型）。{@code /admin/**} 由 JwtAuthFilter 按 URI 映射权限码校验。
+ * 模型配置管理入口（对话模型）。{@code /admin/**} 由 JwtAuthFilter 按 URI 映射权限码校验。
  * <p>密钥只入不出：查询只披露是否已配置，不回显任何片段；更新时密钥留空表示保持原值。
  */
 @RequiredArgsConstructor

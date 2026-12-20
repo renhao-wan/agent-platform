@@ -201,9 +201,9 @@ class ToolRegistryServiceTest {
         when(mapper.selectList(any(QueryWrapper.class))).thenReturn(List.of());
 
         assertThatThrownBy(() -> service.applySnapshot("gw1", "booking",
-                List.of(tool("search_knowledge"))))
+                List.of(tool("recallHistory"))))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("search_knowledge")
+                .hasMessageContaining("recallHistory")
                 .hasMessageContaining("保留名");
 
         verify(mapper, never()).insert(any(ToolDefinition.class));

@@ -29,19 +29,12 @@ public class AiModelConfigServiceImpl implements AiModelConfigService {
         Map<String, ModelConfig> map = new LinkedHashMap<>();
         map.put(CAPABILITY_CHAT,
                 new ModelConfig(CAPABILITY_CHAT, "https://api.deepseek.com", "", "deepseek-flash"));
-        map.put(CAPABILITY_EMBEDDING,
-                new ModelConfig(CAPABILITY_EMBEDDING, "https://api.siliconflow.cn", "", "BAAI/bge-m3"));
         return Map.copyOf(map);
     }
 
     @Override
     public ModelConfig chat() {
         return load(CAPABILITY_CHAT);
-    }
-
-    @Override
-    public ModelConfig embedding() {
-        return load(CAPABILITY_EMBEDDING);
     }
 
     private ModelConfig load(String capability) {
@@ -66,14 +59,14 @@ public class AiModelConfigServiceImpl implements AiModelConfigService {
 
     @Override
     public List<ModelView> list() {
-        return List.of(viewOf(load(CAPABILITY_CHAT)), viewOf(load(CAPABILITY_EMBEDDING)));
+        return List.of(viewOf(load(CAPABILITY_CHAT)));
     }
 
     @Override
     public ModelView update(String capability, UpdateCommand command) {
         ModelConfig defaults = DEFAULTS.get(capability);
         if (defaults == null) {
-            throw new IllegalArgumentException("未知模型能力：" + capability + "（支持 chat / embedding）");
+            throw new IllegalArgumentException("未知模型能力：" + capability + "（支持 chat）");
         }
         String baseUrl = normalizeBaseUrl(command.baseUrl());
         String model = command.model() == null ? "" : command.model().trim();

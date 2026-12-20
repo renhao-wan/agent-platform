@@ -92,10 +92,10 @@ ILIKE（现状） → PostgreSQL 全文索引（仍零新增依赖） → 嵌入
 
 ### 8.2 表结构
 
-业务库只放任务与水位线；向量放 knowledge 库，与知识库共用同一个 PostgreSQL 实例和私有连接池（不注册为 `DataSource` bean，否则 MyBatis 的单候选条件会失效）。
+业务库只放任务与水位线；向量表放独立的记忆库表，使用私有连接池（不注册为 `DataSource` bean，否则 MyBatis 的单候选条件会失效）。
 
 ```sql
--- PostgreSQL：索引任务，与 knowledge_index_job 同模式
+-- PostgreSQL：索引任务
 CREATE TABLE memory_index_job (
     id              BIGINT AUTO_INCREMENT PRIMARY KEY,
     session_key     CHAR(36)     NOT NULL,
@@ -196,7 +196,7 @@ CREATE INDEX idx_memory_chunk_embedding
 | 索引任务失败 | 对话不受影响，任务保持 FAILED/PENDING，下次重试 |
 | 检索超时 | 返回软提示，不抛异常，循环继续 |
 | 新片段尚未索引 | 关键词通道仍能查到原文，不依赖索引完成 |
-| pgvector 不可达 | 退化为关键词；知识库侧按既有策略 fail fast |
+| pgvector 不可达 | 退化为关键词 |
 
 ### 8.8 评估与可观测
 

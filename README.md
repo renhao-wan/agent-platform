@@ -36,10 +36,9 @@
 3. **ReAct 显式循环**：按规划、执行、反思逐步推进，SSE 分阶段推送 plan / tool_call / tool_result / confirm_request / answer 事件。
 4. **上下文工程**：上下文超出窗口时按滑动窗口与工具轨迹摘要混合裁剪，Token 用量全链路记录。
 5. **轻量 RBAC 与三道权限闸门**：JWT 只带身份（uid + 调用方 cid），角色与权限在每次请求时回库加载，停用或降权在下一个请求生效；管理端提供角色-权限矩阵与工具治理（启用 / 权限要求 / 人工确认，管理员设置优先于契约声明）。三道闸门分别是清单组装、执行点鉴权和敏感操作人工确认。清单组装把能力与生效权限要求一并下发给模型，不按权限裁剪，否则模型会把权限问题答成能力问题；执行点鉴权是真正的安全边界；敏感操作需要人工二次确认。校验依据是代码里的用户权限集合，与模型输出无关。
-6. **Agentic RAG**：制度文档按 Markdown 标题切块并写入 pgvector；检索封装为内部工具 `search_knowledge`，由模型在循环中决定何时检索、用什么 query。可见性在检索 SQL 内过滤，无权内容不进入候选集（[设计](docs/architecture/KNOWLEDGE-RAG.md)）。
-7. **中间件三前提**：出站映射 `user_mapping` 按来源把平台用户映射为业务系统用户号（无映射 fail-closed，不再依赖"同 id"假设）；`api_client` + JWT 调用方标识 `cid` 让会话与用量可按调用方隔离；`user_identity` + `/api/v1/auth/exchange` 支持受信任的外部身份换取平台 JWT（`IdentityProvider` 扩展点已实现 local / feishu）。管理接口 `/admin/mappings`、`/admin/clients`、`/admin/identities`，见 [决策 11](docs/decisions/11-调用方隔离与身份联邦.md)。
-8. **可观测性**：每个请求生成 traceId 写入 MDC/日志、SSE 事件、`chat_message` 与出站请求头 `X-Trace-Id`，一个编号串起对话与排障；Prometheus 抓取 `8081/actuator/prometheus` 的业务指标，Alertmanager 规则经独立转发器推送到飞书机器人；Promtail → Loki 采集容器日志，Grafana 预置指标 + 日志看板。监控组件放在 compose 的 `monitoring` profile，端口只绑本机回环，见 [OBSERVABILITY.md](docs/architecture/OBSERVABILITY.md) 与 [决策 12](docs/decisions/12-可观测性落地.md)。
-9. **飞书机器人门面**：与主应用同进程的 `feishu/` 分包，经官方 SDK 长连接订阅 `im.message.receive_v1` 与 `card.action.trigger`；入站事件按 `event_id`/`message_id` 幂等去重，按 `user_identity(provider=feishu)` 找平台用户、以 `client=feishu` 复用同一个 `AgentRunner` 与三道闸门；正文用 CardKit JSON 2.0 流式卡片（500ms 合并刷新、sequence 严格递增、结束后强制同步并关闭流式），敏感操作发独立确认卡片并在 3 秒内校验发起人 `open_id` 后恢复 `ConfirmManager`。未配置 `FEISHU_APP_ID`/`FEISHU_APP_SECRET` 时门面不装配，见 [决策 13](docs/decisions/13-飞书门面.md)。
+6. **中间件三前提**：出站映射 `user_mapping` 按来源把平台用户映射为业务系统用户号（无映射 fail-closed，不再依赖"同 id"假设）；`api_client` + JWT 调用方标识 `cid` 让会话与用量可按调用方隔离；`user_identity` + `/api/v1/auth/exchange` 支持受信任的外部身份换取平台 JWT（`IdentityProvider` 扩展点已实现 local / feishu）。管理接口 `/admin/mappings`、`/admin/clients`、`/admin/identities`，见 [决策 11](docs/decisions/11-调用方隔离与身份联邦.md)。
+7. **可观测性**：每个请求生成 traceId 写入 MDC/日志、SSE 事件、`chat_message` 与出站请求头 `X-Trace-Id`，一个编号串起对话与排障；Prometheus 抓取 `8081/actuator/prometheus` 的业务指标，Alertmanager 规则经独立转发器推送到飞书机器人；Promtail → Loki 采集容器日志，Grafana 预置指标 + 日志看板。监控组件放在 compose 的 `monitoring` profile，端口只绑本机回环，见 [OBSERVABILITY.md](docs/architecture/OBSERVABILITY.md) 与 [决策 12](docs/decisions/12-可观测性落地.md)。
+8. **飞书机器人门面**：与主应用同进程的 `feishu/` 分包，经官方 SDK 长连接订阅 `im.message.receive_v1` 与 `card.action.trigger`；入站事件按 `event_id`/`message_id` 幂等去重，按 `user_identity(provider=feishu)` 找平台用户、以 `client=feishu` 复用同一个 `AgentRunner` 与三道闸门；正文用 CardKit JSON 2.0 流式卡片（500ms 合并刷新、sequence 严格递增、结束后强制同步并关闭流式），敏感操作发独立确认卡片并在 3 秒内校验发起人 `open_id` 后恢复 `ConfirmManager`。未配置 `FEISHU_APP_ID`/`FEISHU_APP_SECRET` 时门面不装配，见 [决策 13](docs/decisions/13-飞书门面.md)。
 
 ## 快速开始
 
@@ -53,15 +52,15 @@ cd ../agent-platform-admin-ui && docker build -t agent-platform-admin-ui:local .
 # 2. 在部署仓库配置 .env（.env 已 gitignore，照 .env.example 复制一份）
 cd ../agent-platform-deploy && cp .env.example .env
 #    编辑 .env，填入 JWT_SECRET（至少 32 字节）：openssl rand -base64 48
-#    对话模型与知识库 embedding（地址/模型/API Key）在启动后到管理后台「模型配置」填写，存数据库即时生效
+#    对话模型（地址/模型/API Key）在启动后到管理后台「模型配置」填写，存数据库即时生效
 #    需要飞书机器人门面/身份交换时填 FEISHU_APP_ID / FEISHU_APP_SECRET；留空则飞书门面不装配
 #    GRAFANA_ADMIN_PASSWORD 必填（compose 会校验全部服务，即使暂不启用监控）：用作 Grafana 管理员 admin 的密码
 
-# 3. 起 PostgreSQL(5433，业务库 + 知识库同实例两库) + agent-platform(8000，仅回环)
+# 3. 起 PostgreSQL(5433，业务库 agent_platform) + agent-platform(8000，仅回环)
 #    + admin-ui(静态页面，仅内网) + gateway(nginx 80/443，唯一公网入口)
 docker compose up -d
 
-# 4. 浏览器打开 http://localhost/ 登录管理后台（对话调试 + 用户/RBAC/映射/身份/调用方/来源/工具/知识管理）
+# 4. 浏览器打开 http://localhost/ 登录管理后台（对话调试 + 用户/RBAC/映射/身份/调用方/来源/工具/模型配置）
 # 4.1 可选：前端本地开发在独立前端仓库 agent-platform-admin-ui 中执行 npm run dev（Vite 代理 /api、/admin 到 8000）
 
 # 5. 可选：同时起可观测性组件（Prometheus / Alertmanager / 飞书转发器 / Loki / Promtail / Grafana）
@@ -72,7 +71,7 @@ docker compose --profile monitoring up -d
 
 种子账号：`admin/admin123`（ADMIN）、`staff01/staff123`（STAFF）。
 
-本仓库的 `Dockerfile` 多阶段构建自带 jar，并把 `knowledge/` 制度文档打进镜像（改制度文档需重建并发布平台镜像）。管理后台镜像由独立前端仓库 `agent-platform-admin-ui` 的 `Dockerfile`（node:22-alpine 构建 dist → nginx:1.27-alpine 纯静态托管）构建；入口网关（TLS、Basic Auth、`/api/` 与 `/admin/` 反代、SSE 缓冲策略）在部署仓库 `agent-platform-deploy` 的 `gateway/` 中维护。部署细节见部署仓库的 `README.md`。
+本仓库的 `Dockerfile` 多阶段构建自带 jar。管理后台镜像由独立前端仓库 `agent-platform-admin-ui` 的 `Dockerfile`（node:22-alpine 构建 dist → nginx:1.27-alpine 纯静态托管）构建；入口网关（TLS、Basic Auth、`/api/` 与 `/admin/` 反代、SSE 缓冲策略）在部署仓库 `agent-platform-deploy` 的 `gateway/` 中维护。部署细节见部署仓库的 `README.md`。
 
 可选：起三个业务系统（会议室预订 :8090，报销 :8091 与报修 :8092 是两个 WireMock 模拟后端），用于演示跨系统聚合和不同系统之间的权限差异：
 
@@ -94,7 +93,7 @@ cd ../business-systems && docker compose up -d --build
 
 项目亮点的设计论证分散在本文、`docs/architecture/` 与 `docs/decisions/` 中；面向面试的追问材料属于个人工作区，不随仓库发布。
 
-不熟悉 Spring AI 的读者，建议先了解 ChatClient、Message、Tool Calling、Embedding、VectorStore 与 RAG 的基本概念，再读本仓库的架构文档。
+不熟悉 Spring AI 的读者，建议先了解 ChatClient、Message 与 Tool Calling 的基本概念，再读本仓库的架构文档。
 
 ## 部署边界
 
@@ -118,12 +117,12 @@ Actuator（`health` / `prometheus`）在独立管理端口 8081，不与业务�
 
 ## 技术栈
 
-Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-Plus · PostgreSQL 16（pgvector）· SSE · 飞书开放平台 `oapi-sdk-java` · Vue 3 · Vite · Element Plus · nginx · WireMock · Prometheus · Alertmanager · Loki · Promtail · Grafana · Docker Compose
+Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-Plus · PostgreSQL 16 · SSE · 飞书开放平台 `oapi-sdk-java` · Vue 3 · Vite · Element Plus · nginx · WireMock · Prometheus · Alertmanager · Loki · Promtail · Grafana · Docker Compose
 
 ## 测试
 
 ```bash
-mvn test    # 438 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、工具治理策略（新工具默认禁用、管理员覆盖与契约建议、同步不覆盖治理状态）、RBAC（身份加载 / 权限映射 / /admin URI 判定 / 用户管理自锁与最后管理员保护）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁与知识检索、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数、飞书门面（事件去重与限流 / 会话映射 / 消息接入 / 流式卡片节流与 sequence / 确认卡片回调 / SDK endpoint 与请求体）
+mvn test    # 373 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、工具治理策略（新工具默认禁用、管理员覆盖与契约建议、同步不覆盖治理状态）、RBAC（身份加载 / 权限映射 / /admin URI 判定 / 用户管理自锁与最后管理员保护）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数、飞书门面（事件去重与限流 / 会话映射 / 消息接入 / 流式卡片节流与 sequence / 确认卡片回调 / SDK endpoint 与请求体）
 
 cd ../agent-platform-admin-ui && npm ci && npm run build    # 管理后台生产构建（独立前端仓库，仅验证编译与打包）
 ```

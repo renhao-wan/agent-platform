@@ -191,7 +191,7 @@ CREATE TABLE IF NOT EXISTS feishu_conversation (
     CONSTRAINT uk_feishu_conversation_session UNIQUE (session_key)
 );
 
--- 模型配置（能力维度：chat 对话模型 / embedding 知识库向量模型）。
+-- 模型配置（按能力维度存：chat 对话模型）。
 -- 运行时唯一事实来源：管理后台「模型配置」写库后立即生效，不再依赖部署环境变量。
 CREATE TABLE IF NOT EXISTS ai_model_config (
     capability VARCHAR(32)  NOT NULL PRIMARY KEY,

@@ -53,7 +53,7 @@
 - 必须：每个 operation 有稳定、唯一、可读的 `operationId`。
 - 缺失时平台会用 `方法_路径` 生成 slug 兜底，工具仍能注册，但名字不可读、改路径就改名，模型选择准确率明显下降。
 - 工具名在整个平台内是全局命名空间：两个来源出现同名工具时，后对账的那份契约整份放弃（状态 `CONFLICT`），不会部分写入。
-- 不得占用平台保留名：`search_knowledge`、`recallHistory` 是平台内部工具名，业务契约若使用会让整份契约被拒绝（`CONFLICT`）。这类工具由 Agent 运行时本地执行，不经过业务系统。
+- 不得占用平台保留名：`recallHistory` 是平台内部工具名，业务契约若使用会让整份契约被拒绝（`CONFLICT`）。这类工具由 Agent 运行时本地执行，不经过业务系统。
 - `operationId` 一经上线不要随意改：改名等于删旧建新，模型的历史经验与人工启停状态都会断掉。
 
 ### 3.3 描述
@@ -230,7 +230,7 @@ x-require-confirm: true
 
 - [ ] `/v3/api-docs` 可匿名访问，返回 OpenAPI 3.x JSON
 - [ ] 每个 operation 有稳定唯一的 `operationId`
-- [ ] 没有占用平台保留名（`search_knowledge` / `recallHistory`）
+- [ ] 没有占用平台保留名（`recallHistory`）
 - [ ] 每个 operation 的 `summary` 是动作句
 - [ ] path 参数声明了 `required: true`
 - [ ] 请求体是 `application/json`（无文件上传或表单）

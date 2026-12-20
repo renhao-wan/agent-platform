@@ -8,10 +8,9 @@ import java.util.Set;
  */
 public final class PlatformToolNames {
 
-    public static final String SEARCH_KNOWLEDGE = "search_knowledge";
     public static final String RECALL_HISTORY = "recallHistory";
 
-    public static final Set<String> RESERVED = Set.of(SEARCH_KNOWLEDGE, RECALL_HISTORY);
+    public static final Set<String> RESERVED = Set.of(RECALL_HISTORY);
 
     private PlatformToolNames() {
     }

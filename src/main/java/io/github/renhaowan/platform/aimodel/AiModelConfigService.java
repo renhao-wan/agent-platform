@@ -4,14 +4,13 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * AI 模型配置服务：对话模型与知识库向量模型的运行时配置源。
+ * AI 模型配置服务：对话模型的运行时配置源。
  * <p>配置保存在数据库 {@code ai_model_config}，服务内缓存并在更新时刷新；
- * 具体客户端（DynamicChatModel / DynamicEmbeddingModel）按当前快照懒构建，配置变更后下一次调用自动重建。
+ * 具体客户端（DynamicChatModel）按当前快照懒构建，配置变更后下一次调用自动重建。
  */
 public interface AiModelConfigService {
 
     String CAPABILITY_CHAT = "chat";
-    String CAPABILITY_EMBEDDING = "embedding";
 
     /** 完整配置快照（含密钥，仅服务端内部使用，不得直接返回给管理端）。 */
     record ModelConfig(String capability, String baseUrl, String apiKey, String model) {
@@ -36,14 +35,12 @@ public interface AiModelConfigService {
 
     ModelConfig chat();
 
-    ModelConfig embedding();
-
     List<ModelView> list();
 
     /**
      * 更新某能力的配置并立即生效。
      *
-     * @param capability chat / embedding
+     * @param capability chat
      * @throws IllegalArgumentException 能力未知或参数不合法
      */
     ModelView update(String capability, UpdateCommand command);

@@ -77,7 +77,7 @@ TraceIdFilter（最高优先级）── 生成 16 位十六进制 traceId，写
    └─ 请求结束/异常时清理 MDC（线程复用不串号）
 ```
 
-- 不采信客户端传入的 `X-Trace-Id`；动态任务（契约定时对账、知识索引）不在请求上下文里，日志中 traceId 为空。
+- 不采信客户端传入的 `X-Trace-Id`；动态任务（契约定时对账）不在请求上下文里，日志中 traceId 为空。
 - 飞书入口没有 HTTP 请求上下文：`FeishuMessageHandler` 为每条入站私聊消息生成新的 traceId 写入 MDC，`ChatTurnService` 在 `agent-loop` 线程沿用同一个值；卡片创建/更新/收尾失败等日志都带 `[traceId]`，`chat_message.trace_id` 同样落库，可按 traceId 从飞书入站日志追到 LLM、工具与出站请求。
 - 查法：
 
@@ -94,7 +94,7 @@ curl -sG http://127.0.0.1:3100/loki/api/v1/query_range \
 logcli --addr=http://127.0.0.1:3100 query '{service="agent-platform"} |= "11ffd88221c607d7"'
 
 # 数据库按 traceId 查对话消息
-docker exec agent-platform-pgvector psql -U postgres -d agent_platform \
+docker exec agent-platform-postgres psql -U postgres -d agent_platform \
   -c "SELECT id, role, left(content,40), tool_name, trace_id FROM chat_message WHERE trace_id='11ffd88221c607d7' ORDER BY id;"
 ```
 
@@ -114,10 +114,6 @@ docker exec agent-platform-pgvector psql -U postgres -d agent_platform \
 | `platform.contract.sync` → `platform_contract_sync_total` | Counter | `source`, `result` | 契约对账次数（OK / FAILED / CONFLICT / BUSY） |
 | `platform.contract.sync.duration` → `platform_contract_sync_duration_seconds_*` | Timer | `source`, `result` | 契约对账耗时 |
 | `platform.contract.breaking` → `platform_contract_breaking_total` | Counter | `source`, `type` | 契约破坏性变更（只告警不阻断） |
-| `knowledge.search.requests` → `knowledge_search_requests_total` | Counter | `role`, `mode` | 知识检索次数（vector / keyword / empty / error） |
-| `knowledge.search.duration` → `knowledge_search_duration_seconds_*` | Timer | `mode` | 知识检索耗时 |
-| `knowledge.embedding.calls` → `knowledge_embedding_calls_total` | Counter | `model`, `result` | embedding 调用成功 / 失败（索引与检索共用） |
-| `knowledge.embedding.duration` → `knowledge_embedding_duration_seconds_*` | Timer | `model`, `result` | embedding 调用耗时 |
 
 > P95 告警依赖 `_bucket`：`application.yml` 的 `management.metrics.distribution.percentiles-histogram` 已为上述 Timer 与 `http.server.requests` 开启；新增参与 P95 的 Timer 时要同步加进去。Micrometer 默认桶上限约 30s，`maximum-expected-value` 已把 `platform.llm.duration` 放宽到 120s、`platform.chat.duration` 放宽到 300s，避免长耗时样本落进 `+Inf` 造成 P95 低报；新增长耗时 Timer 时同样要按超时上限设置。
 
@@ -134,8 +130,6 @@ docker exec agent-platform-pgvector psql -U postgres -d agent_platform \
 | `ChatErrorRateHigh` | 对话回合 error 占比 > 20%（近 5m 且流量 > 0.005 turn/s）持续 2m | warning | 先看同期的 `LlmFailureSpike`，再看日志 |
 | `LlmFailureSpike` | 5m 内 `platform_llm_calls_total{result="failure"}` ≥ 3 | warning | 检查 `LLM_API_KEY`、余额/配额、供应商状态；日志里有具体异常 |
 | `ContractSyncFailing` | 15m 内 `platform_contract_sync_total{result=~"FAILED\|CONFLICT"}` ≥ 2 | warning | 业务系统是否可达、契约地址是否正确；失败时工具表保留 last-known-good（决策 08） |
-| `KnowledgeSearchErrors` | 10m 内 `knowledge_search_requests_total{mode="error"}` > 0 | warning | 向量库连接、embedding 凭证与配额 |
-| `KnowledgeEmbeddingFailures` | 10m 内 `knowledge_embedding_calls_total{result="failure"}` > 0 | warning | `EMBEDDING_API_KEY`、`EMBEDDING_BASE_URL`、供应商配额 |
 
 告警恢复（`resolved`）同样会推送（`send_resolved: true`）。阈值是初值，可按真实流量调整 `alerts.yml` 后 `docker compose restart prometheus`（或 `POST /-/reload` 需开启 lifecycle）。
 
@@ -147,14 +141,13 @@ docker exec agent-platform-pgvector psql -U postgres -d agent_platform \
 2. **错 LLM Key**：把 `.env` 的 `LLM_API_KEY` 改成错误值并重启平台，连续发 3 条对话 → `platform_llm_calls_total{result="failure"}` 增长、告警 `LlmFailureSpike`（及 `ChatErrorRateHigh`）；访问日志里对应 traceId 有完整异常。
 3. **压 SSE / 线程池拒绝**：并发发起足够多（>72 个挂起中）的对话请求 → 后续请求收到「系统繁忙，请稍后重试」SSE 错误事件，`platform_chat_rejected_total{reason="executor_saturated"}` 增长并触发 `ChatExecutorSaturated`。
 4. **慢请求 / 高延迟**：让业务系统 WireMock 或真实后端延迟返回（读超时 10s 内）→ `platform_llm_duration` / `http_server_requests` 延迟上升，看板 P95 面板可见。
-5. **知识库检索 / embedding 失败**：把 `EMBEDDING_API_KEY` 配成无效值或停掉 embedding 供应商 → 启动/手动重建索引时 `knowledge_embedding_calls_total{result="failure"}` 增长（实测 5 篇制度文档全部 401），触发 `KnowledgeEmbeddingFailures`；对话里让模型调用 `search_knowledge` 时 `knowledge_search_requests_total{mode="error"}` 增长，触发 `KnowledgeSearchErrors`。
-6. **确认挂起被重启清空**：发起需要确认的敏感操作（如取消预订）进入 `confirm_request` 等待，重启平台 → 挂起项随内存丢失按拒绝处理（`ConfirmManager` 单实例内存语义安全）；从日志中能看到重启前 traceId 的 confirm 记录与重启后的会话行为。
-7. **飞书告警闭环**：配好 `FEISHU_WEBHOOK_URL`（及关键词/签名），重复上面任一故障 → 飞书群收到带关键词的告警消息，恢复后收到 resolved 消息；未配置 webhook 时转发器日志打印 `FEISHU_WEBHOOK_URL is not configured` 并返回 503。
+5. **确认挂起被重启清空**：发起需要确认的敏感操作（如取消预订）进入 `confirm_request` 等待，重启平台 → 挂起项随内存丢失按拒绝处理（`ConfirmManager` 单实例内存语义安全）；从日志中能看到重启前 traceId 的 confirm 记录与重启后的会话行为。
+6. **飞书告警闭环**：配好 `FEISHU_WEBHOOK_URL`（及关键词/签名），重复上面任一故障 → 飞书群收到带关键词的告警消息，恢复后收到 resolved 消息；未配置 webhook 时转发器日志打印 `FEISHU_WEBHOOK_URL is not configured` 并返回 503。
 
 常用命令行兜底：
 
 ```bash
-curl -s http://127.0.0.1:8081/actuator/prometheus | grep -E '^(platform_|knowledge_|http_server_requests_seconds_count)'
+curl -s http://127.0.0.1:8081/actuator/prometheus | grep -E '^(platform_|http_server_requests_seconds_count)'
 curl -s http://127.0.0.1:9090/api/v1/alerts
 curl -s http://127.0.0.1:9093/api/v2/alerts
 docker compose logs --tail=100 agent-platform-app

@@ -60,8 +60,6 @@ class JwtAuthFilterTest {
     void adminUrisMapToSpecificPermissionCodes() {
         assertThat(JwtAuthFilter.requiredAdminPermission("/admin/rbac/roles"))
                 .isEqualTo(RbacService.ADMIN_RBAC);
-        assertThat(JwtAuthFilter.requiredAdminPermission("/admin/knowledge/jobs"))
-                .isEqualTo(RbacService.ADMIN_KNOWLEDGE);
         assertThat(JwtAuthFilter.requiredAdminPermission("/admin/sources/sync"))
                 .isEqualTo(RbacService.ADMIN_SOURCE);
         assertThat(JwtAuthFilter.requiredAdminPermission("/admin/tools"))
@@ -135,7 +133,7 @@ class JwtAuthFilterTest {
         UserPrincipal principal = new UserPrincipal(1L, "ADMIN", Set.of("*"));
         when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(principal));
 
-        MockHttpServletRequest request = authorizedRequest("GET", "/admin/knowledge/jobs", 1L);
+        MockHttpServletRequest request = authorizedRequest("GET", "/admin/sources/sync", 1L);
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain chain = mock(FilterChain.class);
         doAnswer(invocation -> {

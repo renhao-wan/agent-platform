@@ -125,7 +125,7 @@
 
 - 新表 `user_mapping`：`source_key`、`user_id`（平台 uid）、`external_user_id`（**VARCHAR**，真实后台用户号常是工号字符串）、审计列；唯一键 `(source_key, user_id)` 与 `(source_key, external_user_id)`。
 - `GenericHttpForwarder.forward` 的 `onBehalfOfUserId` 参数由 `Long` 改 `String`；`ToolAccessService.invoke` 改为按 `tool.getSourceKey()` + `user.uid()` 查 `user_mapping`，用 `external_user_id` 填 `X-On-Behalf-Of-User`（`ToolDefinition` 已有 `sourceKey`，`forward` 能拿到 `tool`）。
-- 无映射 fail-closed：返回 `isError=true` 文本（如「未配置该业务系统账号映射，请联系管理员」）回给模型，循环不中断。仅经网关转发的工具查映射；`recallHistory` / `search_knowledge` 平台内部工具不查。
+- 无映射 fail-closed：返回 `isError=true` 文本（如「未配置该业务系统账号映射，请联系管理员」）回给模型，循环不中断。仅经网关转发的工具查映射；`recallHistory` 平台内部工具不查。
 - 管理接口 `/admin/mappings`（权限码按现有 `/admin/**` 映射策略定），支持单条增删改与批量导入（CSV/脚本，真实后台用户多时用）。
 - 演示种子：给 `admin`、`staff01` 建 booking/expense/repair 的映射，值故意与平台 uid 错开，用来证明不是「同 id」假设。`meeting-booking` 代码不用改（它只采信校验通过后的头）。
 - 文档：`integration/BUSINESS-SYSTEM-INTEGRATION.md` 更新 `X-On-Behalf-Of-User` 语义（平台用户 → 来源对应的业务系统用户号）。
@@ -133,7 +133,7 @@
 ### 2.2 调用方隔离
 
 - 新表 `api_client`：`client_id`、`name`、`secret_hash`（安全随机生成 + 常量时间比较）、`enabled`、审计列。种子 `console` 客户端。
-- JWT 增加调用方标识：服务端认证时签发，标识「哪个入口在调用」；**不违反不变量 9**——它是调用方身份而非可变授权状态，角色与权限仍每请求回库。在决策 11 里写明这一点。若飞书适配器与平台同进程（阶段 4），飞书路径直接标注 `client=feishu`，不依赖 JWT claim；JWT 的 clientId 主要服务外部 API 客户端。
+- JWT 增加调用方标识：服务端认证时签发，标识「哪个入口在调用」；**不违反不变量 7**——它是调用方身份而非可变授权状态，角色与权限仍每请求回库。在决策 11 里写明这一点。若飞书适配器与平台同进程（阶段 4），飞书路径直接标注 `client=feishu`，不依赖 JWT claim；JWT 的 clientId 主要服务外部 API 客户端。
 - `chat_session`、`llm_usage` 加 `client_id` 列（控制台默认 `console`；同一用户从控制台和飞书各自开会话，天然分开）。
 - 管理端按调用方查会话/用量：先做查询接口，控制台页面可后置或不做。
 
@@ -154,7 +154,7 @@
 按 `CLAUDE.md` 2026-12-19 选型（不上 Jaeger/Tempo/SkyWalking，不上 ELK）。
 
 1. **日志 traceId**：请求入口生成 traceId 写入 MDC/日志格式；`chat_message` 加 `trace_id` 列；出站 HTTP 带 `X-Trace-Id`；SSE 事件带 traceId（便于前端报障）。链路只覆盖到平台出站边界（业务后台不能改）。
-2. **指标与告警**：Prometheus 抓取 Actuator `8081/actuator/prometheus`（与平台同 compose 网络，用服务名抓；8081 不对外发布）。Alertmanager 规则：错误率、延迟、SSE 线程池拒绝、契约同步失败、LLM 失败、知识库检索/embedding 失败等。
+2. **指标与告警**：Prometheus 抓取 Actuator `8081/actuator/prometheus`（与平台同 compose 网络，用服务名抓；8081 不对外发布）。Alertmanager 规则：错误率、延迟、SSE 线程池拒绝、契约同步失败、LLM 失败等。
    - **告警 → 飞书机器人 webhook**：Alertmanager 原生 webhook 与飞书格式不兼容，独立写一个小转发器容器（**不塞进平台进程**——告警系统要独立于被监控对象）。飞书自定义机器人若开「关键词/签名」校验，转发器需带上关键词或做签名。
 3. **日志**：Loki + Promtail（或 Alloy）采集容器日志 + Grafana 数据源/看板（指标 + 日志下钻）。
 4. **演练验收**：人为制造故障（停业务后台、错 LLM key、压 SSE、慢请求），走通「看板发现异常 → 命令行细查（curl 指标 / docker compose logs / logcli）→ 日志定位」；加确认挂起被重启清空、契约同步失败保留 last-known-good 的告警/日志演练。
@@ -267,7 +267,7 @@
 
 - **定位**：只保留一个**管理后台**（管理员 + 运维 + 对话调试），不再维护面向终端用户的网页客户端——用户侧用飞书机器人测试/使用即可。管理后台内保留一个**对话调试页**（复用 `/api/v1/chat` 的 SSE），覆盖本地开发、无飞书应用凭证或无外网时的调试与演示。
 - **技术栈**：Vue 3 + Vite + Element Plus（或 React，按熟悉度）单页应用；前端工程放 `agent-platform/admin-ui/`（与平台同仓库），构建产物 `dist/`。后端不再托管页面：删除 `src/main/resources/static/` 旧控制台（`index.html` / `js/*` / `styles.css`）。
-- **页面范围**：登录、对话调试、RBAC（现有）、用户管理（需补 `/admin/users` 接口：创建/停用/改角色）、业务系统映射、入站身份绑定、调用方；来源/工具、知识库管理可选。即把待补项 A 的「管理接口有了但没界面」一次补齐。
+- **页面范围**：登录、对话调试、RBAC（现有）、用户管理（需补 `/admin/users` 接口：创建/停用/改角色）、业务系统映射、入站身份绑定、调用方；来源/工具可选。即把待补项 A 的「管理接口有了但没界面」一次补齐。
 - **前后端分离与 nginx（选型 A：唯一公网入口）**：
   - 新增 nginx 容器（`node:alpine` 构建 `dist` → `nginx:alpine` 镜像，或 CI 构建后打进镜像），**删除 Caddy**（`deploy/Caddyfile`、compose `caddy` 服务退场）；nginx 直接绑 80/443，TLS 用 certbot / acme.sh 自动续期；Basic Auth 如仍需要则挪到 nginx 配置。
   - nginx 两件事：托管 SPA（其余路径 fallback 到 `index.html`）+ 反代 `^~ /api/` 与 `^~ /admin/` 到 `http://agent-platform:8000`。

@@ -120,7 +120,7 @@ class RbacServiceImplTest {
 
         assertThat(service.knownPermissions())
                 .contains(RbacService.ADMIN_CONSOLE, RbacService.ADMIN_SOURCE, RbacService.ADMIN_TOOL,
-                        RbacService.ADMIN_KNOWLEDGE, RbacService.ADMIN_RBAC, "booking:cancel", "iot:read")
+                        RbacService.ADMIN_RBAC, "booking:cancel", "iot:read")
                 .doesNotContain("booking:old");
     }
 
