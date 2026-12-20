@@ -37,7 +37,7 @@ public class AgentEventEmitter implements AgentEventListener {
                 return thread;
             });
 
-    /** SSE 事件名约定（event: 字段取值），与前端 static/index.html 及压测脚本保持一致 */
+    /** SSE 事件名约定（event: 字段取值），与前端 admin-ui 及压测脚本保持一致 */
     public static final class EventType {
         public static final String SESSION = "session";
         public static final String PLAN = "plan";
