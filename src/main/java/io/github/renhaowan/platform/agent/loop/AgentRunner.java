@@ -7,8 +7,8 @@ import io.github.renhaowan.platform.agent.context.ContextTrimmer;
 import io.github.renhaowan.platform.agent.memory.AgentSessionService;
 import io.github.renhaowan.platform.agent.memory.entity.ChatMessage;
 import io.github.renhaowan.platform.agent.memory.impl.HistoryRecallTool;
+import io.github.renhaowan.platform.agent.event.AgentEventListener;
 import io.github.renhaowan.platform.agent.memory.TokenRecorder;
-import io.github.renhaowan.platform.agent.sse.AgentEventEmitter;
 import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import io.github.renhaowan.platform.agent.tool.ToolGateway;
@@ -72,7 +72,7 @@ public class AgentRunner {
      * @param principal 当前会话用户身份（uid/role）——ThreadLocal 不跨线程池，
      *                  由 ChatController 在 HTTP 线程显式取出传入，驱动执行点鉴权
      */
-    public void run(String sessionKey, String userText, AgentEventEmitter events, UserPrincipal principal) {
+    public void run(String sessionKey, String userText, AgentEventListener events, UserPrincipal principal) {
         long turnStartedAt = System.nanoTime();
         String turnResult = "error";
         try {
@@ -85,7 +85,7 @@ public class AgentRunner {
     }
 
     /** @return 本轮结束原因，用作指标标签：answer / empty_output / max_steps / client_closed（异常抛出时记 error） */
-    private String runLoop(String sessionKey, String userText, AgentEventEmitter events, UserPrincipal principal) {
+    private String runLoop(String sessionKey, String userText, AgentEventListener events, UserPrincipal principal) {
         List<Message> history = new ArrayList<>();
         history.add(new SystemMessage(resolveSystemPrompt()));
         for (ChatMessage message : sessionService.loadHistory(sessionKey)) {

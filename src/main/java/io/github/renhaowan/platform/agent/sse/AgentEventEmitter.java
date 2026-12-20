@@ -1,6 +1,7 @@
 package io.github.renhaowan.platform.agent.sse;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.renhaowan.platform.agent.event.AgentEventListener;
 import io.github.renhaowan.platform.common.TraceContext;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,7 +22,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * comment 不产生事件，浏览器的 EventSource 自动忽略。
  */
 @Slf4j
-public class AgentEventEmitter {
+public class AgentEventEmitter implements AgentEventListener {
 
     private static final long DEFAULT_HEARTBEAT_MS = 15_000;
 
