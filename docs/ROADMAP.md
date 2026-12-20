@@ -57,11 +57,11 @@
 - 发布版本，拿到 App ID / App Secret。
 - **关键验证**：用 Java SDK（`oapi-sdk-java`）发一张带按钮的卡片，点按钮确认长连接能否收到 `card.action.trigger` 回调。
   - 已知风险：生态里对「长连接是否支持卡片回调」说法不一；Python SDK 1.6.4 曾在长连接下丢弃 CARD 帧，导致点击报 `200340`。必须用 Java SDK 实测，不要等阶段 4 写完才发现。
-  - **实测结论（2026-12-20）**：`oapi-sdk-java` 2.8.7 长连接 + 交互卡片实测**通**——`im.message.receive_v1` 到达，`reply` 返回 `code=0`，点击按钮后 `card.action.trigger` 到达（含 `action.value`、`operator.open_id`、`context.open_message_id/open_chat_id`）。**取「通」分支**：部署只需出站访问飞书 Open API，阶段 6 防火墙按原计划（入站仅 22/80/443 给 Caddy），不需要公网 HTTPS 回调。
+  - **实测结论（2026-12-20）**：`oapi-sdk-java` 2.8.7 长连接 + 交互卡片实测**通**——`im.message.receive_v1` 到达，`reply` 返回 `code=0`，点击按钮后 `card.action.trigger` 到达（含 `action.value`、`operator.open_id`、`context.open_message_id/open_chat_id`）。**取「通」分支**：部署只需出站访问飞书 Open API，阶段 6 防火墙按原计划（入站仅 22/80/443，交给 nginx 管理后台入口），不需要公网 HTTPS 回调。
   - 顺带确认：该回调通过长连接到达时无需签名校验（`EventDispatcher.doWithoutValidation`）；私聊事件重投按 `message_id` 幂等去重仍要照做。
   - 结果分叉（留档）：
-    - **通** → 部署只需出站访问飞书 Open API，阶段 6 防火墙按原计划（入站仅 22/80/443 给 Caddy）。
-    - **不通** → 需要公网 HTTPS 回调：阶段 6 的 Caddy 要放行回调路径（绕过 Basic Auth），防火墙 443 入站要服务飞书回调。
+    - **通** → 部署只需出站访问飞书 Open API，阶段 6 防火墙按原计划（入站仅 22/80/443，交给 nginx）。
+    - **不通** → 需要公网 HTTPS 回调：阶段 6 的 nginx 要放行回调路径（绕过 Basic Auth），防火墙 443 入站要服务飞书回调。
 
 ---
 
@@ -191,13 +191,13 @@
 
 ## 阶段 6：部署上线（全新 4C4G 服务器）
 
-> 服务器为全新机器，无历史部署与升级路径。仓库已有 `.github/workflows/deploy.yml`（手动触发、Actions 测试 + 构建镜像推 ghcr、服务器只 pull + rsync 配置）、`deploy/Caddyfile`（prod profile、Basic Auth、SSE `flush_interval -1`）、`docker-compose.yml` 的 `caddy` 服务——本阶段是在这些设施上**改**，不是新建。
+> 服务器为全新机器，无历史部署与升级路径。仓库已有 `.github/workflows/deploy.yml`（手动触发、Actions 测试 + 构建镜像推 ghcr、服务器只 pull + rsync 配置）、`deploy/Caddyfile`（prod profile、Basic Auth、SSE `flush_interval -1`）、`docker-compose.yml` 的 `caddy` 服务；**入口已定改为 nginx 管理后台角色，Caddy 退场**（见文末待补项 A「管理后台与入口方案」），本阶段按 nginx 方案编排。
 
 1. **服务器初始化**：建用户、装 Docker、SSH 密钥登录 + 禁用密码、防火墙只放 22/80/443（及必要内网端口）。若阶段 0 验证出卡片回调必须走公网，则 443 入站同时服务飞书回调；否则只需出站访问飞书 Open API。
-2. **编排上线**：`agent-platform/docker-compose.yml`（PG + 平台 + Caddy `prod` profile + 可选监控 profile）；PG 初始化脚本建 `agent_platform` 库、两个库用不同最小权限账号；`.env`（LLM key、JWT secret、embedding key、PG 密码、域名/Basic Auth）。**不部署 business-systems**（真实后台替代演示 stub）。
+2. **编排上线**：`agent-platform/docker-compose.yml`（PG + 平台 + 管理后台 nginx + 可选 monitoring profile）；PG 初始化脚本建 `agent_platform` 库、两个库用不同最小权限账号；`.env`（LLM key、JWT secret、embedding key、PG 密码、域名/证书/TLS 配置）。**不部署 business-systems**（真实后台替代演示 stub）。
 3. **CI/发布**：更新已有 `deploy.yml` 同步新增文件（初始化脚本等）；**不在服务器上构建**（4G 上 `mvn package` + docker build 容易 OOM），沿用 GitHub Actions 构建推 ghcr、服务器 pull。
 4. **4G 资源调优**：JVM `-Xmx`/`MaxRAMPercentage`、PG `shared_buffers`/`work_mem`、compose `mem_limit`、swap 2G、日志轮转；内存预算目标 < 3.5G。
-5. **入口与安全**：Caddy/HTTPS（有域名自动证书；无域名先 IP + HTTP + Basic Auth）；Grafana/Prometheus/Actuator 不暴露公网（SSH 隧道）；若飞书回调走公网，Caddy Basic Auth 放行回调路径。平台出站长连接访问飞书 Open API。
+5. **入口与安全**：nginx 唯一公网入口（80/443，TLS 用 certbot / acme.sh 自动续期；无域名先 IP + HTTP + Basic Auth）；管理后台静态资源 + `/api/`、`/admin/` 反代到 `agent-platform:8000` 并保证 SSE 不缓冲；Grafana/Prometheus/Actuator 不暴露公网（SSH 隧道）；若飞书回调走公网，nginx 放行回调路径。平台出站长连接访问飞书 Open API。
 6. **备份**：定时 `pg_dump` 两个库 + 保留策略（如 7 天）+ 异地/下载；恢复演练。
 7. **验收**：`docker compose up -d` 一次起全；飞书门面 → 平台 → 真实后台端到端跑通；重启后数据不丢、种子幂等。
 
@@ -263,6 +263,20 @@
 - 映射批量生成：真实后台导出用户号 → CSV 导入；若两边共用同一套工号/账号中心，按工号自动对应；
 - 阶段 0.1 先问清真实后台的用户号怎么取、能否批量导出，决定走导入还是自动生成。
 
+**管理后台与入口方案（2026-12-20 定）**：
+
+- **定位**：只保留一个**管理后台**（管理员 + 运维 + 对话调试），不再维护面向终端用户的网页客户端——用户侧用飞书机器人测试/使用即可。管理后台内保留一个**对话调试页**（复用 `/api/v1/chat` 的 SSE），覆盖本地开发、无飞书应用凭证或无外网时的调试与演示。
+- **技术栈**：Vue 3 + Vite + Element Plus（或 React，按熟悉度）单页应用；前端工程放 `agent-platform/admin-ui/`（与平台同仓库），构建产物 `dist/`。后端不再托管页面：删除 `src/main/resources/static/` 旧控制台（`index.html` / `js/*` / `styles.css`）。
+- **页面范围**：登录、对话调试、RBAC（现有）、用户管理（需补 `/admin/users` 接口：创建/停用/改角色）、业务系统映射、入站身份绑定、调用方；来源/工具、知识库管理可选。即把待补项 A 的「管理接口有了但没界面」一次补齐。
+- **前后端分离与 nginx（选型 A：唯一公网入口）**：
+  - 新增 nginx 容器（`node:alpine` 构建 `dist` → `nginx:alpine` 镜像，或 CI 构建后打进镜像），**删除 Caddy**（`deploy/Caddyfile`、compose `caddy` 服务退场）；nginx 直接绑 80/443，TLS 用 certbot / acme.sh 自动续期；Basic Auth 如仍需要则挪到 nginx 配置。
+  - nginx 两件事：托管 SPA（其余路径 fallback 到 `index.html`）+ 反代 `^~ /api/` 与 `^~ /admin/` 到 `http://agent-platform:8000`。
+  - **SSE 必须不缓冲**：`/api/v1/chat` 走 `proxy_buffering off; proxy_cache off; proxy_http_version 1.1; proxy_read_timeout 3600s;`（等价于原 Caddyfile 的 `flush_interval -1`）。
+  - **SPA 路由避开 API 前缀**：不要用 `/admin`、`/api` 开头（用 `/chat`、`/rbac`、`/users`、`/mappings` 等）。
+  - **认证不变**：JWT 仍放 `Authorization: Bearer`，同源经 nginx 不涉及 CORS；本地开发用 Vite dev proxy 把 `/api`、`/admin` 转到 `localhost:8000`。
+  - **CI/发布**：`deploy.yml` 增加管理后台镜像构建推送，服务器仍只 pull；`docker compose up -d --build` 本地一次起全。
+- **落地顺序建议**：先做后端缺失的 `/admin/users` 接口与旧控制台退场，再建 `admin-ui` 工程（先登录 + RBAC + 对话调试 + 四个待补管理页），最后把 compose / deploy 的入口从 Caddy 切到 nginx 并验证 TLS 与 SSE。
+
 ### B. 平台 → 业务系统的鉴权策略适配（每个后台凭证格式不同）
 
 **现状**（阶段 2 后）：
@@ -277,3 +291,18 @@
 - 抽 `AuthStrategy`（鉴权策略）层，按来源选择：静态 header（现状）/ Bearer（OAuth2 client credentials，缓存 + 过期前刷新）/ Basic Auth / 签名 / 用户级 token（结合用户映射，单独设计，不混进静态服务凭证）；
 - 平台只按来源配置选策略，不写「哪个系统用什么凭证」这类业务判断（不变量 4）；
 - 阶段 0.1 问清真实后台的鉴权方式：静态服务凭证则零改动；OAuth2 / SSO 则按策略补一层。
+
+### C. 管理接口直连体验（暂缓，2026-12-20 记录）
+
+**现状**：
+
+- 管理后台只是管理接口的前端包装，管理动作全部可通过 `/api/v1/**`、`/admin/**` 直接调用，不强制先登录管理界面；但平台尚未接入 Swagger/OpenAPI 文档页，接口清单只能看代码或 README，直接操作时没有在线调试入口。
+- 管理员接口没有长期 API Key / 服务账号：脚本或自动化目前用账号密码调登录接口换 2 小时 JWT，过期需重新登录。
+- 修改密码 / 重置密码仍需要直接改数据库；用户管理接口与管理后台只支持创建、停用/启用、改角色。
+
+**后续方向**（按需）：
+
+- 给平台补管理接口的 OpenAPI 文档 / 在线调试页，或维护一份可查的接口清单；
+- 如需无人值守自动化，评估服务账号 / API Key（权限沿用现有 RBAC，密钥只存摘要、可停用/轮换），避免脚本保存个人密码；
+- 补修改密码与管理员重置密码接口及页面入口（确认是否需要旧密码校验、是否强制首次登录改密）；
+- 可选：提供轻量 CLI 脚本，封装登录、用户管理、映射 CSV 导入、入站身份绑定等常用操作。
