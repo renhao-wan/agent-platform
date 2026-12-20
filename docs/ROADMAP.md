@@ -50,13 +50,16 @@
 
 ### 0.2 飞书应用与长连接实测
 
+- **账号前提**：必须是手机号/邮箱登录的飞书账号所建组织（不要用豆包账号一键登录所建的组织）——豆包账号下的应用配了 OpenAPI 权限后获取 `tenant_access_token` 会被飞书以 `21001 Access denied due to platform policy` 拒绝，入站长连接正常但出站全挂。
 - 个人飞书账号 → 个人空间 → 企业自建应用 → 添加机器人能力。
 - 权限：`im:message`、`im:message:send_as_bot`、`cardkit:card:write`、接收单聊消息等。
-- 「事件与回调」订阅方式选**长连接**，添加 `im.message.receive_v1` 与 `card.action.trigger`。
+- 「事件与回调」订阅方式选**长连接**，添加 `im.message.receive_v1` 与 `card.action.trigger`。保存长连接配置前必须已有客户端在线，否则提示未检测到连接。
 - 发布版本，拿到 App ID / App Secret。
 - **关键验证**：用 Java SDK（`oapi-sdk-java`）发一张带按钮的卡片，点按钮确认长连接能否收到 `card.action.trigger` 回调。
   - 已知风险：生态里对「长连接是否支持卡片回调」说法不一；Python SDK 1.6.4 曾在长连接下丢弃 CARD 帧，导致点击报 `200340`。必须用 Java SDK 实测，不要等阶段 4 写完才发现。
-  - 结果分叉：
+  - **实测结论（2026-12-20）**：`oapi-sdk-java` 2.8.7 长连接 + 交互卡片实测**通**——`im.message.receive_v1` 到达，`reply` 返回 `code=0`，点击按钮后 `card.action.trigger` 到达（含 `action.value`、`operator.open_id`、`context.open_message_id/open_chat_id`）。**取「通」分支**：部署只需出站访问飞书 Open API，阶段 6 防火墙按原计划（入站仅 22/80/443 给 Caddy），不需要公网 HTTPS 回调。
+  - 顺带确认：该回调通过长连接到达时无需签名校验（`EventDispatcher.doWithoutValidation`）；私聊事件重投按 `message_id` 幂等去重仍要照做。
+  - 结果分叉（留档）：
     - **通** → 部署只需出站访问飞书 Open API，阶段 6 防火墙按原计划（入站仅 22/80/443 给 Caddy）。
     - **不通** → 需要公网 HTTPS 回调：阶段 6 的 Caddy 要放行回调路径（绕过 Basic Auth），防火墙 443 入站要服务飞书回调。
 
@@ -229,7 +232,8 @@
 | exchange 接口裸信 open_id 可冒充用户 | 2 | 信任模型写死：仅已验签来源 + client 凭证 |
 | `external_user_id` 设计成数字 | 2 | 用 `VARCHAR`，`forward` 签名 `Long → String` |
 | 云上重演进程内自环 HTTP | 4 | 抽内部事件流接口，飞书与 SSE 都是消费者 |
-| 卡片回调是否支持长连接未决 | 0 / 4 | 阶段 0 用 Java SDK 实测，结果决定阶段 6 防火墙 |
+| 卡片回调经长连接实测已通过（2026-12-20，`oapi-sdk-java` 2.8.7） | 0 / 4 | 取「通」分支：只需出站访问飞书，无公网回调 |
+| 豆包账号所建应用出站被 `21001` 拦截 | 0 | 用手机号/邮箱登录的账号所建组织；不要豆包一键登录 |
 | CardKit 限流 / 30KB / 200 元素 / 流式与交互冲突 | 4 | 节流 + sequence 递增 + 独立确认卡 |
 | 飞书事件重投触发两次对话 | 4 | 按 event_id / message_id 幂等去重 |
 | 告警转发器塞进平台进程 | 3 | 独立小容器；飞书机器人带关键词/签名 |
