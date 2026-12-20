@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategy;
 import java.time.LocalDateTime;
 import lombok.Data;
 
@@ -45,19 +46,37 @@ public class ToolDefinition {
     /** 工具参数 schema（JSON 字符串，OpenAPI 导入产物） */
     private String inputSchema;
 
-    private Integer requireConfirm;
+    /** 契约同步写入的权限声明（可选，来自 x-required-permission） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String contractRequiredPermission;
+
+    /** 契约同步写入的确认声明（可选，来自契约扩展或平台安全默认） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer contractRequireConfirm;
 
     /**
-     * 权限闸门：NULL=全员可用；否则要求执行用户的权限集合包含该码
-     * （如 booking:cancel / expense:approve / admin:tool）。由业务契约 x-required-permission 声明。
+     * 权限闸门的管理员治理值：permissionOverridden=1 时生效；否则沿用契约声明。
+     * effectiveRequiredPermission() 统一给出最终值。
      */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String requiredPermission;
 
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer requireConfirm;
+
+    /** 管理员显式设置权限要求后置 1，契约同步永远不碰这两列 */
+    private Integer permissionOverridden;
+
+    private Integer confirmOverridden;
+
     private Integer enabled;
 
-    /** 契约中是否仍声明该工具：同步负责置 0/1，人工禁用用 enabled，两者互不覆盖 */
+    /** 契约中是否仍声明该工具：同步负责置 0/1，人工治理字段与它互不覆盖 */
     private Integer present;
+
+    /** 鉴权策略类型，由来源配置在导入时复制；默认静态服务凭证头 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String authType = AuthStrategy.DEFAULT_TYPE;
 
     /** 转发时附带的服务凭证 header 名（如 X-Service-Key），导入时配置 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
@@ -70,4 +89,24 @@ public class ToolDefinition {
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
+
+    /** 生效的权限要求：管理员显式设置优先，否则取契约声明；NULL/空表示全员可用。 */
+    public String effectiveRequiredPermission() {
+        if (permissionOverridden != null && permissionOverridden == 1) {
+            return blankToNull(requiredPermission);
+        }
+        return blankToNull(contractRequiredPermission);
+    }
+
+    /** 生效的确认要求：管理员显式设置优先，否则取契约声明。 */
+    public boolean effectiveRequireConfirm() {
+        if (confirmOverridden != null && confirmOverridden == 1) {
+            return requireConfirm != null && requireConfirm == 1;
+        }
+        return contractRequireConfirm != null && contractRequireConfirm == 1;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
 }

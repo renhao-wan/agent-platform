@@ -6,9 +6,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 import io.github.renhaowan.platform.common.TraceContext;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthContext;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthResult;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategy;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
+import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,7 +26,9 @@ class GenericHttpForwarderTest {
 
     private HttpServer server;
     private int port;
-    private final GenericHttpForwarder forwarder = new GenericHttpForwarder(new ForwardProperties());
+    private final GenericHttpForwarder forwarder = new GenericHttpForwarder(
+            new ForwardProperties(),
+            new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy())));
     private final AtomicReference<String> lastQuery = new AtomicReference<>();
     private final AtomicReference<String> lastBody = new AtomicReference<>();
     private final AtomicReference<String> lastRawPath = new AtomicReference<>();
@@ -207,6 +217,62 @@ class GenericHttpForwarderTest {
 
         assertThat(result.success()).isTrue();
         assertThat(receivedKey.get()).isEqualTo("booking-service-key");
+    }
+
+    @Test
+    void customAuthStrategyCanAddHeaderAndQueryParameter() throws Exception {
+        AtomicReference<String> receivedAuth = new AtomicReference<>();
+        server.createContext("/custom-auth", exchange -> {
+            receivedAuth.set(exchange.getRequestHeaders().getFirst("X-Custom-Auth"));
+            lastQuery.set(exchange.getRequestURI().getRawQuery());
+            byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        AuthStrategy custom = new AuthStrategy() {
+            @Override
+            public String type() {
+                return "test-custom";
+            }
+
+            @Override
+            public AuthResult apply(AuthContext context) {
+                return AuthResult.ok(
+                        Map.of("X-Custom-Auth", context.externalUserId()),
+                        Map.of("sig", "abc"));
+            }
+        };
+        GenericHttpForwarder customForwarder = new GenericHttpForwarder(
+                new ForwardProperties(),
+                new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy(), custom)));
+        ToolDefinition tool = tool("GET", "http://localhost:" + port + "/custom-auth");
+        tool.setAuthType("test-custom");
+
+        var result = customForwarder.forward(tool, args("{\"room\":1}"), "emp-7");
+
+        assertThat(result.success()).isTrue();
+        assertThat(receivedAuth.get()).isEqualTo("emp-7");
+        assertThat(lastQuery.get()).contains("room=1").contains("sig=abc");
+    }
+
+    @Test
+    void unknownAuthStrategyFailsClosedWithoutSendingRequest() {
+        AtomicInteger hits = new AtomicInteger();
+        server.createContext("/never", exchange -> {
+            hits.incrementAndGet();
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        ToolDefinition tool = tool("GET", "http://localhost:" + port + "/never");
+        tool.setAuthType("not-registered");
+
+        var result = forwarder.forward(tool, null, null);
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.unknown()).isFalse();
+        assertThat(result.error()).contains("鉴权失败").contains("not-registered");
+        assertThat(hits.get()).isZero();
     }
 
     @Test

@@ -71,9 +71,9 @@ public class RbacServiceImpl implements RbacService {
     public List<String> knownPermissions() {
         Set<String> permissions = new LinkedHashSet<>(BUILTIN_PERMISSIONS);
         List<ToolDefinition> tools = toolDefinitionMapper.selectList(
-                new QueryWrapper<ToolDefinition>().isNotNull("required_permission"));
+                new QueryWrapper<ToolDefinition>().eq("present", 1));
         for (ToolDefinition tool : tools) {
-            String permission = tool.getRequiredPermission();
+            String permission = tool.effectiveRequiredPermission();
             if (permission != null && !permission.isBlank()) {
                 permissions.add(permission);
             }

@@ -3,6 +3,7 @@ package io.github.renhaowan.platform.gateway.registry.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.renhaowan.platform.agent.AgentProperties;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.ContractFetcher;
 import io.github.renhaowan.platform.gateway.registry.ContractSyncService;
 import io.github.renhaowan.platform.gateway.registry.OpenApiImportService;
@@ -118,6 +119,7 @@ public class ContractSyncServiceImpl implements ContractSyncService {
                 return failed(spec, ToolSource.STATUS_FAILED, e);
             }
             tools.forEach(tool -> {
+                tool.setAuthType(AuthStrategy.normalizeType(spec.authType()));
                 tool.setAuthHeaderName(spec.serviceKeyName());
                 tool.setAuthHeaderValue(spec.serviceKeyValue());
             });
@@ -217,7 +219,7 @@ public class ContractSyncServiceImpl implements ContractSyncService {
 
     private SourceSpec specOf(ToolSource source) {
         return new SourceSpec(source.getSourceKey(), source.getContractUrl(), source.getBaseUrl(),
-                source.getServiceKeyName(), source.getServiceKeyValue());
+                source.getAuthType(), source.getServiceKeyName(), source.getServiceKeyValue());
     }
 
     private String baseUrlOf(SourceSpec spec) {

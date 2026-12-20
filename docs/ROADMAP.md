@@ -96,7 +96,7 @@
   - `TINYINT` 布尔标记（`enabled` / `present` / `require_confirm` / `status` / `builtin` / `seeded`）：实体里都是 `Integer`（`ToolDefinition.java:48-60`、`AppUser.java:33`），**用 `SMALLINT` 保持 Java 不变**；若改用 `BOOLEAN` 必须同步把实体与读取处改成 `Boolean`，二选一不可只改 DDL。
   - `input_schema JSON`：实体里是 `String`（`ToolDefinition.java:46`），PG 的 `json` 列对 varchar 参数会报类型不匹配 → **改 `TEXT`**（代码本来当字符串用），不要照搬 JSON 列。
   - `ENGINE / CHARSET / COMMENT / UNIQUE KEY / INDEX` 内联写法全部改 PG 语法。
-- 最终列核对（以当前 `schema.sql` 的最终形态为准）：`tool_definition`（含 source_key、contract_hash、present、required_permission、auth_header_name/value）、`tool_source`、`chat_session`（user_id）、`chat_message`（tool_arguments）、`checkpoint`、`llm_usage`、`app_user`、`app_role`、`app_role_permission`。
+- 最终列核对（以当前 `schema.sql` 的最终形态为准）：`tool_definition`（含 source_key、contract_hash、present、enabled、contract_required_permission、contract_require_confirm、required_permission、require_confirm、permission_overridden、confirm_overridden、auth_header_name/value）、`tool_source`、`chat_session`（user_id）、`chat_message`（tool_arguments）、`checkpoint`、`llm_usage`、`app_user`、`app_role`、`app_role_permission`。
 
 ### 1.4 data.sql 与查询适配
 
@@ -182,7 +182,7 @@
 ## 阶段 5：真实后台接入（已有系统，另一台服务器）
 
 1. **落实阶段 0.1 的结论**：OpenAPI 可达性、网络、鉴权、用户号来源。
-2. **契约**：确认 `/v3/api-docs` 可拉取；补 `x-required-permission`、`x-require-confirm`、合格的 `@Operation` 描述。**若后台不能改**：平台侧托管一份静态 OpenAPI（静态文件服务/WireMock）作为 source URL，对账逻辑不变；若要做「静态文件来源类型」，提前在接入规范里写明。
+2. **契约**：确认契约地址（`/v3/api-docs` 或平台可访问的 OpenAPI 文件地址）可拉取，`@Operation` 描述合格；`x-required-permission`、`x-require-confirm` 是可选的建议声明。**若后台不能改源码**：平台全量登记契约后新工具默认禁用，由管理员在工具目录启用需要的工具并配置权限要求与人工确认（管理员设置优先于契约声明），不需要为权限改后台代码，也不需要在来源上配兜底或白名单。
 3. **网络与身份通道**：防火墙只放通平台 → 后台必要端口；后台不暴露公网。若鉴权不是静态服务凭证（OAuth2 client credentials / SSO / 需换 token），在 `GenericHttpForwarder` 之上留 `AuthStrategy` 扩展点（换 token + 缓存 + 过期刷新），与用户映射解耦；凭证走环境变量/配置注入，不写代码。
 4. **用户映射**：把平台用户 ↔ 真实后台用户号绑定（管理端导入或脚本）；验证无映射 fail-closed。
 5. **联调验收**：查询 + 写操作落库真实记录；越权被闸门 2 拦；敏感操作弹确认；失败/超时不中断循环（三态：未送达 vs 结果未知）；traceId 只到平台出站边界。
@@ -205,7 +205,7 @@
 
 ## 阶段 7：治理补齐（上线后按需，不阻塞落地）
 
-按 `ARCHITECTURE.md §8` 的清单挑着做：契约导入审批/新工具默认关闭、服务凭证加密/KMS、工具级审计与限流、LLM 重试/熔断、多实例共享状态（确认项/会话锁/限流）、SSE 断线续传与取消。
+按 `ARCHITECTURE.md §8` 的清单挑着做：契约导入审批、服务凭证加密/KMS、工具级审计与限流、LLM 重试/熔断、多实例共享状态（确认项/会话锁/限流）、SSE 断线续传与取消。
 
 ---
 
@@ -291,6 +291,14 @@
 - 抽 `AuthStrategy`（鉴权策略）层，按来源选择：静态 header（现状）/ Bearer（OAuth2 client credentials，缓存 + 过期前刷新）/ Basic Auth / 签名 / 用户级 token（结合用户映射，单独设计，不混进静态服务凭证）；
 - 平台只按来源配置选策略，不写「哪个系统用什么凭证」这类业务判断（不变量 4）；
 - 阶段 0.1 问清真实后台的鉴权方式：静态服务凭证则零改动；OAuth2 / SSO 则按策略补一层。
+
+> **状态（2026-12-20）**：已抽 `gateway/forward/auth`（`AuthStrategy` / `AuthContext` / `AuthResult` / `AuthStrategyRegistry`）并接通来源 `authType`（默认 `static-header`）；转发层只消费策略返回的请求头/查询参数，未知策略与策略异常 fail-closed 包装为 `isError` 文本。
+>
+> 当前仅实现 **`static-header`**（来源配置的静态服务凭证头）。此前针对 `iot-pillot` 尝试的 `login-bearer`（账号密码登录换 Bearer 令牌）、来源级权限/确认兜底与工具白名单等平台侧补丁已全部撤回：共享管理员账号不代表最终用户、来源级兜底与白名单让平台承担了业务语义，偏离原目标。路线上倾向于在业务系统/适配层解决一次性身份通道问题，待确认后再实现具体策略；OAuth2 / Basic / 签名 / query 凭证 / 用户级 token 仍未实现。
+>
+> 保留的通用能力：**Swagger 2.0 契约导入**（`in: body` 归一为 body 包装、`schemes + host + basePath` 推导基地址、参数顶层约束保留）与 `AuthStrategy` 扩展点。真实后台 `iot-pillot` 已 fork 调研：Swagger 2.0、无 `operationId`、无权限/确认扩展、单端登录 JWT、无静态服务凭证；其当前 Swagger 缺少部分新路由。
+>
+> **治理模型重构（2026-12-20，决策 15）**：接口事实（契约同步）与治理策略（启用、权限要求、人工确认）分离。契约里的权限/确认声明降级为可选建议默认值；管理员在工具目录配置并优先于契约声明；新导入工具默认禁用；契约同步永不覆盖管理员治理状态。这样改不了源码的存量后台也能使用权限闸门与确认闸门。
 
 ### C. 管理接口直连体验（暂缓，2026-12-20 记录）
 

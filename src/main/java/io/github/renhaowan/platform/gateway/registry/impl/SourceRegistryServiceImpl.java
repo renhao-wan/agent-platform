@@ -3,6 +3,7 @@ package io.github.renhaowan.platform.gateway.registry.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.AgentProperties;
 import io.github.renhaowan.platform.gateway.GatewayProperties;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.SourceConflictException;
 import io.github.renhaowan.platform.gateway.registry.SourceRegistryService;
 import io.github.renhaowan.platform.gateway.registry.ToolCatalogChangedEvent;
@@ -61,13 +62,15 @@ public class SourceRegistryServiceImpl implements SourceRegistryService {
             if (row == null) {
                 try {
                     sourceMapper.insert(newSource(spec.getId(), spec.getUrl(), spec.getBaseUrl(),
-                            spec.getServiceKeyName(), spec.getServiceKeyValue(), ToolSource.ORIGIN_CONFIG));
+                            spec.getAuthType(), spec.getServiceKeyName(), spec.getServiceKeyValue(),
+                            ToolSource.ORIGIN_CONFIG));
                 } catch (Exception e) {
                     log.warn("写入配置来源 {} 失败：{}", entry.getKey(), e.toString());
                 }
             } else if (ToolSource.ORIGIN_CONFIG.equals(row.getOrigin())) {
                 row.setContractUrl(spec.getUrl());
                 row.setBaseUrl(spec.getBaseUrl());
+                row.setAuthType(AuthStrategy.normalizeType(spec.getAuthType()));
                 row.setServiceKeyName(spec.getServiceKeyName());
                 row.setServiceKeyValue(spec.getServiceKeyValue());
                 row.setEnabled(1);
@@ -112,7 +115,8 @@ public class SourceRegistryServiceImpl implements SourceRegistryService {
             throw new SourceConflictException("来源已存在：" + command.sourceKey());
         }
         ToolSource source = newSource(command.sourceKey(), command.contractUrl(), command.baseUrl(),
-                command.serviceKeyName(), command.serviceKeyValue(), ToolSource.ORIGIN_ADMIN);
+                command.authType(), command.serviceKeyName(), command.serviceKeyValue(),
+                ToolSource.ORIGIN_ADMIN);
         source.setEnabled(command.enabled() == null || command.enabled() ? 1 : 0);
         if (source.getEnabled() == 0) {
             source.setStatus(ToolSource.STATUS_RETIRED);
@@ -138,6 +142,9 @@ public class SourceRegistryServiceImpl implements SourceRegistryService {
         validateUrl(command.contractUrl());
         source.setContractUrl(command.contractUrl().trim());
         source.setBaseUrl(command.baseUrl() == null ? source.getBaseUrl() : blankToNull(command.baseUrl()));
+        if (command.authType() != null) {
+            source.setAuthType(AuthStrategy.normalizeType(command.authType()));
+        }
         if (command.serviceKeyName() != null) {
             source.setServiceKeyName(blankToNull(command.serviceKeyName()));
         }
@@ -245,12 +252,14 @@ public class SourceRegistryServiceImpl implements SourceRegistryService {
     }
 
     private ToolSource newSource(String key, String contractUrl, String baseUrl,
-                                 String serviceKeyName, String serviceKeyValue, String origin) {
+                                 String authType, String serviceKeyName, String serviceKeyValue,
+                                 String origin) {
         ToolSource source = new ToolSource();
         source.setSourceKey(key);
         source.setGatewayId(agentProperties.getGatewayId());
         source.setContractUrl(contractUrl);
         source.setBaseUrl(blankToNull(baseUrl));
+        source.setAuthType(AuthStrategy.normalizeType(authType));
         source.setServiceKeyName(blankToNull(serviceKeyName));
         source.setServiceKeyValue(blankToNull(serviceKeyValue));
         source.setOrigin(origin);

@@ -72,7 +72,7 @@ final class ToolChangeAnalyzer {
     }
 
     private static String effectivePermission(ToolDefinition tool) {
-        return isBlank(tool.getRequiredPermission()) ? null : tool.getRequiredPermission();
+        return isBlank(tool.getContractRequiredPermission()) ? null : tool.getContractRequiredPermission();
     }
 
     private static JsonNode schemaOf(ToolDefinition tool) {

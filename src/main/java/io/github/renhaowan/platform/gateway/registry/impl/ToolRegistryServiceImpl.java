@@ -23,8 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ToolRegistryServiceImpl implements ToolRegistryService {
 
-    private static final Set<String> WRITE_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
-
     private final ToolDefinitionMapper mapper;
 
     public ToolRegistryServiceImpl(ToolDefinitionMapper mapper) {
@@ -102,14 +100,12 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
 
             ToolDefinition old = existingByName.get(tool.getName());
             if (old == null) {
-                if (isWriteMethod(tool.getHttpMethod()) && isBlank(tool.getRequiredPermission())) {
-                    // 只告警：新接口可能本就打算对全员开放，但漏写注解是最常见的回归
-                    breaking.add(new BreakingChange(tool.getName(), "PERMISSION_UNDECLARED",
-                            tool.getHttpMethod() + " 接口未声明 x-required-permission，将对所有登录用户可用"));
-                }
-                if (tool.getEnabled() == null) {
-                    tool.setEnabled(1);
-                }
+                // 全量导入不等于全量开放：新工具进入目录后默认禁用，由管理员挑选启用并配置治理策略
+                tool.setEnabled(0);
+                tool.setPermissionOverridden(0);
+                tool.setConfirmOverridden(0);
+                tool.setRequiredPermission(null);
+                tool.setRequireConfirm(0);
                 tool.setCreatedAt(LocalDateTime.now());
                 mapper.insert(tool);
                 added++;
@@ -118,10 +114,19 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
 
             tool.setId(old.getId());
             tool.setCreatedAt(old.getCreatedAt());
-            // 人工启停是注册表里的独立状态：契约同步不得把管理员禁用的工具重新打开
-            tool.setEnabled(old.getEnabled() == null ? 1 : old.getEnabled());
-            boolean contractChanged = !hash.equals(old.getContractHash());
-            boolean authChanged = !Objects.equals(old.getAuthHeaderName(), tool.getAuthHeaderName())
+            // 人工治理字段归管理员所有：契约同步只更新接口事实，绝不覆盖启用/权限/确认设置
+            tool.setEnabled(old.getEnabled() == null ? 0 : old.getEnabled());
+            tool.setPermissionOverridden(old.getPermissionOverridden() == null ? 0 : old.getPermissionOverridden());
+            tool.setConfirmOverridden(old.getConfirmOverridden() == null ? 0 : old.getConfirmOverridden());
+            tool.setRequiredPermission(old.getRequiredPermission());
+            tool.setRequireConfirm(old.getRequireConfirm() == null ? 0 : old.getRequireConfirm());
+            boolean hashChanged = !hash.equals(old.getContractHash());
+            boolean contractColumnsChanged = !Objects.equals(old.getContractRequiredPermission(),
+                    tool.getContractRequiredPermission())
+                    || !Objects.equals(old.getContractRequireConfirm(), tool.getContractRequireConfirm());
+            boolean contractChanged = hashChanged || contractColumnsChanged;
+            boolean authChanged = !Objects.equals(old.getAuthType(), tool.getAuthType())
+                    || !Objects.equals(old.getAuthHeaderName(), tool.getAuthHeaderName())
                     || !Objects.equals(old.getAuthHeaderValue(), tool.getAuthHeaderValue());
             boolean wasStale = !Integer.valueOf(1).equals(old.getPresent());
 
@@ -129,7 +134,7 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
                 unchanged++;
                 continue;
             }
-            if (contractChanged && !wasStale) {
+            if (hashChanged && !wasStale) {
                 breaking.addAll(ToolChangeAnalyzer.compare(old, tool));
             }
             tool.setUpdatedAt(LocalDateTime.now());
@@ -163,12 +168,66 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
         if (tool == null) {
             return false;
         }
-        // 必须回写完整实体：description/requiredPermission/authHeader* 是 ALWAYS 策略的列，
-        // 用只含 id/enabled 的临时对象 updateById 会把它们一并置 NULL（闸门 2 与凭证随之失效）。
+        // 必须回写完整实体：同名字段是 ALWAYS 策略的列，
+        // 用只含 id/enabled 的临时对象 updateById 会把它们一并置 NULL（权限校验与契约字段随之失效）。
         tool.setEnabled(enabled ? 1 : 0);
         tool.setUpdatedAt(LocalDateTime.now());
         mapper.updateById(tool);
         return true;
+    }
+
+    @Override
+    public Optional<ToolDefinition> updatePolicy(Long id, ToolPolicyCommand command) {
+        if (command == null) {
+            throw new IllegalArgumentException("请求体不能为空");
+        }
+        ToolDefinition tool = mapper.selectById(id);
+        if (tool == null) {
+            return Optional.empty();
+        }
+        if (command.enabled() != null) {
+            tool.setEnabled(command.enabled() ? 1 : 0);
+        }
+        String permissionMode = normalizeMode(command.permissionMode(), "permissionMode");
+        if ("contract".equals(permissionMode)) {
+            tool.setPermissionOverridden(0);
+            tool.setRequiredPermission(null);
+        } else if ("manual".equals(permissionMode)) {
+            tool.setPermissionOverridden(1);
+            tool.setRequiredPermission(blankToNull(command.requiredPermission()));
+        }
+        String confirmMode = normalizeMode(command.confirmMode(), "confirmMode");
+        if ("contract".equals(confirmMode)) {
+            tool.setConfirmOverridden(0);
+            tool.setRequireConfirm(0);
+        } else if ("manual".equals(confirmMode)) {
+            if (command.requireConfirm() == null) {
+                throw new IllegalArgumentException("confirmMode=manual 时必须提供 requireConfirm");
+            }
+            tool.setConfirmOverridden(1);
+            tool.setRequireConfirm(command.requireConfirm() ? 1 : 0);
+        }
+        tool.setUpdatedAt(LocalDateTime.now());
+        mapper.updateById(tool);
+        return Optional.of(tool);
+    }
+
+    private static String normalizeMode(String mode, String field) {
+        if (mode == null) {
+            return null;
+        }
+        String normalized = mode.trim().toLowerCase();
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        if (!"contract".equals(normalized) && !"manual".equals(normalized)) {
+            throw new IllegalArgumentException(field + " 只能是 contract 或 manual");
+        }
+        return normalized;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     @Override
@@ -184,13 +243,5 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             mapper.updateById(tool);
         }
         return tools.size();
-    }
-
-    private static boolean isWriteMethod(String method) {
-        return method != null && WRITE_METHODS.contains(method.toUpperCase());
-    }
-
-    private static boolean isBlank(String value) {
-        return value == null || value.isBlank();
     }
 }

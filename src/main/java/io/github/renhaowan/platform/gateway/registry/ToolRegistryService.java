@@ -31,6 +31,19 @@ public interface ToolRegistryService {
     boolean setEnabled(Long id, boolean enabled);
 
     /**
+     * 更新管理员治理策略：启用状态、权限要求、人工确认。
+     * <p>
+     * 权限/确认的模式为 {@code contract}（跟随契约声明）或 {@code manual}（管理员显式设置）；
+     * 为 null 表示本次不修改该项。契约同步永远不会覆盖这里写入的治理字段。
+     */
+    Optional<ToolDefinition> updatePolicy(Long id, ToolPolicyCommand command);
+
+    /** 管理端提交的治理策略变更；字段为 null 表示保持原值。 */
+    record ToolPolicyCommand(Boolean enabled, String permissionMode, String requiredPermission,
+                             String confirmMode, Boolean requireConfirm) {
+    }
+
+    /**
      * 来源下线：把该来源仍在契约中的工具全部软下线（present=0），返回下线数量。
      * 不删行——保留 id、人工启停与审计；来源复活后下一轮对账自动恢复。
      */

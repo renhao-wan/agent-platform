@@ -4,6 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.renhaowan.platform.common.TraceContext;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthContext;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthResult;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
+import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
@@ -38,7 +42,6 @@ public class GenericHttpForwarder {
 
     public static final int MAX_BODY_CHARS = 8192;
     private static final Pattern PATH_PARAM = Pattern.compile("\\{(\\w+)}");
-
     /**
      * 以系统凭证调用业务系统时，声明"我代表哪个最终用户"的透传头。
      * <p>
@@ -50,8 +53,9 @@ public class GenericHttpForwarder {
     public static final String ON_BEHALF_OF_HEADER = "X-On-Behalf-Of-User";
 
     private final RestClient restClient;
+    private final AuthStrategyRegistry authStrategyRegistry;
 
-    public GenericHttpForwarder(ForwardProperties properties) {
+    public GenericHttpForwarder(ForwardProperties properties, AuthStrategyRegistry authStrategyRegistry) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.getConnectTimeoutMs()))
                 .build();
@@ -59,6 +63,7 @@ public class GenericHttpForwarder {
                 new org.springframework.http.client.JdkClientHttpRequestFactory(httpClient);
         factory.setReadTimeout(Duration.ofMillis(properties.getReadTimeoutMs()));
         this.restClient = RestClient.builder().requestFactory(factory).build();
+        this.authStrategyRegistry = authStrategyRegistry;
     }
 
     public record ForwardResult(boolean success, int status, String body, String error, boolean unknown) {
@@ -92,17 +97,30 @@ public class GenericHttpForwarder {
             if (!bodyAllowed && remaining != null && remaining.size() > 0) {
                 url = appendQuery(url, remaining);
             }
+            String bodyJson = bodyAllowed && httpBody != null && httpBody.size() > 0
+                    ? httpBody.toString() : null;
+
+            AuthContext authContext = new AuthContext(
+                    tool.getSourceKey(), tool.getAuthType(), tool.getHttpMethod(),
+                    url, bodyJson, onBehalfOfUserId, authConfigOf(tool));
+            AuthResult auth = authStrategyRegistry.authenticate(authContext);
+            if (!auth.success()) {
+                return new ForwardResult(false, 0, null, "鉴权失败：" + auth.error(), false);
+            }
+            if (!auth.queryParams().isEmpty()) {
+                url = appendQuery(url, auth.queryParams());
+            }
 
             RestClient.RequestBodySpec spec = restClient
                     .method(HttpMethod.valueOf(tool.getHttpMethod()))
                     .uri(URI.create(url))
                     .accept(MediaType.APPLICATION_JSON);
-            if (bodyAllowed && httpBody != null && httpBody.size() > 0) {
+            if (bodyJson != null) {
                 spec.contentType(MediaType.APPLICATION_JSON)
-                        .body(httpBody.toString().getBytes(StandardCharsets.UTF_8));
+                        .body(bodyJson.getBytes(StandardCharsets.UTF_8));
             }
-            if (tool.getAuthHeaderName() != null && !tool.getAuthHeaderName().isBlank()) {
-                spec.header(tool.getAuthHeaderName(), tool.getAuthHeaderValue() == null ? "" : tool.getAuthHeaderValue());
+            for (Map.Entry<String, String> header : auth.headers().entrySet()) {
+                spec.header(header.getKey(), header.getValue() == null ? "" : header.getValue());
             }
             if (onBehalfOfUserId != null) {
                 // 不带此头时，业务系统会把所有操作记在系统账号名下，"查我的预订"就查不出真实数据
@@ -232,6 +250,18 @@ public class GenericHttpForwarder {
         return copy;
     }
 
+    /** 把工具上的静态头配置交给鉴权策略；策略类型由 {@code tool.getAuthType()} 选择。 */
+    private static Map<String, String> authConfigOf(ToolDefinition tool) {
+        Map<String, String> config = new LinkedHashMap<>();
+        if (tool.getAuthHeaderName() != null) {
+            config.put(StaticHeaderAuthStrategy.CONFIG_HEADER_NAME, tool.getAuthHeaderName());
+        }
+        if (tool.getAuthHeaderValue() != null) {
+            config.put(StaticHeaderAuthStrategy.CONFIG_HEADER_VALUE, tool.getAuthHeaderValue());
+        }
+        return config;
+    }
+
     private String appendQuery(String url, JsonNode params) {
         StringBuilder sb = new StringBuilder(url);
         boolean first = !url.contains("?");
@@ -239,6 +269,18 @@ public class GenericHttpForwarder {
             sb.append(first ? '?' : '&')
                     .append(urlEncode(entry.getKey())).append('=')
                     .append(urlEncode(entry.getValue().asText()));
+            first = false;
+        }
+        return sb.toString();
+    }
+
+    private String appendQuery(String url, Map<String, String> params) {
+        StringBuilder sb = new StringBuilder(url);
+        boolean first = !url.contains("?");
+        for (Map.Entry<String, String> entry : params.entrySet()) {
+            sb.append(first ? '?' : '&')
+                    .append(urlEncode(entry.getKey())).append('=')
+                    .append(urlEncode(entry.getValue() == null ? "" : entry.getValue()));
             first = false;
         }
         return sb.toString();

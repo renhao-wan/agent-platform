@@ -7,7 +7,7 @@ import java.util.Set;
 /**
  * 轻量 RBAC：用户单角色（app_user.role）+ 角色-权限映射（app_role_permission）。
  * <p>JWT 只证明身份（uid），角色与权限每次请求从库加载——停用、降权在下一个请求生效。
- * 权限码由平台内置（{@code admin:*}）与业务契约（{@code x-required-permission}）共同构成，
+ * 权限码由平台内置（{@code admin:*}）、业务契约声明与管理员工具治理配置共同构成，
  * 平台只存储与比对，不解释业务语义。{@code *} 为通配权限。
  */
 public interface RbacService {
@@ -20,7 +20,7 @@ public interface RbacService {
     String ADMIN_KNOWLEDGE = "admin:knowledge";
     String ADMIN_RBAC = "admin:rbac";
 
-    /** 平台内置权限码（业务契约声明的权限从工具表动态汇总）。 */
+    /** 平台内置权限码（契约声明与管理员治理配置的权限从工具表动态汇总）。 */
     List<String> BUILTIN_PERMISSIONS = List.of(
             ADMIN_CONSOLE, ADMIN_SOURCE, ADMIN_TOOL, ADMIN_KNOWLEDGE, ADMIN_RBAC);
 

@@ -56,7 +56,7 @@ class OpenApiImportServiceTest {
         assertThat(search.getName()).isEqualTo("search_rooms");
         assertThat(search.getHttpMethod()).isEqualTo("GET");
         assertThat(search.getUrlTemplate()).isEqualTo("http://localhost:8090/api/v1/rooms");
-        assertThat(search.getRequireConfirm()).isZero();
+        assertThat(search.getContractRequireConfirm()).isZero();
         JsonNode schema = json(search.getInputSchema());
         assertThat(schema.get("properties").get("date").get("type").asText()).isEqualTo("string");
         assertThat(schema.get("required").toString()).contains("date");
@@ -71,7 +71,7 @@ class OpenApiImportServiceTest {
         ToolDefinition cancel = tools.get(2);
         assertThat(cancel.getHttpMethod()).isEqualTo("DELETE");
         assertThat(cancel.getUrlTemplate()).isEqualTo("http://localhost:8090/api/v1/bookings/{id}");
-        assertThat(cancel.getRequireConfirm()).isEqualTo(1);
+        assertThat(cancel.getContractRequireConfirm()).isEqualTo(1);
     }
 
     @Test
@@ -113,7 +113,7 @@ class OpenApiImportServiceTest {
         var tools = service.parse("gw1", openapi, null);
 
         assertThat(tools.get(0).getHttpMethod()).isEqualTo("POST");
-        assertThat(tools.get(0).getRequireConfirm()).isZero();
+        assertThat(tools.get(0).getContractRequireConfirm()).isZero();
     }
 
     @Test
@@ -128,7 +128,7 @@ class OpenApiImportServiceTest {
         var tools = service.parse("gw1", openapi, null);
 
         assertThat(tools.get(0).getHttpMethod()).isEqualTo("POST");
-        assertThat(tools.get(0).getRequireConfirm()).isEqualTo(1);
+        assertThat(tools.get(0).getContractRequireConfirm()).isEqualTo(1);
     }
 
     @Test
@@ -147,9 +147,9 @@ class OpenApiImportServiceTest {
                 .containsExactlyInAnyOrder("cancel_booking", "get_booking");
         // 权限声明绑在具体 operation 上，不是整份文档的全局属性
         assertThat(tools).filteredOn(t -> "cancel_booking".equals(t.getName()))
-                .allSatisfy(t -> assertThat(t.getRequiredPermission()).isEqualTo("booking:cancel"));
+                .allSatisfy(t -> assertThat(t.getContractRequiredPermission()).isEqualTo("booking:cancel"));
         assertThat(tools).filteredOn(t -> "get_booking".equals(t.getName()))
-                .allSatisfy(t -> assertThat(t.getRequiredPermission()).isNull());
+                .allSatisfy(t -> assertThat(t.getContractRequiredPermission()).isNull());
     }
 
     @Test
@@ -163,7 +163,7 @@ class OpenApiImportServiceTest {
                 """;
         var tools = service.parse("gw1", openapi, null);
 
-        assertThat(tools.get(0).getRequiredPermission()).isEqualTo("expense:approve");
+        assertThat(tools.get(0).getContractRequiredPermission()).isEqualTo("expense:approve");
     }
 
     @Test
@@ -175,8 +175,8 @@ class OpenApiImportServiceTest {
                 """;
         var tools = service.parse("gw1", openapi, null);
 
-        assertThat(tools.get(0).getRequiredPermission()).isNull();
-        assertThat(tools.get(0).getRequireConfirm()).isZero();
+        assertThat(tools.get(0).getContractRequiredPermission()).isNull();
+        assertThat(tools.get(0).getContractRequireConfirm()).isZero();
     }
 
     @Test
@@ -287,6 +287,64 @@ class OpenApiImportServiceTest {
 
         assertThat(filter.get("type").asText()).isEqualTo("object");
         assertThat(filter.get("properties").get("roomId").get("type").asText()).isEqualTo("integer");
+    }
+
+    @Test
+    void swagger2BodyParameterBecomesBodySchemaAndUsesHostBasePath() {
+        String swagger2 = """
+                {"swagger":"2.0","host":"localhost:8080","basePath":"/","schemes":["http"],
+                 "definitions":{
+                   "request.LoginReq":{"type":"object","required":["username","password"],
+                     "properties":{"username":{"type":"string"},"password":{"type":"string"}}}},
+                 "paths":{"/api/v1/login":{"post":{"operationId":"login",
+                   "summary":"用户登录",
+                   "parameters":[{"name":"request","in":"body","required":true,
+                     "schema":{"$ref":"#/definitions/request.LoginReq"}}]}}}}
+                """;
+
+        var tools = service.parse("gw1", swagger2, null);
+
+        assertThat(tools).hasSize(1);
+        ToolDefinition login = tools.get(0);
+        assertThat(login.getUrlTemplate()).isEqualTo("http://localhost:8080/api/v1/login");
+        JsonNode schema = json(login.getInputSchema());
+        assertThat(schema.get("properties").has("request")).isFalse();
+        JsonNode body = schema.get("properties").get("body");
+        assertThat(body.get("properties").get("username").get("type").asText()).isEqualTo("string");
+        assertThat(schema.get("required").toString()).contains("body");
+    }
+
+    @Test
+    void swagger2TopLevelParameterConstraintsAreKept() {
+        String swagger2 = """
+                {"swagger":"2.0","host":"h","basePath":"/api",
+                 "paths":{"/v1/items":{"get":{"operationId":"list_items","summary":"查询",
+                   "parameters":[
+                     {"name":"page","in":"query","type":"integer","default":1,"minimum":1},
+                     {"name":"status","in":"query","type":"string","enum":["open","done"]}]}}}}
+                """;
+
+        JsonNode props = json(service.parse("gw1", swagger2, null).get(0).getInputSchema())
+                .get("properties");
+
+        assertThat(props.get("page").get("type").asText()).isEqualTo("integer");
+        assertThat(props.get("page").get("default").asInt()).isEqualTo(1);
+        assertThat(props.get("page").get("minimum").asInt()).isEqualTo(1);
+        assertThat(props.get("status").get("enum").toString()).contains("open", "done");
+    }
+
+    @Test
+    void swagger2ExtensionPermissionIsRead() {
+        String swagger2 = """
+                {"swagger":"2.0","paths":{"/api/v1/admin/users":{"get":{
+                  "operationId":"list_users","summary":"用户列表",
+                  "x-required-permission":"iot:admin","x-require-confirm":true}}}}
+                """;
+
+        ToolDefinition tool = service.parse("gw1", swagger2, "http://localhost:8080").get(0);
+
+        assertThat(tool.getContractRequiredPermission()).isEqualTo("iot:admin");
+        assertThat(tool.getContractRequireConfirm()).isEqualTo(1);
     }
 
     private JsonNode json(String raw) {

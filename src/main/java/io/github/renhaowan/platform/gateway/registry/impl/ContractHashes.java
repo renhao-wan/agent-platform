@@ -20,8 +20,8 @@ public final class ContractHashes {
         append(canonical, tool.getUrlTemplate());
         append(canonical, tool.getDescription());
         append(canonical, tool.getInputSchema());
-        append(canonical, String.valueOf(tool.getRequireConfirm()));
-        append(canonical, tool.getRequiredPermission());
+        append(canonical, String.valueOf(tool.getContractRequireConfirm()));
+        append(canonical, tool.getContractRequiredPermission());
         return sha256(canonical.toString());
     }
 

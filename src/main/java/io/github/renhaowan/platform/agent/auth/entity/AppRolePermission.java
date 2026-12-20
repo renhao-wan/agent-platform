@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 /**
- * 角色-权限映射。权限码由平台内置（admin:*）或业务契约声明（x-required-permission），
+ * 角色-权限映射。权限码由平台内置（admin:*）、业务契约声明或管理员工具治理配置产生，
  * 平台只存储与比对，不解释业务语义。
  */
 @Data

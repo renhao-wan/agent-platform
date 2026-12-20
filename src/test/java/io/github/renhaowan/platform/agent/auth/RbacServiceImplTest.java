@@ -107,16 +107,21 @@ class RbacServiceImplTest {
     }
 
     @Test
-    void knownPermissionsCombinesBuiltinsAndContractDeclarations() {
+    void knownPermissionsCombinesBuiltinsContractDeclarationsAndAdminOverrides() {
         ToolDefinition declared = new ToolDefinition();
-        declared.setRequiredPermission("booking:cancel");
+        declared.setContractRequiredPermission("booking:cancel");
+        ToolDefinition overridden = new ToolDefinition();
+        overridden.setContractRequiredPermission("booking:old");
+        overridden.setPermissionOverridden(1);
+        overridden.setRequiredPermission("iot:read");
         ToolDefinition blank = new ToolDefinition();
-        blank.setRequiredPermission(" ");
-        when(toolDefinitionMapper.selectList(any())).thenReturn(List.of(declared, blank));
+        blank.setContractRequiredPermission(" ");
+        when(toolDefinitionMapper.selectList(any())).thenReturn(List.of(declared, overridden, blank));
 
         assertThat(service.knownPermissions())
                 .contains(RbacService.ADMIN_CONSOLE, RbacService.ADMIN_SOURCE, RbacService.ADMIN_TOOL,
-                        RbacService.ADMIN_KNOWLEDGE, RbacService.ADMIN_RBAC, "booking:cancel");
+                        RbacService.ADMIN_KNOWLEDGE, RbacService.ADMIN_RBAC, "booking:cancel", "iot:read")
+                .doesNotContain("booking:old");
     }
 
     @Test

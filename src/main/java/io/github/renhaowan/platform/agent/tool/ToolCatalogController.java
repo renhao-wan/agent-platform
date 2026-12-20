@@ -30,7 +30,7 @@ public class ToolCatalogController {
     public List<ToolBrief> list() {
         return toolGateway.listTools().stream()
                 .map(tool -> new ToolBrief(tool.getName(), tool.getDescription(),
-                        tool.getRequiredPermission()))
+                        tool.effectiveRequiredPermission()))
                 .toList();
     }
 }

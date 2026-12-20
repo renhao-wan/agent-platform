@@ -1,5 +1,6 @@
 package io.github.renhaowan.platform.gateway.registry;
 
+import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -19,8 +20,13 @@ public interface ContractSyncService {
     String STATUS_BUSY = "BUSY";
 
     /** 一份契约来源的调用参数。 */
-    record SourceSpec(String sourceKey, String contractUrl, String baseUrl,
+    record SourceSpec(String sourceKey, String contractUrl, String baseUrl, String authType,
                       String serviceKeyName, String serviceKeyValue) {
+
+        public SourceSpec(String sourceKey, String contractUrl, String baseUrl,
+                          String serviceKeyName, String serviceKeyValue) {
+            this(sourceKey, contractUrl, baseUrl, null, serviceKeyName, serviceKeyValue);
+        }
     }
 
     /** 一次对账的结果；status 为 OK / FAILED / CONFLICT / BUSY。 */
@@ -33,7 +39,8 @@ public interface ContractSyncService {
 
     /** 管理端展示的来源状态。凭证只披露"是否配置"，不回显任何片段。 */
     record SourceView(String sourceKey, String gatewayId, String contractUrl, String baseUrl,
-                      String origin, boolean enabled, boolean serviceKeyConfigured, String status,
+                      String authType, String origin, boolean enabled, boolean serviceKeyConfigured,
+                      String status,
                       String contractHash, int toolCount, int lastAdded, int lastUpdated,
                       int lastStale, int lastBreaking,
                       List<String> staleTools, List<ToolRegistryService.BreakingChange> breakingChanges,
@@ -45,7 +52,8 @@ public interface ContractSyncService {
 
         public static SourceView of(ToolSource source) {
             return new SourceView(source.getSourceKey(), source.getGatewayId(), source.getContractUrl(),
-                    source.getBaseUrl(), source.getOrigin(),
+                    source.getBaseUrl(), AuthStrategy.normalizeType(source.getAuthType()),
+                    source.getOrigin(),
                     source.getEnabled() == null || source.getEnabled() == 1,
                     source.getServiceKeyValue() != null && !source.getServiceKeyValue().isBlank(),
                     source.getStatus(), source.getContractHash(), intOf(source.getToolCount()),

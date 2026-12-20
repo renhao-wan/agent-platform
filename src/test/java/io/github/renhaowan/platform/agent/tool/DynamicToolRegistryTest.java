@@ -26,14 +26,14 @@ class DynamicToolRegistryTest {
         definition.setName(name);
         definition.setDescription(description);
         definition.setInputSchema(schema);
-        definition.setRequireConfirm(requireConfirm);
+        definition.setContractRequireConfirm(requireConfirm);
         definition.setEnabled(1);
         return definition;
     }
 
     private static ToolDefinition restrictedTool(String name, String description, String schema) {
         ToolDefinition definition = tool(name, description, schema, 0);
-        definition.setRequiredPermission("booking:cancel");
+        definition.setContractRequiredPermission("booking:cancel");
         return definition;
     }
 

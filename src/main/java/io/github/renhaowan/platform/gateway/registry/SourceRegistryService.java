@@ -10,19 +10,25 @@ import java.util.Optional;
  * 来源可由配置文件种子创建，也可由管理员在运行时新增/编辑/下线。配置文件只负责首次种子
  * （以及未被子接管时的刷新），一旦管理员编辑过某来源，它就归管理端所有，配置不再覆盖。
  * <p>
- * 管理员能编辑的只有"来源"——契约地址、调用基地址、服务凭证、启停；工具定义永远由拉到的
- * 契约推导，管理端只读（只能启停），否则"契约即工具"就不再成立。
+ * 管理员能编辑的只有"来源"——契约地址、调用基地址、服务凭证、鉴权类型、启停；接口事实永远
+ * 由拉到的契约推导。工具的启用、权限要求与人工确认属于管理员治理策略，在工具目录维护。
  */
 public interface SourceRegistryService {
 
     /**
      * 新建/编辑来源的参数。
      * <p>
-     * 编辑时 {@code serviceKeyName}/{@code serviceKeyValue} 为 {@code null} 表示保持原值，
+     * 编辑时 {@code authType} 为 {@code null} 表示保持原值，空字符串回落默认策略；
+     * {@code serviceKeyName}/{@code serviceKeyValue} 为 {@code null} 表示保持原值，
      * 空字符串表示显式清空——凭证一旦入库就不回显，客户端无法用"原值"覆盖。
      */
-    record SourceCommand(String sourceKey, String contractUrl, String baseUrl,
+    record SourceCommand(String sourceKey, String contractUrl, String baseUrl, String authType,
                          String serviceKeyName, String serviceKeyValue, Boolean enabled) {
+
+        public SourceCommand(String sourceKey, String contractUrl, String baseUrl,
+                             String serviceKeyName, String serviceKeyValue, Boolean enabled) {
+            this(sourceKey, contractUrl, baseUrl, null, serviceKeyName, serviceKeyValue, enabled);
+        }
     }
 
     /**

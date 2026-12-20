@@ -60,7 +60,7 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
             Map<String, Boolean> flags = new ConcurrentHashMap<>();
             for (ToolDefinition tool : toolGateway.listTools()) {
                 String name = tool.getName();
-                boolean requireConfirm = tool.getRequireConfirm() != null && tool.getRequireConfirm() == 1;
+                boolean requireConfirm = tool.effectiveRequireConfirm();
                 rebuilt.add(new GatewayToolCallback(tool));
                 flags.put(name, requireConfirm);
             }
@@ -101,7 +101,7 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
          */
         private static String describe(ToolDefinition tool) {
             String description = tool.getDescription() == null ? "" : tool.getDescription();
-            String requiredPermission = tool.getRequiredPermission();
+            String requiredPermission = tool.effectiveRequiredPermission();
             if (requiredPermission == null || requiredPermission.isBlank()) {
                 return description;
             }

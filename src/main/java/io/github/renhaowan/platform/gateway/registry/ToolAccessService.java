@@ -59,7 +59,7 @@ public class ToolAccessService {
      * 权限判定：工具声明的权限码命中用户权限集合即放行；未声明权限的工具全员可用。
      */
     private static Optional<String> permissionDenial(ToolDefinition tool, UserPrincipal user) {
-        String requiredPermission = tool.getRequiredPermission();
+        String requiredPermission = tool.effectiveRequiredPermission();
         if (requiredPermission != null && !requiredPermission.isBlank()
                 && (user == null || !user.hasPermission(requiredPermission))) {
             return Optional.of("权限不足：需要 " + requiredPermission + " 权限");

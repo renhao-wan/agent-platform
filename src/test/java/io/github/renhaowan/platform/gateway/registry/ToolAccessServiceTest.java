@@ -44,7 +44,7 @@ class ToolAccessServiceTest {
         tool.setName(name);
         tool.setSourceKey(SOURCE);
         tool.setDescription("desc " + name);
-        tool.setRequiredPermission(requiredPermission);
+        tool.setContractRequiredPermission(requiredPermission);
         return tool;
     }
 
@@ -82,8 +82,36 @@ class ToolAccessServiceTest {
         givenEnabled(tool("search_rooms", null), tool("cancel_booking", "booking:cancel"));
 
         assertThat(service().listForModel(GATEWAY))
-                .extracting(ToolDefinition::getRequiredPermission)
+                .extracting(ToolDefinition::effectiveRequiredPermission)
                 .containsExactly(null, "booking:cancel");
+    }
+
+    @Test
+    void manualPermissionOverrideWinsOverContractDeclaration() {
+        ToolDefinition tool = tool("cancel_booking", "booking:cancel");
+        tool.setPermissionOverridden(1);
+        tool.setRequiredPermission("iot:admin");
+        when(registryService.find(GATEWAY, "cancel_booking")).thenReturn(Optional.of(tool));
+
+        assertThat(service().invoke(GATEWAY, user(9L, "booking:cancel"), "cancel_booking", "{}").text())
+                .contains("权限不足").contains("iot:admin");
+        verify(forwarder, never()).forward(any(), any(), any());
+
+        givenMapping(9L, "emp-9");
+        givenForwardSuccess("{}");
+        assertThat(service().invoke(GATEWAY, user(9L, "iot:admin"), "cancel_booking", "{}").isError()).isFalse();
+    }
+
+    @Test
+    void manualOpenPermissionOverridesContractRequirement() {
+        ToolDefinition tool = tool("cancel_booking", "booking:cancel");
+        tool.setPermissionOverridden(1);
+        tool.setRequiredPermission(null);
+        when(registryService.find(GATEWAY, "cancel_booking")).thenReturn(Optional.of(tool));
+        givenMapping(9L, "emp-9");
+        givenForwardSuccess("{}");
+
+        assertThat(service().invoke(GATEWAY, user(9L), "cancel_booking", "{}").isError()).isFalse();
     }
 
     // ---------- 闸门 2：执行点鉴权 ----------

@@ -2,7 +2,7 @@
 
 基于 Java / Spring Boot 3 的 AI 助手平台。后台服务提供一份 OpenAPI 文档，接口即可注册为大模型工具；Agent 运行时在越权拦截、敏感确认和上下文裁剪的约束下调用这些工具完成业务操作，推理过程通过 SSE 实时推送。
 
-当前形态是自带管理后台与飞书机器人门面的单企业入口：管理后台（Vue 3 + Element Plus）只服务管理员、运维与对话调试，终端用户侧走飞书机器人；业务系统不做 AI 改造，面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。当前只覆盖静态服务凭证与全量契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
+当前形态是自带管理后台与飞书机器人门面的单企业入口：管理后台（Vue 3 + Element Plus）只服务管理员、运维与对话调试，终端用户侧走飞书机器人；业务系统不做 AI 改造，面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。当前覆盖静态服务凭证出站鉴权（`AuthStrategy` 扩展点）与 OpenAPI 3 / Swagger 2.0 契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
 
 管理后台工程在独立仓库 `agent-platform-admin-ui`（Vue 3 + Vite + Element Plus），镜像只托管静态页面；入口网关（TLS、Basic Auth、`/api/`、`/admin/` 反代、`/api/v1/chat` SSE 不缓冲）与 compose/监控/证书目录约定在独立部署仓库 `agent-platform-deploy`。本仓库只包含后端源码、测试与平台镜像构建，不托管静态页面，也不保存部署编排与服务器密钥，见 [决策 14](docs/decisions/14-管理后台与入口.md)。
 
@@ -32,10 +32,10 @@
 ## 核心特性
 
 1. **进程内工具调用**：Agent 与工具层同进程，越权校验、泛化转发、结果回喂都在一次方法调用内完成，不经过协议层，也没有网络跳转。
-2. **零代码工具接入**：存量 OpenAPI 接口自动解析并注册为 Tool，path/query/body 参数转成 inputSchema，文档内的 `$ref` 就地展开给模型；权限要求与敏感度由业务系统在契约里用扩展字段声明（`x-required-permission` / `x-require-confirm`），平台不猜测接口语义。业务后端需要满足的条件，以及不满足时平台的行为，见 [接入规范](docs/integration/BUSINESS-SYSTEM-INTEGRATION.md)。
+2. **零代码工具接入**：存量 OpenAPI 接口自动解析并注册为 Tool，path/query/body 参数转成 inputSchema，文档内的 `$ref` 就地展开给模型；新导入工具默认不启用，启用哪些工具、需要什么权限、是否人工确认由管理员在工具目录治理。契约里的 `x-required-permission` / `x-require-confirm` 是可选的建议默认值，没有声明或业务系统不能改源码时管理员仍可配置，平台不猜测接口语义。业务后端需要满足的条件，以及不满足时平台的行为，见 [接入规范](docs/integration/BUSINESS-SYSTEM-INTEGRATION.md)。
 3. **ReAct 显式循环**：按规划、执行、反思逐步推进，SSE 分阶段推送 plan / tool_call / tool_result / confirm_request / answer 事件。
 4. **上下文工程**：上下文超出窗口时按滑动窗口与工具轨迹摘要混合裁剪，Token 用量全链路记录。
-5. **轻量 RBAC 与三道权限闸门**：JWT 只带身份（uid + 调用方 cid），角色与权限在每次请求时回库加载，停用或降权在下一个请求生效；管理端提供角色-权限矩阵。三道闸门分别是清单组装、执行点鉴权和敏感操作人工确认。清单组装把能力与权限要求一并下发给模型，不按权限裁剪，否则模型会把权限问题答成能力问题；执行点鉴权是真正的安全边界；敏感操作需要人工二次确认。校验依据是代码里的用户权限集合，与模型输出无关。
+5. **轻量 RBAC 与三道权限闸门**：JWT 只带身份（uid + 调用方 cid），角色与权限在每次请求时回库加载，停用或降权在下一个请求生效；管理端提供角色-权限矩阵与工具治理（启用 / 权限要求 / 人工确认，管理员设置优先于契约声明）。三道闸门分别是清单组装、执行点鉴权和敏感操作人工确认。清单组装把能力与生效权限要求一并下发给模型，不按权限裁剪，否则模型会把权限问题答成能力问题；执行点鉴权是真正的安全边界；敏感操作需要人工二次确认。校验依据是代码里的用户权限集合，与模型输出无关。
 6. **Agentic RAG**：制度文档按 Markdown 标题切块并写入 pgvector；检索封装为内部工具 `search_knowledge`，由模型在循环中决定何时检索、用什么 query。可见性在检索 SQL 内过滤，无权内容不进入候选集（[设计](docs/architecture/KNOWLEDGE-RAG.md)）。
 7. **中间件三前提**：出站映射 `user_mapping` 按来源把平台用户映射为业务系统用户号（无映射 fail-closed，不再依赖"同 id"假设）；`api_client` + JWT 调用方标识 `cid` 让会话与用量可按调用方隔离；`user_identity` + `/api/v1/auth/exchange` 支持受信任的外部身份换取平台 JWT（`IdentityProvider` 扩展点已实现 local / feishu）。管理接口 `/admin/mappings`、`/admin/clients`、`/admin/identities`，见 [决策 11](docs/decisions/11-调用方隔离与身份联邦.md)。
 8. **可观测性**：每个请求生成 traceId 写入 MDC/日志、SSE 事件、`chat_message` 与出站请求头 `X-Trace-Id`，一个编号串起对话与排障；Prometheus 抓取 `8081/actuator/prometheus` 的业务指标，Alertmanager 规则经独立转发器推送到飞书机器人；Promtail → Loki 采集容器日志，Grafana 预置指标 + 日志看板。监控组件放在 compose 的 `monitoring` profile，端口只绑本机回环，见 [OBSERVABILITY.md](docs/architecture/OBSERVABILITY.md) 与 [决策 12](docs/decisions/12-可观测性落地.md)。
@@ -52,9 +52,8 @@ cd ../agent-platform-admin-ui && docker build -t agent-platform-admin-ui:local .
 
 # 2. 在部署仓库配置 .env（.env 已 gitignore，照 .env.example 复制一份）
 cd ../agent-platform-deploy && cp .env.example .env
-#    编辑 .env，填入 LLM_API_KEY（供应商与模型名见 LLM_BASE_URL / LLM_MODEL）
-#    JWT_SECRET 必填（至少 32 字节）：openssl rand -base64 48
-#    需要知识库检索时再填 EMBEDDING_API_KEY；留空则知识库模块不装配，其余功能不受影响
+#    编辑 .env，填入 JWT_SECRET（至少 32 字节）：openssl rand -base64 48
+#    对话模型与知识库 embedding（地址/模型/API Key）在启动后到管理后台「模型配置」填写，存数据库即时生效
 #    需要飞书机器人门面/身份交换时填 FEISHU_APP_ID / FEISHU_APP_SECRET；留空则飞书门面不装配
 #    GRAFANA_ADMIN_PASSWORD 必填（compose 会校验全部服务，即使暂不启用监控）：用作 Grafana 管理员 admin 的密码
 
@@ -79,7 +78,8 @@ docker compose --profile monitoring up -d
 
 ```bash
 cd ../business-systems && docker compose up -d --build
-# 再以 ADMIN 身份登录。平台启动时会自动拉取三个系统的契约并注册，无需手工导入；
+# 再以 ADMIN 身份登录。平台启动时会自动拉取三个系统的契约并登记到工具目录，无需手工导入；
+# 新工具默认禁用，请在管理后台「工具目录」启用需要的工具并配置权限/人工确认治理策略
 # 之后默认每 5 分钟重新对账，接口新增/修改/删除会自动收敛（也可 POST /admin/sources/sync 立即触发）
 # 来源本身可在运行时增删改：POST/PUT/DELETE /admin/sources（yml 里的 sources 只是启动种子）
 ```
@@ -123,7 +123,7 @@ Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-P
 ## 测试
 
 ```bash
-mvn test    # 398 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、RBAC（身份加载 / 权限映射 / /admin URI 判定 / 用户管理自锁与最后管理员保护）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁与知识检索、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数、飞书门面（事件去重与限流 / 会话映射 / 消息接入 / 流式卡片节流与 sequence / 确认卡片回调 / SDK endpoint 与请求体）
+mvn test    # 438 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、工具治理策略（新工具默认禁用、管理员覆盖与契约建议、同步不覆盖治理状态）、RBAC（身份加载 / 权限映射 / /admin URI 判定 / 用户管理自锁与最后管理员保护）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁与知识检索、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数、飞书门面（事件去重与限流 / 会话映射 / 消息接入 / 流式卡片节流与 sequence / 确认卡片回调 / SDK endpoint 与请求体）
 
 cd ../agent-platform-admin-ui && npm ci && npm run build    # 管理后台生产构建（独立前端仓库，仅验证编译与打包）
 ```

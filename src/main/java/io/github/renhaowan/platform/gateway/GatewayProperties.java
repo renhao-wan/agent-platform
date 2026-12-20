@@ -33,6 +33,9 @@ public class GatewayProperties {
         /** 覆盖契约里 servers.url 的基地址；留空则取 url 的 origin */
         private String baseUrl;
 
+        /** 鉴权策略类型；留空默认 static-header（静态服务凭证头） */
+        private String authType;
+
         /** 调用该来源时附带的系统凭证头名，如 X-Service-Key；留空 = 不带凭证 */
         private String serviceKeyName;
 

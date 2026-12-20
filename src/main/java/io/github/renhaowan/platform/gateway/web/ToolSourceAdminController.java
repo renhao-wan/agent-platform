@@ -22,8 +22,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 契约来源的注册、启停、对账与可观测性入口。整个 /admin/** 由 JwtAuthFilter 按 URI 映射权限码校验。
  * <p>
- * 这里能编辑的只有"来源"：契约地址、调用基地址、服务凭证、启停。工具定义永远由拉到的契约
- * 推导，管理端只读（启停在 /admin/tools），否则"契约即工具"就不成立了。
+ * 这里能编辑的只有"来源"：契约地址、调用基地址、服务凭证、鉴权类型、启停。工具定义永远由拉到的
+ * 契约推导；启用、权限要求与人工确认在工具目录（/admin/tools）维护。
  * <p>
  * 凭证只入不出：查询接口只披露"是否已配置"，不回显任何片段。
  */
@@ -35,21 +35,21 @@ public class ToolSourceAdminController {
     public record CreateSourceRequest(
             @NotBlank @Pattern(regexp = "[A-Za-z0-9._-]{1,128}",
                     message = "只允许字母、数字、点、下划线和连字符，最长 128") String sourceKey,
-            @NotBlank String contractUrl, String baseUrl,
+            @NotBlank String contractUrl, String baseUrl, String authType,
             String serviceKeyName, String serviceKeyValue, Boolean enabled) {
 
         SourceRegistryService.SourceCommand toCommand() {
-            return new SourceRegistryService.SourceCommand(sourceKey, contractUrl, baseUrl,
+            return new SourceRegistryService.SourceCommand(sourceKey, contractUrl, baseUrl, authType,
                     serviceKeyName, serviceKeyValue, enabled);
         }
     }
 
     public record UpdateSourceRequest(
-            @NotBlank String contractUrl, String baseUrl,
+            @NotBlank String contractUrl, String baseUrl, String authType,
             String serviceKeyName, String serviceKeyValue, Boolean enabled) {
 
         SourceRegistryService.SourceCommand toCommand(String sourceKey) {
-            return new SourceRegistryService.SourceCommand(sourceKey, contractUrl, baseUrl,
+            return new SourceRegistryService.SourceCommand(sourceKey, contractUrl, baseUrl, authType,
                     serviceKeyName, serviceKeyValue, enabled);
         }
     }

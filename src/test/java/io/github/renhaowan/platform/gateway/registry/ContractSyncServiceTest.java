@@ -110,13 +110,24 @@ class ContractSyncServiceTest {
         assertThat(report.added()).isEqualTo(1);
         ToolDefinition tool = appliedTools().get(0);
         assertThat(tool.getName()).isEqualTo("cancel_thing");
-        assertThat(tool.getRequiredPermission()).isEqualTo("booking:cancel");
-        assertThat(tool.getRequireConfirm()).isEqualTo(1);
+        assertThat(tool.getContractRequiredPermission()).isEqualTo("booking:cancel");
+        assertThat(tool.getContractRequireConfirm()).isEqualTo(1);
+        assertThat(tool.getAuthType()).isEqualTo("static-header");
         assertThat(tool.getAuthHeaderValue()).isEqualTo("demo-key");
         // 契约自称的 host 不可信：既然从 source.local 拉到，就发回 source.local
         assertThat(tool.getUrlTemplate())
                 .isEqualTo("http://source.local/api/v1/things/{id}/cancel");
         verify(events).publishEvent(any(ToolCatalogChangedEvent.class));
+    }
+
+    @Test
+    void sourceAuthTypeIsCopiedToTools() {
+        firstSyncWritesNewSource();
+
+        service().sync(new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json",
+                null, "oauth2", "X-Service-Key", "demo-key"));
+
+        assertThat(appliedTools().get(0).getAuthType()).isEqualTo("oauth2");
     }
 
     @Test

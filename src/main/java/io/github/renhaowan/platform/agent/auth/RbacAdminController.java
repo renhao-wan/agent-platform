@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 角色-权限矩阵（管理端）。只做基本 RBAC：查看角色当前权限、覆盖式保存。
  * 不做角色 CRUD 与用户角色分配——当前是单角色模型，角色来自 app_user.role。
- * <p>权限码全集 = 平台内置 admin:* + 业务契约声明的 x-required-permission。
+ * <p>权限码全集 = 平台内置 admin:* + 业务契约声明 + 管理员在工具目录配置的权限要求。
  */
 @RestController
 @RequestMapping("/admin/rbac")

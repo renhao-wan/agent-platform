@@ -86,7 +86,34 @@ class SourceRegistryServiceTest {
         assertThat(source.getSourceKey()).isEqualTo("booking");
         assertThat(source.getOrigin()).isEqualTo(ToolSource.ORIGIN_CONFIG);
         assertThat(source.getEnabled()).isEqualTo(1);
+        assertThat(source.getAuthType()).isEqualTo("static-header");
         assertThat(source.getServiceKeyValue()).isEqualTo("config-key");
+    }
+
+    @Test
+    void seedingPersistsConfiguredAuthTypeAndCreatePersistsExplicitAuthType() {
+        GatewayProperties.Source configured = configSource("booking", "http://booking.local/openapi.json");
+        configured.setAuthType("oauth2");
+        gatewayProperties.setSources(List.of(configured));
+        java.util.List<ToolSource> inserted = new java.util.ArrayList<>();
+        when(sourceMapper.insert(any(ToolSource.class))).thenAnswer(invocation -> {
+            inserted.add(invocation.getArgument(0));
+            return 1;
+        });
+
+        service().seedFromConfig();
+
+        assertThat(inserted).hasSize(1);
+        assertThat(inserted.get(0).getAuthType()).isEqualTo("oauth2");
+
+        when(sourceMapper.selectById("demo")).thenReturn(null);
+        when(sourceMapper.insert(any(ToolSource.class))).thenAnswer(invocation -> {
+            inserted.add(invocation.getArgument(0));
+            return 1;
+        });
+        service().create(new SourceRegistryService.SourceCommand(
+                "demo", "http://demo.local/openapi.json", null, "oauth2", null, null, true));
+        assertThat(inserted.get(inserted.size() - 1).getAuthType()).isEqualTo("oauth2");
     }
 
     @Test

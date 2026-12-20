@@ -1,5 +1,6 @@
 package io.github.renhaowan.platform.gateway.web;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -91,6 +93,23 @@ class ToolSourceAdminControllerTest {
     }
 
     @Test
+    void createPassesAuthTypeToRegistry() throws Exception {
+        when(registry.create(any())).thenReturn(source("demo"));
+        when(sync.sources()).thenReturn(List.of(view("demo")));
+
+        mvc.perform(post("/admin/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceKey\":\"demo\",\"contractUrl\":\"http://h/v3/api-docs\","
+                                + "\"authType\":\"oauth2\"}"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<SourceRegistryService.SourceCommand> captor =
+                ArgumentCaptor.forClass(SourceRegistryService.SourceCommand.class);
+        verify(registry).create(captor.capture());
+        assertThat(captor.getValue().authType()).isEqualTo("oauth2");
+    }
+
+    @Test
     void updateMissingSourceReturns404() throws Exception {
         when(registry.update(anyString(), any())).thenReturn(Optional.empty());
 
@@ -153,7 +172,8 @@ class ToolSourceAdminControllerTest {
 
     private static ContractSyncService.SourceView view(String key) {
         return new ContractSyncService.SourceView(key, "gw1", "http://h/v3/api-docs", null,
-                ToolSource.ORIGIN_ADMIN, true, true, ToolSource.STATUS_OK, "hash", 2,
+                "static-header", ToolSource.ORIGIN_ADMIN, true, true,
+                ToolSource.STATUS_OK, "hash", 2,
                 0, 0, 0, 0, List.of(), List.of(), LocalDateTime.now(), LocalDateTime.now(), null);
     }
 }

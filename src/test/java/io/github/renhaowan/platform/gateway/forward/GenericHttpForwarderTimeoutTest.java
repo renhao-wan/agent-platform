@@ -9,7 +9,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
+import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
+import java.util.List;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,7 +49,8 @@ class GenericHttpForwarderTimeoutTest {
         ForwardProperties properties = new ForwardProperties();
         properties.setConnectTimeoutMs(connectMs);
         properties.setReadTimeoutMs(readMs);
-        return new GenericHttpForwarder(properties);
+        return new GenericHttpForwarder(properties,
+                new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy())));
     }
 
     private ToolDefinition tool(String method, String path) {

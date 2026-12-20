@@ -13,15 +13,16 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 工具查询与人工启停（管理端）。
+ * 工具目录与管理员治理（管理端）。
  * <p>
- * 工具定义只能由契约对账写入：没有手工导入入口，否则会留下没有来源归属、
- * 不参与对账的幽灵工具。接入新接口请登记来源（{@code /admin/sources}）。
+ * 接口事实由契约对账写入，没有手工导入入口；管理员在这里决定启用哪些工具、
+ * 需要什么权限、哪些操作需要人工确认。治理策略独立存储，契约同步不会覆盖。
  */
 @RequiredArgsConstructor
 @RestController
@@ -30,18 +31,28 @@ public class ProtocolAdminController {
 
     public record ToolView(Long id, String name, String description, String httpMethod,
                            String urlTemplate, boolean requireConfirm, String requiredPermission,
+                           boolean contractRequireConfirm, String contractRequiredPermission,
+                           boolean permissionOverridden, boolean confirmOverridden,
                            String sourceKey, String contractHash,
                            boolean present, boolean enabled, LocalDateTime updatedAt) {
 
         public static ToolView of(ToolDefinition t) {
             return new ToolView(t.getId(), t.getName(), t.getDescription(),
                     t.getHttpMethod(), t.getUrlTemplate(),
-                    t.getRequireConfirm() != null && t.getRequireConfirm() == 1,
-                    t.getRequiredPermission(), t.getSourceKey(), t.getContractHash(),
+                    t.effectiveRequireConfirm(), t.effectiveRequiredPermission(),
+                    t.getContractRequireConfirm() != null && t.getContractRequireConfirm() == 1,
+                    t.getContractRequiredPermission(),
+                    t.getPermissionOverridden() != null && t.getPermissionOverridden() == 1,
+                    t.getConfirmOverridden() != null && t.getConfirmOverridden() == 1,
+                    t.getSourceKey(), t.getContractHash(),
                     t.getPresent() == null || t.getPresent() == 1,
-                    t.getEnabled() == null || t.getEnabled() == 1,
+                    t.getEnabled() != null && t.getEnabled() == 1,
                     t.getUpdatedAt());
         }
+    }
+
+    public record ToolPolicyRequest(Boolean enabled, String permissionMode, String requiredPermission,
+                                    String confirmMode, Boolean requireConfirm) {
     }
 
     private final ToolRegistryService registryService;
@@ -68,5 +79,21 @@ public class ProtocolAdminController {
         }
         events.publishEvent(new ToolCatalogChangedEvent("manual-toggle"));
         return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    /** 更新管理员治理策略：启用状态、权限要求、人工确认及其「跟随契约/管理员设置」模式。 */
+    @PutMapping("/tools/{id}/policy")
+    public ResponseEntity<ApiResponse<ToolView>> updatePolicy(@PathVariable Long id,
+                                                              @RequestBody ToolPolicyRequest request) {
+        ToolRegistryService.ToolPolicyCommand command = new ToolRegistryService.ToolPolicyCommand(
+                request.enabled(), request.permissionMode(), request.requiredPermission(),
+                request.confirmMode(), request.requireConfirm());
+        return registryService.updatePolicy(id, command)
+                .map(tool -> {
+                    events.publishEvent(new ToolCatalogChangedEvent("manual-policy"));
+                    return ResponseEntity.ok(ApiResponse.ok(ToolView.of(tool)));
+                })
+                .orElseGet(() -> ResponseEntity.status(404)
+                        .body(ApiResponse.error(404, "工具不存在：" + id)));
     }
 }

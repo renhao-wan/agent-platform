@@ -87,7 +87,7 @@ class ToolChangeAnalyzerTest {
     @Test
     void newlyRestrictedPermissionIsBreaking() {
         ToolDefinition now = tool();
-        now.setRequiredPermission("booking:cancel");
+        now.setContractRequiredPermission("booking:cancel");
 
         List<BreakingChange> changes = ToolChangeAnalyzer.compare(tool(), now);
 
@@ -98,9 +98,9 @@ class ToolChangeAnalyzerTest {
     @Test
     void changedPermissionIsReportedEvenWhenRelaxed() {
         ToolDefinition before = tool();
-        before.setRequiredPermission("admin:policy");
+        before.setContractRequiredPermission("admin:policy");
         ToolDefinition now = tool();
-        now.setRequiredPermission("public");
+        now.setContractRequiredPermission("public");
 
         assertThat(types(ToolChangeAnalyzer.compare(before, now)))
                 .containsExactly("PERMISSION_CHANGED");
@@ -109,7 +109,7 @@ class ToolChangeAnalyzerTest {
     @Test
     void removedPermissionIsReported() {
         ToolDefinition before = tool();
-        before.setRequiredPermission("booking:cancel");
+        before.setContractRequiredPermission("booking:cancel");
 
         List<BreakingChange> changes = ToolChangeAnalyzer.compare(before, tool());
 

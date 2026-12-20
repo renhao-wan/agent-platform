@@ -1,0 +1,134 @@
+package io.github.renhaowan.platform.gateway.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import io.github.renhaowan.platform.agent.AgentProperties;
+import io.github.renhaowan.platform.common.GlobalExceptionHandler;
+import io.github.renhaowan.platform.gateway.registry.ToolCatalogChangedEvent;
+import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
+import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+/** 工具治理管理接口的 HTTP 契约。 */
+class ProtocolAdminControllerTest {
+
+    private final ToolRegistryService registry = mock(ToolRegistryService.class);
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    private final AgentProperties properties = new AgentProperties();
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        properties.setGatewayId("gw1");
+        mvc = MockMvcBuilders.standaloneSetup(new ProtocolAdminController(registry, events, properties))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+    }
+
+    @Test
+    void listExposesEffectiveAndSourceValues() throws Exception {
+        ToolDefinition tool = tool();
+        tool.setContractRequiredPermission("booking:cancel");
+        tool.setPermissionOverridden(1);
+        tool.setRequiredPermission("iot:read");
+        tool.setContractRequireConfirm(0);
+        tool.setConfirmOverridden(1);
+        tool.setRequireConfirm(1);
+        tool.setEnabled(0);
+        when(registry.listAll("gw1")).thenReturn(List.of(tool));
+
+        mvc.perform(get("/admin/tools"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].requiredPermission").value("iot:read"))
+                .andExpect(jsonPath("$.data[0].contractRequiredPermission").value("booking:cancel"))
+                .andExpect(jsonPath("$.data[0].permissionOverridden").value(true))
+                .andExpect(jsonPath("$.data[0].requireConfirm").value(true))
+                .andExpect(jsonPath("$.data[0].confirmOverridden").value(true))
+                .andExpect(jsonPath("$.data[0].enabled").value(false));
+    }
+
+    @Test
+    void updatePolicyPassesModesAndPublishesCatalogChange() throws Exception {
+        ToolDefinition updated = tool();
+        updated.setEnabled(1);
+        updated.setPermissionOverridden(1);
+        updated.setRequiredPermission("iot:read");
+        updated.setConfirmOverridden(1);
+        updated.setRequireConfirm(1);
+        when(registry.updatePolicy(any(), any())).thenReturn(Optional.of(updated));
+
+        mvc.perform(put("/admin/tools/7/policy")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true,\"permissionMode\":\"manual\","
+                                + "\"requiredPermission\":\"iot:read\","
+                                + "\"confirmMode\":\"manual\",\"requireConfirm\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.enabled").value(true))
+                .andExpect(jsonPath("$.data.requiredPermission").value("iot:read"))
+                .andExpect(jsonPath("$.data.requireConfirm").value(true));
+
+        ArgumentCaptor<ToolRegistryService.ToolPolicyCommand> captor =
+                ArgumentCaptor.forClass(ToolRegistryService.ToolPolicyCommand.class);
+        verify(registry).updatePolicy(org.mockito.ArgumentMatchers.eq(7L), captor.capture());
+        assertThat(captor.getValue().enabled()).isTrue();
+        assertThat(captor.getValue().permissionMode()).isEqualTo("manual");
+        assertThat(captor.getValue().requiredPermission()).isEqualTo("iot:read");
+        assertThat(captor.getValue().confirmMode()).isEqualTo("manual");
+        assertThat(captor.getValue().requireConfirm()).isTrue();
+        verify(events).publishEvent(any(ToolCatalogChangedEvent.class));
+    }
+
+    @Test
+    void updatePolicyMissingToolReturns404() throws Exception {
+        when(registry.updatePolicy(any(), any())).thenReturn(Optional.empty());
+
+        mvc.perform(put("/admin/tools/99/policy")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
+    }
+
+    @Test
+    void updatePolicyInvalidModeReturns400() throws Exception {
+        when(registry.updatePolicy(any(), any()))
+                .thenThrow(new IllegalArgumentException("permissionMode 只能是 contract 或 manual"));
+
+        mvc.perform(put("/admin/tools/7/policy")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"permissionMode\":\"guess\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+    }
+
+    private static ToolDefinition tool() {
+        ToolDefinition tool = new ToolDefinition();
+        tool.setId(7L);
+        tool.setGatewayId("gw1");
+        tool.setName("cancel_booking");
+        tool.setDescription("取消指定预订");
+        tool.setHttpMethod("POST");
+        tool.setUrlTemplate("http://h/api/bookings/{id}/cancel");
+        tool.setSourceKey("booking");
+        tool.setPresent(1);
+        tool.setUpdatedAt(LocalDateTime.now());
+        return tool;
+    }
+}

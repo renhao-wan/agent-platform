@@ -31,7 +31,7 @@ class ToolRegistryServiceTest {
         tool.setUrlTemplate("http://h/" + name);
         tool.setDescription("查询 " + name);
         tool.setInputSchema("{\"type\":\"object\",\"properties\":{}}");
-        tool.setRequireConfirm(0);
+        tool.setContractRequireConfirm(0);
         tool.setCreatedAt(LocalDateTime.now());
         return tool;
     }
@@ -41,9 +41,15 @@ class ToolRegistryServiceTest {
         ToolDefinition old = tool(desired.getName());
         old.setId(42L);
         old.setSourceKey(sourceKey);
+        old.setContractRequiredPermission(desired.getContractRequiredPermission());
+        old.setContractRequireConfirm(desired.getContractRequireConfirm());
         old.setContractHash(ContractHashes.of(desired));
         old.setPresent(1);
         old.setEnabled(1);
+        old.setPermissionOverridden(0);
+        old.setConfirmOverridden(0);
+        old.setRequiredPermission(null);
+        old.setRequireConfirm(0);
         old.setCreatedAt(LocalDateTime.of(2026, 1, 1, 0, 0));
         return old;
     }
@@ -66,7 +72,10 @@ class ToolRegistryServiceTest {
         ToolDefinition inserted = captor.getValue();
         assertThat(inserted.getSourceKey()).isEqualTo("booking");
         assertThat(inserted.getPresent()).isEqualTo(1);
-        assertThat(inserted.getEnabled()).isEqualTo(1);
+        // 全量导入不等于全量开放：新工具默认禁用，等待管理员启用并配置治理策略
+        assertThat(inserted.getEnabled()).isZero();
+        assertThat(inserted.getPermissionOverridden()).isZero();
+        assertThat(inserted.getConfirmOverridden()).isZero();
         assertThat(inserted.getContractHash()).isEqualTo(ContractHashes.of(desired));
     }
 
@@ -86,11 +95,15 @@ class ToolRegistryServiceTest {
     }
 
     @Test
-    void contractChangeUpdatesButKeepsManualDisabledState() {
+    void contractChangeUpdatesButKeepsManualGovernanceState() {
         ToolDefinition desired = tool("search_rooms");
         desired.setDescription("查询可用会议室（新描述）");
         ToolDefinition old = stored(tool("search_rooms"), "booking");
         old.setEnabled(0);
+        old.setPermissionOverridden(1);
+        old.setRequiredPermission("iot:read");
+        old.setConfirmOverridden(1);
+        old.setRequireConfirm(1);
         when(mapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(old), List.of(old));
 
         ToolRegistryService.SnapshotResult result =
@@ -102,6 +115,10 @@ class ToolRegistryServiceTest {
         ToolDefinition written = captor.getValue();
         assertThat(written.getId()).isEqualTo(42L);
         assertThat(written.getEnabled()).isZero();
+        assertThat(written.getPermissionOverridden()).isEqualTo(1);
+        assertThat(written.getRequiredPermission()).isEqualTo("iot:read");
+        assertThat(written.getConfirmOverridden()).isEqualTo(1);
+        assertThat(written.getRequireConfirm()).isEqualTo(1);
         assertThat(written.getDescription()).isEqualTo("查询可用会议室（新描述）");
         assertThat(written.getCreatedAt()).isEqualTo(LocalDateTime.of(2026, 1, 1, 0, 0));
     }
@@ -193,7 +210,7 @@ class ToolRegistryServiceTest {
     }
 
     @Test
-    void newWriteToolWithoutPermissionIsReportedButStillRegistered() {
+    void newWriteToolWithoutContractPermissionIsRegisteredDisabledWithoutWarning() {
         when(mapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(), List.of());
         ToolDefinition desired = tool("create_booking");
         desired.setHttpMethod("POST");
@@ -202,10 +219,11 @@ class ToolRegistryServiceTest {
                 service.applySnapshot("gw1", "booking", List.of(desired));
 
         assertThat(result.added()).isEqualTo(1);
-        assertThat(result.breakingChanges())
-                .extracting(ToolRegistryService.BreakingChange::type)
-                .containsExactly("PERMISSION_UNDECLARED");
-        verify(mapper).insert(any(ToolDefinition.class));
+        // 契约声明是可选的：权限由管理员在工具目录配置，不再对未声明的写接口告警
+        assertThat(result.breakingChanges()).isEmpty();
+        ArgumentCaptor<ToolDefinition> captor = ArgumentCaptor.forClass(ToolDefinition.class);
+        verify(mapper).insert(captor.capture());
+        assertThat(captor.getValue().getEnabled()).isZero();
     }
 
     @Test
@@ -243,6 +261,82 @@ class ToolRegistryServiceTest {
         when(mapper.selectById(99L)).thenReturn(null);
 
         assertThat(service.setEnabled(99L, true)).isFalse();
+        verify(mapper, never()).updateById(any(ToolDefinition.class));
+    }
+
+    @Test
+    void updatePolicyStoresManualPermissionAndConfirmOverrides() {
+        ToolDefinition old = tool("cancel_booking");
+        old.setId(42L);
+        old.setEnabled(0);
+        old.setContractRequiredPermission("booking:cancel");
+        old.setContractRequireConfirm(0);
+        old.setPermissionOverridden(0);
+        old.setConfirmOverridden(0);
+        when(mapper.selectById(42L)).thenReturn(old);
+
+        var updated = service.updatePolicy(42L, new ToolRegistryService.ToolPolicyCommand(
+                true, "manual", " iot:admin ", "manual", true));
+
+        assertThat(updated).isPresent();
+        ToolDefinition written = updated.get();
+        assertThat(written.getEnabled()).isEqualTo(1);
+        assertThat(written.getPermissionOverridden()).isEqualTo(1);
+        assertThat(written.getRequiredPermission()).isEqualTo("iot:admin");
+        assertThat(written.effectiveRequiredPermission()).isEqualTo("iot:admin");
+        assertThat(written.getConfirmOverridden()).isEqualTo(1);
+        assertThat(written.getRequireConfirm()).isEqualTo(1);
+        assertThat(written.effectiveRequireConfirm()).isTrue();
+        verify(mapper).updateById(written);
+    }
+
+    @Test
+    void updatePolicyContractModeFallsBackToContractDeclarations() {
+        ToolDefinition old = tool("cancel_booking");
+        old.setId(42L);
+        old.setContractRequiredPermission("booking:cancel");
+        old.setContractRequireConfirm(1);
+        old.setPermissionOverridden(1);
+        old.setRequiredPermission("iot:admin");
+        old.setConfirmOverridden(1);
+        old.setRequireConfirm(0);
+        when(mapper.selectById(42L)).thenReturn(old);
+
+        var updated = service.updatePolicy(42L, new ToolRegistryService.ToolPolicyCommand(
+                null, "contract", null, "contract", null));
+
+        assertThat(updated).isPresent();
+        ToolDefinition written = updated.get();
+        assertThat(written.getPermissionOverridden()).isZero();
+        assertThat(written.getRequiredPermission()).isNull();
+        assertThat(written.effectiveRequiredPermission()).isEqualTo("booking:cancel");
+        assertThat(written.getConfirmOverridden()).isZero();
+        assertThat(written.effectiveRequireConfirm()).isTrue();
+    }
+
+    @Test
+    void updatePolicyRejectsInvalidModeAndMissingManualConfirm() {
+        ToolDefinition old = tool("cancel_booking");
+        old.setId(42L);
+        when(mapper.selectById(42L)).thenReturn(old);
+
+        assertThatThrownBy(() -> service.updatePolicy(42L,
+                new ToolRegistryService.ToolPolicyCommand(null, "guess", null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("permissionMode");
+        assertThatThrownBy(() -> service.updatePolicy(42L,
+                new ToolRegistryService.ToolPolicyCommand(null, null, null, "manual", null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("requireConfirm");
+        verify(mapper, never()).updateById(any(ToolDefinition.class));
+    }
+
+    @Test
+    void updatePolicyReturnsEmptyForUnknownTool() {
+        when(mapper.selectById(99L)).thenReturn(null);
+
+        assertThat(service.updatePolicy(99L, new ToolRegistryService.ToolPolicyCommand(
+                true, null, null, null, null))).isEmpty();
         verify(mapper, never()).updateById(any(ToolDefinition.class));
     }
 }

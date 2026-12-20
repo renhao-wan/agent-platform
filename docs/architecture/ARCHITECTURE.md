@@ -70,7 +70,7 @@
    │ 会议室预订系统 │    │  报销系统     │    │  报修系统     │
    │ （已接入·真实）│    │（已接入·模拟） │    │（已接入·模拟） │
    └─────────────┘    └─────────────┘    └─────────────┘
-   ↑ 业务系统零改造：不碰模型、不写 AI 代码，只需提供接口文档（并可用扩展字段声明权限要求）
+   ↑ 业务系统零改造：不碰模型、不写 AI 代码，只需提供接口文档（权限/确认声明可选，由平台管理员治理）
 
    模型：平台统一供给（OpenAI 兼容协议，yml 配置可换供应商）→ 只有 ② 用它
    Embedding：SiliconFlow bge-m3（与 chat 模型分离，因为聊天供应商没有 embeddings 接口）
@@ -147,7 +147,7 @@ JWT 只证明身份，不承载授权。token 只带 `uid` 与调用方标识 `c
 
 权限码：`*` 为通配（ADMIN 默认持有）。平台内置 `admin:console` / `admin:source` / `admin:tool` / `admin:knowledge` / `admin:rbac`；业务侧自定义（`booking:cancel`、`expense:approve`、`repair:assign`）；知识块使用 `public` 或任意权限码。管理端提供角色-权限矩阵（查看、覆盖式保存），不做角色 CRUD 与用户角色分配。
 
-权限粒度仍在操作上。业务系统在 OpenAPI operation 上声明 `x-required-permission`，对账写入 `tool_definition.required_permission`，执行点检查用户权限集合是否命中。平台依然不编码业务语义："取消要什么权限"由业务契约定义，"哪个角色拥有该权限"由管理员配置，删掉一个业务系统后平台逻辑无需改动。
+权限粒度仍在操作上。工具治理采用双层来源：契约 operation 上的 `x-required-permission` / `x-require-confirm` 是可选的建议默认值；管理员在工具目录（`/admin/tools`）配置启用、权限要求与人工确认，管理员显式设置优先于契约声明。两道闸门读取生效值，新导入工具默认禁用。平台依然不编码业务语义："取消要什么权限"由业务契约或管理员治理配置定义，"哪个角色拥有该权限"由管理员配置，删掉一个业务系统后平台逻辑无需改动。见 [决策 15](../decisions/15-工具契约与治理分离.md)。
 
 仍然不做：多角色、角色继承、按来源分角色、强制下线。当前是单角色加全局权限集合。"同一用户在不同系统能做的事不同"仍由各系统对自己的操作声明不同权限码来表达，用户角色没变，变的是每个操作的门槛。按来源分配角色需要 `(user_id, source_key) -> role` 映射表，属于另一个产品形态，本项目明确不做（见 §8）。
 
@@ -182,12 +182,12 @@ AI（提议者）："我想调 admin_delete_user"
 - 接入鉴权：用户 JWT 一套打天下。`/api/v1/chat`、`/api/v1/confirm`、`/api/v1/tools`、`/api/v1/sessions/**` 校验 Bearer token；`/admin/**` 再按 URI 映射权限码：`/admin/rbac` → `admin:rbac`、`/admin/knowledge` → `admin:knowledge`、`/admin/sources` → `admin:source`、`/admin/tools` → `admin:tool`，其余 → `admin:console`（403 输出"需要 X 权限"）。没有第二套凭证体系。
 - 闸门 1 与闸门 2：都在 `gateway/registry/ToolAccessService`，被 `InProcessToolGateway` 调用，也就是 `AgentRunner` 调工具时的必经之路。
 - 闸门 3：`ConfirmManager` 挂起 + `POST /api/v1/confirm` 恢复（同意、拒绝、超时三态均已实测）。挂起状态与同会话串行化（`SessionLockRegistry`）都是单实例内存实现：多实例部署时确认可能落到 A、批准落到 B，只能等超时；需要多实例时换成共享存储加幂等键。
-- 权限要求从哪来：业务系统在自己的 OpenAPI 里用扩展字段声明（`x-required-permission` / `x-require-confirm`），平台导入时读取。平台不猜测接口语义，"哪个接口要什么权限"是业务系统的契约，不是平台的业务知识。
+- 权限要求从哪来：契约里的 `x-required-permission` / `x-require-confirm` 作为可选建议默认值；管理员可在工具目录用治理策略显式设置（可覆盖契约、也可恢复跟随契约）。生效规则是管理员设置优先，否则取契约声明；新导入工具默认不启用。平台不猜测接口语义——契约没写、管理员也没配时就是未声明，但平台不会自行推断业务含义。
 - 角色权限从哪来：`app_role_permission`，管理端 `GET/PUT /admin/rbac/**` 维护；登录响应与每次鉴权都按当前映射解析。
-- 业务调用身份：转发时按来源附服务级凭证 `X-Service-Key`，并带上 `X-On-Behalf-Of-User: {external_user_id}` 声明代表哪个最终用户——该值按工具来源从 `user_mapping` 查出，不是平台 uid；缺映射 fail-closed（不转发，回 `isError` 文本提示联系管理员），业务系统据此把数据记在本人名下（仅在服务凭证校验通过时才采信该头）。
+- 业务调用身份：转发时通过 `AuthStrategy` 扩展点按来源的 `authType` 生成服务凭证——当前内置 `static-header`（默认，来源配置的静态凭证头，如 `X-Service-Key`）；未知策略与鉴权失败 fail-closed。随后带上 `X-On-Behalf-Of-User: {external_user_id}` 声明代表哪个最终用户——该值按工具来源从 `user_mapping` 查出，不是平台 uid；缺映射 fail-closed（不转发，回 `isError` 文本提示联系管理员）。业务系统据此把数据记在本人名下（仅在服务凭证校验通过且业务系统支持该语义头时才采信）。OAuth2 / Basic / 签名 / query 凭证等具体策略尚未实现。
 - 出站映射与调用方：`user_mapping` / `user_identity` / `api_client` 三张表与 `/admin/mappings`、`/admin/identities`、`/admin/clients` 管理接口；`/api/v1/auth/exchange` 的信任边界与调用方隔离见决策 11。
 - 飞书门面：长连接事件由 SDK 验签后得到 `open_id`，按 `user_identity(provider=feishu)` 找平台用户，以 `client=feishu` 进入同一个 `ChatTurnService` / `AgentRunner`；敏感确认发独立卡片，`card.action.trigger` 回调校验点击者 `open_id` 等于发起人后恢复 `ConfirmManager`；飞书会话映射存 `feishu_conversation`（私聊按 `open_id` 维度），见决策 13。
-- "零改造"的准确边界：指业务系统不写任何 AI 代码、对模型零感知，仍只需暴露 OpenAPI；但若它自身有鉴权，平台请求会被对方 401，需要一次性的身份通道适配（服务凭证分支或 SSO / 令牌交换），且 `x-required-permission` / `x-require-confirm` 需业务方显式声明。这是"零 AI 改造"，不是"零改造"。接入要求与验收清单见 [BUSINESS-SYSTEM-INTEGRATION.md](../integration/BUSINESS-SYSTEM-INTEGRATION.md)。
+- "零改造"的准确边界：指业务系统不写任何 AI 代码、对模型零感知，仍只需暴露 OpenAPI；但若它自身有鉴权，平台请求会被对方 401，需要一次性的身份通道适配（服务凭证分支或 SSO / 令牌交换）。权限与确认不再要求业务系统改源码：契约声明可选，管理员在平台工具目录配置治理策略即可对任何后台生效。这是"零 AI 改造"，不是"零改造"。接入要求与验收清单见 [BUSINESS-SYSTEM-INTEGRATION.md](../integration/BUSINESS-SYSTEM-INTEGRATION.md)。
 
 ### 4.4 闸门 2 的核心实现
 
@@ -238,10 +238,11 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 | 工具前置路由接口先行、默认休眠（决策 04） | 工具数未达阈值时整链休眠、全量直通，规模化前零开销，规模化后自动启用 |
 | 会话记忆用内部工具调回而非 RAG（决策 05） | 对话消息短碎、上下文依赖强，嵌入质量天然差；把 RAG 推迟到规模证明它必要的时刻 |
 | 进程内工具调用，删除 MCP 协议层与自环（决策 06） | 自环理由只有"预留拆分部署"且从未兑现，代价是每次调用多一跳网络、异常跨协议层 |
-| 权限要求与工具来源从业务契约读取（决策 07） | 权限码和敏感度由业务方声明、契约启动时自动拉取，平台不编码业务语义，接入方零改平台 |
+| 权限要求与工具来源从业务契约读取（决策 07） | 权限码和敏感度可由业务方声明，契约启动时自动拉取，平台不编码业务语义，接入方零改平台；对改不了源码的后台由管理员治理策略补齐（决策 15） |
 | JWT 只证明身份，授权每次回库（决策 10） | 角色和权限是可变的服务端状态；写进 token 意味着降权要等过期，且无法撤回 |
 | 调用方隔离与身份联邦（决策 11） | `cid` 是调用方身份不是授权；出站映射替代同 id 假设且无映射 fail-closed；exchange 只接受已验签外部身份 + 有效调用方凭证 |
-| 契约按来源做快照对账（决策 08） | 每轮拿契约推导的期望状态与库内状态收敛：新增、更新、软下线；`present` 与人工 `enabled` 分离，失败保留 last-known-good |
+| 契约按来源做快照对账（决策 08） | 每轮拿契约推导的期望状态与库内状态收敛：新增、更新、软下线；`present` 与人工治理状态分离，失败保留 last-known-good |
+| 工具契约与管理员治理分离（决策 15） | 契约同步只写接口事实与可选建议声明；启用、权限要求、人工确认由管理员在工具目录配置且不被同步覆盖；新工具默认禁用，权限设计对不能改源码的存量后台同样生效 |
 | 来源静态配置 + 主动轮询（决策 09） | 变更源不在业务进程内，推模型要求业务改造；拉模型天然自愈。发现层与对账层解耦，演进路径见决策 09 |
 | 知识库 RAG 与会话记忆分治（KNOWLEDGE-RAG.md） | 对话历史短碎、上下文依赖强，语义检索收益低；制度文档长且有结构，适合按标题切块加向量检索 |
 | 可观测性落地（决策 12） | traceId 走 MDC 不引入 OTel；指标沿用 Micrometer 并开启直方图桶；告警转发器独立于平台进程；Loki + Promtail 保留 7 天；监控组件走 `monitoring` profile 且只绑回环，见 [OBSERVABILITY.md](OBSERVABILITY.md) |
@@ -256,8 +257,8 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 
 本项目只把"存量系统接入 AI"这一条路径做透，下列能力明确不做：
 
-- 契约导入策略（tag 过滤、内部接口排除、导入审批）：当前全量导入、新工具默认启用。
-- 异构鉴权（用户 token 透传、Cookie/Session、OAuth2、mTLS）：当前只支持每来源一个静态服务凭证。
+- 契约导入策略（tag 过滤、内部接口排除、导入审批）：当前全量登记，但新工具默认禁用，由管理员在工具目录挑选启用并配置治理策略。
+- 异构鉴权（用户 token 透传、Cookie/Session、OAuth2、mTLS）：转发层已留 `AuthStrategy` + `AuthStrategyRegistry` 扩展点（按来源 `authType` 选择），当前实现 `static-header`；OAuth2 / Basic / 签名 / query 凭证 / 用户级 token 按真实需要再补，不在平台里预置未使用方案。
 - 多实例运行态（确认项、会话锁、登录限流、对账选主）：当前均为单实例实现。
 - 多角色、按来源角色。
 - OIDC / 企业 SSO 的完整对接：`IdentityProvider` 扩展点与 `user_identity` / exchange 通道已具备，本轮实现 `local` 与 `feishu`，OIDC 只加实现。

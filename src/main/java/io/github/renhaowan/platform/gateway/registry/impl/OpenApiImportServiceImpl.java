@@ -37,8 +37,8 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
 
         String baseUrl = baseUrlOverride != null && !baseUrlOverride.isBlank()
                 ? baseUrlOverride
-                : root.path("servers").path(0).path("url").asText("");
-        if (baseUrl.endsWith("/")) {
+                : declaredBaseUrl(root);
+        while (baseUrl.endsWith("/")) {
             baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
         }
 
@@ -71,13 +71,11 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
                 method.toUpperCase() + " " + path));
         tool.setHttpMethod(method.toUpperCase());
         tool.setUrlTemplate(join(baseUrl, path));
-        // 权限要求一律由业务系统在契约里声明，平台不按接口语义猜测（业务词不落平台代码）。
-        // DELETE 默认需要确认是平台的安全默认值，不是业务语义判断，显式传
-        // x-require-confirm=false 可以覆盖；其它方法只认契约声明。
-        tool.setRequireConfirm("DELETE".equalsIgnoreCase(tool.getHttpMethod())
+        // 契约里的权限/确认声明只是建议默认值：管理员可在工具目录覆盖，
+        // 没声明也不影响导入。DELETE 默认需要确认是平台安全默认值，不是业务语义判断。
+        tool.setContractRequireConfirm("DELETE".equalsIgnoreCase(tool.getHttpMethod())
                 || extensionFlag(operation, "x-require-confirm") ? 1 : 0);
-        tool.setRequiredPermission(extensionText(operation, "x-required-permission"));
-        tool.setEnabled(1);
+        tool.setContractRequiredPermission(extensionText(operation, "x-required-permission"));
         tool.setPresent(1);
         tool.setInputSchema(buildInputSchema(operation, root).toString());
         tool.setCreatedAt(LocalDateTime.now());
@@ -166,6 +164,24 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
                 && Boolean.parseBoolean(node.get("value").asText());
     }
 
+    /** 兼容 OpenAPI 3（servers[0].url）与 Swagger 2（schemes + host + basePath）。 */
+    private static String declaredBaseUrl(JsonNode root) {
+        String serverUrl = root.path("servers").path(0).path("url").asText("");
+        if (!serverUrl.isBlank()) {
+            return serverUrl;
+        }
+        String host = root.path("host").asText("");
+        if (host.isBlank()) {
+            return "";
+        }
+        String scheme = root.path("schemes").path(0).asText("http");
+        String basePath = root.path("basePath").asText("");
+        if (basePath.isBlank() || "/".equals(basePath)) {
+            return scheme + "://" + host;
+        }
+        return scheme + "://" + host + (basePath.startsWith("/") ? basePath : "/" + basePath);
+    }
+
     private ObjectNode buildInputSchema(JsonNode operation, JsonNode root) {
         ObjectNode schema = MAPPER.createObjectNode();
         schema.put("type", "object");
@@ -175,6 +191,17 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
         for (JsonNode rawParameter : operation.path("parameters")) {
             // parameter 本身也可能写成 $ref，先展开再取字段
             JsonNode parameter = resolveRefs(rawParameter, root, Set.of());
+            if ("body".equals(parameter.path("in").asText())) {
+                // Swagger 2 把请求体写成 in=body 的参数；与 OpenAPI 3 的 requestBody 归一为 body 包装
+                JsonNode bodySchema = parameter.path("schema");
+                if (bodySchema.isObject()) {
+                    properties.set("body", resolveRefs(bodySchema, root, Set.of()));
+                    if (parameter.path("required").asBoolean(false)) {
+                        required.add("body");
+                    }
+                }
+                continue;
+            }
             String name = parameter.path("name").asText();
             if (name.isBlank()) {
                 continue;
@@ -217,6 +244,19 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
         JsonNode schema = parameter.path("schema");
         if (schema.isMissingNode() || schema.isNull()) {
             schema = parameter.path("content").path("application/json").path("schema");
+        }
+        if (schema.isMissingNode() || schema.isNull()) {
+            // Swagger 2 的非 body 参数把 type/format/default/enum 直接写在参数对象上
+            ObjectNode inline = MAPPER.createObjectNode();
+            parameter.fields().forEachRemaining(field -> {
+                if (!Set.of("name", "in", "description", "required").contains(field.getKey())) {
+                    inline.set(field.getKey(), field.getValue().deepCopy());
+                }
+            });
+            if (!inline.hasNonNull("type")) {
+                inline.put("type", "string");
+            }
+            return inline;
         }
         JsonNode resolved = resolveRefs(schema, root, Set.of());
         ObjectNode property = resolved.isObject()
