@@ -21,7 +21,7 @@
 当前形态是自带管理后台（管理员 + 运维 + 对话调试）与飞书机器人门面的单企业入口：中间件三前提已具备（2026-12-19，决策 11），飞书机器人门面已在阶段 4 接入（2026-12-20，决策 13），管理后台与 nginx 入口在 2026-12-20 完成（决策 14）：
 
 ```
-管理员/运维浏览器 → nginx（管理后台 SPA；反代 /api/、/admin/）→ 平台（登录 + 对话调试 / 平台治理）→ 工具层 → 各业务系统
+管理员/运维浏览器 → gateway（部署仓库 nginx：TLS/Basic Auth/路由；页面 → admin-ui 静态镜像，/api/、/admin/ → 平台）→ 平台（登录 + 对话调试 / 平台治理）→ 工具层 → 各业务系统
 员工飞书私聊 → 长连接事件（同进程 feishu/ 分包）→ 流式卡片 / 确认卡片 → 同一套 Agent 循环与工具层
 外部调用方 → /api/v1/auth/exchange（调用方凭证 + 已验签外部身份）→ 平台 JWT
 ```
@@ -246,7 +246,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 | 知识库 RAG 与会话记忆分治（KNOWLEDGE-RAG.md） | 对话历史短碎、上下文依赖强，语义检索收益低；制度文档长且有结构，适合按标题切块加向量检索 |
 | 可观测性落地（决策 12） | traceId 走 MDC 不引入 OTel；指标沿用 Micrometer 并开启直方图桶；告警转发器独立于平台进程；Loki + Promtail 保留 7 天；监控组件走 `monitoring` profile 且只绑回环，见 [OBSERVABILITY.md](OBSERVABILITY.md) |
 | 飞书门面（决策 13） | 同进程 `feishu/` + 官方 `oapi-sdk-java` 长连接；抽 `AgentEventListener` + `ChatTurnService` 让管理后台对话调试与飞书复用同一套循环；事件幂等去重 + 私聊会话映射；CardKit 节流合并 + sequence 严格递增 + 独立确认卡片（3 秒内内存应答、校验发起人），见 [决策 13](../decisions/13-飞书门面.md) |
-| 管理后台与 nginx 入口（决策 14） | 只保留管理后台（管理员/运维/对话调试），用户侧走飞书；`agent-platform-admin-ui` Vue 3 + Element Plus 独立构建为 nginx 镜像，作为唯一公网入口托管 SPA 并反代 `/api/`、`/admin/`，`/api/v1/chat` 关闭缓冲保 SSE；删除 Caddy 与后端静态页，补齐 `/admin/users`，见 [决策 14](../decisions/14-管理后台与入口.md) |
+| 管理后台与 nginx 入口（决策 14） | 只保留管理后台（管理员/运维/对话调试），用户侧走飞书；前端独立仓库 `agent-platform-admin-ui`（Vue 3 + Element Plus，静态镜像），部署编排与入口网关在独立部署仓库 `agent-platform-deploy`（nginx 网关管 TLS/Basic Auth、反代 `/api/`、`/admin/` 与 SSE 不缓冲）；删除 Caddy 与后端静态页，补齐 `/admin/users`，见 [决策 14](../decisions/14-管理后台与入口.md) |
 
 ## 7. 实测数据
 

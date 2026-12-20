@@ -4,13 +4,14 @@
 
 当前形态是自带管理后台与飞书机器人门面的单企业入口：管理后台（Vue 3 + Element Plus）只服务管理员、运维与对话调试，终端用户侧走飞书机器人；业务系统不做 AI 改造，面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。当前只覆盖静态服务凭证与全量契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
 
-管理后台工程在独立仓库 `agent-platform-admin-ui`（Vue 3 + Vite + Element Plus），单独构建为 nginx 镜像：nginx 作为唯一公网入口（80/443）托管 SPA 并把 `/api/`、`/admin/` 反代到 `agent-platform:8000`，`/api/v1/chat` 关闭缓冲保证 SSE 逐条到达。后端不再托管静态页面；本仓库只保留部署编排（compose、部署文档、监控与证书目录约定），不构建前端，见 [决策 14](docs/decisions/14-管理后台与入口.md)。
+管理后台工程在独立仓库 `agent-platform-admin-ui`（Vue 3 + Vite + Element Plus），镜像只托管静态页面；入口网关（TLS、Basic Auth、`/api/`、`/admin/` 反代、`/api/v1/chat` SSE 不缓冲）与 compose/监控/证书目录约定在独立部署仓库 `agent-platform-deploy`。本仓库只包含后端源码、测试与平台镜像构建，不托管静态页面，也不保存部署编排与服务器密钥，见 [决策 14](docs/decisions/14-管理后台与入口.md)。
 
 ## 架构
 
 ```
-        浏览器管理后台（Vue 3 + Element Plus，admin-ui）
-             │ nginx 80/443：托管 SPA + 反代 /api/、/admin/（/api/v1/chat SSE 不缓冲）
+        浏览器管理后台（admin-ui 静态镜像）
+             │ gateway（部署仓库 nginx 80/443）：TLS / Basic Auth / 路由
+             │ 页面 → admin-ui；/api/、/admin/ → agent-platform（/api/v1/chat SSE 不缓冲）
              ▼
 ┌─────────────────────────────────────────────┐
 │ agent-platform :8000（仅回环）               │
@@ -42,36 +43,37 @@
 
 ## 快速开始
 
+本仓库只包含后端源码与镜像构建，不包含 compose 与服务器编排；完整运行环境由独立部署仓库 `agent-platform-deploy` 统一管理（compose、监控、入口网关、TLS 与部署流程）。
+
 ```bash
-# 1. 填模型 API Key 与 JWT 密钥（.env 已 gitignore，照 .env.example 复制一份即可）
-cp .env.example .env
+# 1. 本地构建两个应用镜像（或直接使用 GHCR 已发布镜像）
+cd ../agent-platform && docker build -t agent-platform:local .
+cd ../agent-platform-admin-ui && docker build -t agent-platform-admin-ui:local .
+
+# 2. 在部署仓库配置 .env（.env 已 gitignore，照 .env.example 复制一份）
+cd ../agent-platform-deploy && cp .env.example .env
 #    编辑 .env，填入 LLM_API_KEY（供应商与模型名见 LLM_BASE_URL / LLM_MODEL）
 #    JWT_SECRET 必填（至少 32 字节）：openssl rand -base64 48
 #    需要知识库检索时再填 EMBEDDING_API_KEY；留空则知识库模块不装配，其余功能不受影响
 #    需要飞书机器人门面/身份交换时填 FEISHU_APP_ID / FEISHU_APP_SECRET；留空则飞书门面不装配
 #    GRAFANA_ADMIN_PASSWORD 必填（compose 会校验全部服务，即使暂不启用监控）：用作 Grafana 管理员 admin 的密码
 
-# 2. 准备管理后台镜像（源码在独立仓库 agent-platform-admin-ui；二选一）
-#    a) 拉取已发布镜像：export ADMIN_UI_IMAGE=ghcr.io/<owner>/agent-platform-admin-ui:latest
-#    b) 或克隆独立前端仓库后在同级目录自行构建：cd ../agent-platform-admin-ui && docker build -t agent-platform-admin-ui:local .
-# 3. 起 PostgreSQL(5433，业务库 + 知识库同实例两库) + 应用(8000，仅回环) + 管理后台 nginx(80/443，使用上一步镜像)
-docker compose up -d --build
+# 3. 起 PostgreSQL(5433，业务库 + 知识库同实例两库) + agent-platform(8000，仅回环)
+#    + admin-ui(静态页面，仅内网) + gateway(nginx 80/443，唯一公网入口)
+docker compose up -d
 
 # 4. 浏览器打开 http://localhost/ 登录管理后台（对话调试 + 用户/RBAC/映射/身份/调用方/来源/工具/知识管理）
-
-# 4.1 可选：前端本地开发（在独立前端仓库 agent-platform-admin-ui 中执行，Vite dev server 把 /api 与 /admin 代理到 localhost:8000）
-# cd ../agent-platform-admin-ui && npm ci && npm run dev   # http://localhost:5173
+# 4.1 可选：前端本地开发在独立前端仓库 agent-platform-admin-ui 中执行 npm run dev（Vite 代理 /api、/admin 到 8000）
 
 # 5. 可选：同时起可观测性组件（Prometheus / Alertmanager / 飞书转发器 / Loki / Promtail / Grafana）
-#    使用 .env 中已设置的 GRAFANA_ADMIN_PASSWORD 作为 Grafana 管理员密码
-docker compose --profile monitoring up -d --build
+docker compose --profile monitoring up -d
 # Grafana: http://127.0.0.1:3000（账号 admin / 你设置的密码，仅本机回环）
 # 飞书告警需在 .env 配 FEISHU_WEBHOOK_URL（及关键词/签名），详见 docs/architecture/OBSERVABILITY.md
 ```
 
 种子账号：`admin/admin123`（ADMIN）、`staff01/staff123`（STAFF）。
 
-平台镜像由本目录 `Dockerfile` 多阶段构建、自带 jar，无需宿主机先 `mvn package`；管理后台镜像由独立前端仓库 `agent-platform-admin-ui` 的 `Dockerfile`（node:22-alpine 构建 dist → nginx:1.27-alpine）构建，本仓库不构建前端。`docker compose up -d --build` 会启动 PostgreSQL、平台与 nginx 入口（前端镜像需预先构建或拉取）；nginx 配置在前端仓库 `nginx/` 随其镜像发布。TLS 与 Basic Auth 配置见 [deploy/README.md](deploy/README.md)。
+本仓库的 `Dockerfile` 多阶段构建自带 jar，并把 `knowledge/` 制度文档打进镜像（改制度文档需重建并发布平台镜像）。管理后台镜像由独立前端仓库 `agent-platform-admin-ui` 的 `Dockerfile`（node:22-alpine 构建 dist → nginx:1.27-alpine 纯静态托管）构建；入口网关（TLS、Basic Auth、`/api/` 与 `/admin/` 反代、SSE 缓冲策略）在部署仓库 `agent-platform-deploy` 的 `gateway/` 中维护。部署细节见部署仓库的 `README.md`。
 
 可选：起三个业务系统（会议室预订 :8090，报销 :8091 与报修 :8092 是两个 WireMock 模拟后端），用于演示跨系统聚合和不同系统之间的权限差异：
 
@@ -82,7 +84,7 @@ cd ../business-systems && docker compose up -d --build
 # 来源本身可在运行时增删改：POST/PUT/DELETE /admin/sources（yml 里的 sources 只是启动种子）
 ```
 
-演示环境部署方案（当前未启用）：两个仓库各自由 Runner 构建镜像推 GHCR，服务器只拉镜像并同步配置，见 [deploy/README.md](deploy/README.md)。
+演示环境部署方案（当前未启用）：后端、前端、部署编排分属三个仓库（`agent-platform`、`agent-platform-admin-ui`、`agent-platform-deploy`），应用仓库由 Actions 测试并推送镜像到 GHCR，部署仓库手动触发、按版本 tag 拉取镜像并同步运行时配置，见部署仓库 `agent-platform-deploy` 的 `README.md`。
 
 ## 设计决策记录
 

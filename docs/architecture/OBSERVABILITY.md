@@ -13,7 +13,7 @@
 
 ## 2. 组件与端口
 
-全部在 `agent-platform/docker-compose.yml` 的 `monitoring` profile 里；端口默认只绑 `127.0.0.1`，不暴露公网。
+全部在独立部署仓库 `agent-platform-deploy` 的 `docker-compose.yml` `monitoring` profile 里；端口默认只绑 `127.0.0.1`，不暴露公网。
 
 | 组件 | 容器名 | 默认地址（宿主机回环） | 作用 |
 |---|---|---|---|
@@ -28,17 +28,18 @@
 ## 3. 启动与访问
 
 ```bash
-# 只起平台 + PostgreSQL（默认）
-docker compose up -d --build
+# 以下命令在部署仓库 agent-platform-deploy（或服务器运行目录 /opt/idtp/agent-platform）执行
+# 只起平台栈默认服务（PostgreSQL + agent-platform + admin-ui + gateway）
+docker compose up -d
 
 # 同时起可观测性组件（GRAFANA_ADMIN_PASSWORD 必填，compose 缺失即报错）
-docker compose --profile monitoring up -d --build
+docker compose --profile monitoring up -d
 
 # 只停 Grafana 省内存（4G 紧张时），其余监控继续工作
 docker compose stop grafana
 ```
 
-> 发布 workflow 默认只启平台与 admin-ui（nginx 入口），不会自动拉起监控，也不会把监控容器当孤儿删除；因此手动停掉的 Grafana 在下次发布后仍保持停止。需要监控时在服务器手动执行一次 `docker compose --profile monitoring up -d --no-build`。
+> 部署仓库 workflow 默认只启平台、静态页面与 gateway（nginx 入口），不会自动拉起监控，也不会把监控容器当孤儿删除；因此手动停掉的 Grafana 在下次发布后仍保持停止。需要监控时在服务器手动执行一次 `docker compose --profile monitoring up -d --no-build`。
 >
 > 注意：Docker Compose 在按 profile 过滤之前会解析全部服务，所以 `GRAFANA_ADMIN_PASSWORD` 的 `:?` 校验对**任何** compose 命令都生效——即使不启用 monitoring profile，`.env` 也必须设置这一项（否则 `docker compose up -d` 发布也会直接报错）。
 
@@ -162,7 +163,7 @@ docker compose logs --tail=50 agent-platform-alert-forwarder
 
 ## 8. 资源与边界
 
-- 监控组件只在 `monitoring` profile 启动，且不在发布 workflow 的默认启动范围内（默认只启平台 + admin-ui）；内存粗算（ROADMAP 阶段 3）：Prometheus 200–300M、Loki 200–300M、Promtail ~50M、Alertmanager ~50M、转发器 ~30M、Grafana 200–300M，全开约 0.7–1.1G；compose 已设 `mem_limit` 防失控（Prometheus 300m、Loki 300m、Grafana 300m、Promtail 128m、Alertmanager 100m、转发器 64m），4G 紧张时 `docker compose stop grafana` 用命令行兜底。
+- 监控组件只在 `monitoring` profile 启动，且不在发布 workflow 的默认启动范围内（默认只启平台、静态页面与 gateway）；内存粗算（ROADMAP 阶段 3）：Prometheus 200–300M、Loki 200–300M、Promtail ~50M、Alertmanager ~50M、转发器 ~30M、Grafana 200–300M，全开约 0.7–1.1G；compose 已设 `mem_limit` 防失控（Prometheus 300m、Loki 300m、Grafana 300m、Promtail 128m、Alertmanager 100m、转发器 64m），4G 紧张时 `docker compose stop grafana` 用命令行兜底。
 - 日志保留 7 天（Loki compactor）；Prometheus TSDB 保留 15 天（compose 启动参数）。
 - **Promtail 挂载 Docker socket 的安全面**：`/var/run/docker.sock:ro` 的 `:ro` 对 Unix socket 并不真正限制写操作，挂上它等同于把宿主机 Docker API 权限交给该容器（可创建/停止容器、挂载宿主机目录）。这是单机自管部署下为免额外组件的已知取舍；不要把该 socket 暴露给不可信容器，对多租户/生产环境建议换成只读代理（如 docker-socket-proxy）或改用容器运行时日志文件采集。
 - **不上** Jaeger/Tempo/SkyWalking（无分布式链路追踪）、ELK（内存带不动）；出站 traceId 只覆盖到平台调用业务系统的边界，不要求业务后台配合或改代码。
