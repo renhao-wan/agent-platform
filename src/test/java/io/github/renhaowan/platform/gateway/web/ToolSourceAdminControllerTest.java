@@ -15,12 +15,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.renhaowan.platform.common.GlobalExceptionHandler;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.registry.ContractSyncService;
 import io.github.renhaowan.platform.gateway.registry.SourceConflictException;
 import io.github.renhaowan.platform.gateway.registry.SourceRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
-import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -84,29 +86,97 @@ class ToolSourceAdminControllerTest {
 
         mvc.perform(post("/admin/sources")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sourceKey\":\"demo\",\"contractUrl\":\"http://h/v3/api-docs\"}"))
+                        .content("{\"sourceKey\":\"demo\",\"contractUrl\":\"http://h/v3/api-docs\","
+                                + "\"identityMode\":\"delegation-header\","
+                                + "\"invokeCredential\":{\"strategyType\":\"static-header\","
+                                + "\"publicConfig\":{\"headerName\":\"X-Service-Key\"},"
+                                + "\"secretConfig\":{\"headerValue\":\"secret\"}}}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.sourceKey").value("demo"))
-                .andExpect(jsonPath("$.data.serviceKeyConfigured").value(true));
+                .andExpect(jsonPath("$.data.invokeCredentialConfigured").value(true));
 
         verify(sync).syncByKey("demo");
     }
 
     @Test
-    void createPassesAuthTypeToRegistry() throws Exception {
+    void createPassesIdentityModeAndCredentialToRegistry() throws Exception {
         when(registry.create(any())).thenReturn(source("demo"));
         when(sync.sources()).thenReturn(List.of(view("demo")));
 
         mvc.perform(post("/admin/sources")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"sourceKey\":\"demo\",\"contractUrl\":\"http://h/v3/api-docs\","
-                                + "\"authType\":\"oauth2\"}"))
+                                + "\"identityMode\":\"shared-service-account\","
+                                + "\"contractFetchMode\":\"dedicated\","
+                                + "\"invokeCredential\":{\"strategyType\":\"static-header\","
+                                + "\"publicConfig\":{\"headerName\":\"X-Service-Key\"},"
+                                + "\"secretConfig\":{\"headerValue\":\"secret\"}},"
+                                + "\"contractFetchCredential\":{\"strategyType\":\"static-header\","
+                                + "\"publicConfig\":{\"headerName\":\"X-Fetch-Key\"},"
+                                + "\"secretConfig\":{\"headerValue\":\"fetch-secret\"}}}"))
                 .andExpect(status().isOk());
 
         ArgumentCaptor<SourceRegistryService.SourceCommand> captor =
                 ArgumentCaptor.forClass(SourceRegistryService.SourceCommand.class);
         verify(registry).create(captor.capture());
-        assertThat(captor.getValue().authType()).isEqualTo("oauth2");
+        SourceRegistryService.SourceCommand command = captor.getValue();
+        assertThat(command.identityMode()).isEqualTo("shared-service-account");
+        assertThat(command.contractFetchMode()).isEqualTo("dedicated");
+        assertThat(command.invokeCredential().strategyType()).isEqualTo("static-header");
+        assertThat(command.invokeCredential().publicConfig()).containsEntry("headerName", "X-Service-Key");
+        assertThat(command.invokeCredential().secretConfig()).containsEntry("headerValue", "secret");
+        assertThat(command.contractFetchCredential().secretConfig()).containsEntry("headerValue", "fetch-secret");
+    }
+
+    @Test
+    void createPassesPerUserTokenConfigToRegistry() throws Exception {
+        when(registry.create(any())).thenReturn(source("iot"));
+        when(sync.sources()).thenReturn(List.of(view("iot")));
+
+        mvc.perform(post("/admin/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceKey\":\"iot\",\"contractUrl\":\"http://h/v3/api-docs\","
+                                + "\"identityMode\":\"per-user-token\","
+                                + "\"userTokenHeaderName\":\"X-Token\","
+                                + "\"userTokenPrefix\":\"\","
+                                + "\"userTokenVerifyUrl\":\"http://h/api/me\","
+                                + "\"userTokenUsernameJsonPath\":\"data.username\","
+                                + "\"oauthClient\":{\"authorizeUrl\":\"https://iot.local/oauth/authorize\","
+                                + "\"tokenUrl\":\"https://iot.local/oauth/token\","
+                                + "\"clientId\":\"iot-client\",\"clientSecret\":\"client-secret\","
+                                + "\"scope\":\"openid\"}}"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<SourceRegistryService.SourceCommand> captor =
+                ArgumentCaptor.forClass(SourceRegistryService.SourceCommand.class);
+        verify(registry).create(captor.capture());
+        SourceRegistryService.SourceCommand command = captor.getValue();
+        assertThat(command.identityMode()).isEqualTo("per-user-token");
+        assertThat(command.invokeCredential()).isNull();
+        assertThat(command.userTokenHeaderName()).isEqualTo("X-Token");
+        assertThat(command.userTokenPrefix()).isEmpty();
+        assertThat(command.userTokenVerifyUrl()).isEqualTo("http://h/api/me");
+        assertThat(command.userTokenUsernameJsonPath()).isEqualTo("data.username");
+        assertThat(command.oauthClient()).isNotNull();
+        assertThat(command.oauthClient().authorizeUrl()).isEqualTo("https://iot.local/oauth/authorize");
+        assertThat(command.oauthClient().tokenUrl()).isEqualTo("https://iot.local/oauth/token");
+        assertThat(command.oauthClient().clientId()).isEqualTo("iot-client");
+        assertThat(command.oauthClient().clientSecret()).isEqualTo("client-secret");
+        assertThat(command.oauthClient().scope()).isEqualTo("openid");
+    }
+
+    @Test
+    void missingIdentityModeOrCredentialStrategyBecomesBadRequest() throws Exception {
+        when(registry.create(any())).thenThrow(
+                new IllegalArgumentException("新建来源必须显式选择用户身份模式"));
+
+        mvc.perform(post("/admin/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceKey\":\"demo\",\"contractUrl\":\"http://h/v3/api-docs\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("身份模式")));
     }
 
     @Test
@@ -151,12 +221,28 @@ class ToolSourceAdminControllerTest {
 
     @Test
     void listDisclosesPresenceButNeverTheCredentialValue() throws Exception {
-        when(sync.sources()).thenReturn(List.of(view("booking")));
+        ToolSource iot = source("iot");
+        iot.setGatewayId("gw1");
+        SourceConnection connection = SourceConnection.defaultFor("iot");
+        connection.setIdentityMode(SourceConnectionService.IDENTITY_PER_USER_TOKEN);
+        ContractSyncService.SourceView oauthView = ContractSyncService.SourceView.of(iot, connection,
+                null, null,
+                new SourceConnectionService.CredentialSummary("oauth2-code",
+                        Map.of("authorizeUrl", "https://iot.local/authorize",
+                                "tokenUrl", "https://iot.local/token",
+                                "clientId", "iot-client"), true));
+        when(sync.sources()).thenReturn(List.of(view("booking"), oauthView));
 
         mvc.perform(get("/admin/sources"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].serviceKeyConfigured").value(true))
-                .andExpect(jsonPath("$.data[0].serviceKeyValue").doesNotExist());
+                .andExpect(jsonPath("$.data[0].invokeCredentialConfigured").value(true))
+                .andExpect(jsonPath("$.data[0].invokePublicConfig.headerName").value("X-Service-Key"))
+                .andExpect(jsonPath("$.data[0].invokeSecretCiphertext").doesNotExist())
+                .andExpect(jsonPath("$.data[0].secretConfig").doesNotExist())
+                .andExpect(jsonPath("$.data[1].userTokenOAuth.configured").value(true))
+                .andExpect(jsonPath("$.data[1].userTokenOAuth.clientId").value("iot-client"))
+                .andExpect(jsonPath("$.data[1].userTokenOAuth.clientSecretConfigured").value(true))
+                .andExpect(jsonPath("$.data[1].userTokenOAuth.clientSecret").doesNotExist());
     }
 
     private static ToolSource source(String key) {
@@ -171,9 +257,9 @@ class ToolSourceAdminControllerTest {
     }
 
     private static ContractSyncService.SourceView view(String key) {
-        return new ContractSyncService.SourceView(key, "gw1", "http://h/v3/api-docs", null,
-                "static-header", ToolSource.ORIGIN_ADMIN, true, true,
-                ToolSource.STATUS_OK, "hash", 2,
-                0, 0, 0, 0, List.of(), List.of(), LocalDateTime.now(), LocalDateTime.now(), null);
+        return ContractSyncService.SourceView.of(source(key), SourceConnection.defaultFor(key),
+                new SourceConnectionService.CredentialSummary("static-header",
+                        Map.of("headerName", "X-Service-Key"), true),
+                null);
     }
 }

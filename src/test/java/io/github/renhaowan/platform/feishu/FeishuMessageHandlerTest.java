@@ -17,6 +17,7 @@ import io.github.renhaowan.platform.agent.auth.UserPrincipal;
 import io.github.renhaowan.platform.agent.chat.ChatTurnService;
 import io.github.renhaowan.platform.common.TraceContext;
 import io.github.renhaowan.platform.feishu.entity.FeishuConversation;
+import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,13 +36,14 @@ class FeishuMessageHandlerTest {
     private final FeishuCardService cardService = mock(FeishuCardService.class);
     private final ChatTurnService chatTurnService = mock(ChatTurnService.class);
     private final FeishuCardSession cardSession = mock(FeishuCardSession.class);
+    private final UserTokenService userTokenService = mock(UserTokenService.class);
     private FeishuMessageHandler handler;
 
     @BeforeEach
     void setUp() {
         FeishuProperties properties = new FeishuProperties();
         handler = new FeishuMessageHandler(api, properties, identityService, rbacService,
-                conversationService, cardService, chatTurnService, new ObjectMapper());
+                conversationService, cardService, chatTurnService, new ObjectMapper(), userTokenService);
     }
 
     private FeishuMessageEvent event(String messageType, String content) {
@@ -187,5 +189,46 @@ class FeishuMessageHandlerTest {
         }
 
         verify(api, org.mockito.Mockito.times(5)).sendText(anyString(), anyString());
+    }
+
+    @Test
+    void bindCommandSendsOneTimeLinkWithoutStartingConversation() {
+        bindStaff();
+        when(userTokenService.issueBindLink(null, 2L))
+                .thenReturn("http://platform.local/bind-token?code=abc");
+
+        handler.handle(event("text", "{\"text\":\"/bind\"}"));
+
+        verify(api).sendText(eq("oc_chat"), org.mockito.ArgumentMatchers.contains(
+                "http://platform.local/bind-token?code=abc"));
+        verify(conversationService, never()).findOrCreate(org.mockito.ArgumentMatchers.anyLong(),
+                anyString(), anyString());
+        verify(chatTurnService, never()).submit(any(), any(), any(), any(), any());
+        verify(cardService, never()).openStreamingSession(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void bindCommandAcceptsSourceAndChineseTrigger() {
+        bindStaff();
+        when(userTokenService.issueBindLink("iot", 2L))
+                .thenReturn("http://platform.local/bind-token?code=xyz");
+
+        handler.handle(event("text", "{\"text\":\"绑定令牌 iot\"}"));
+
+        verify(userTokenService).issueBindLink("iot", 2L);
+        verify(api).sendText(eq("oc_chat"), org.mockito.ArgumentMatchers.contains("code=xyz"));
+        verify(chatTurnService, never()).submit(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void bindCommandFailureRepliesWithSafeReason() {
+        bindStaff();
+        when(userTokenService.issueBindLink(null, 2L))
+                .thenThrow(new IllegalArgumentException("当前没有启用个人令牌模式的业务系统"));
+
+        handler.handle(event("text", "{\"text\":\"/bind\"}"));
+
+        verify(api).sendText("oc_chat", "当前没有启用个人令牌模式的业务系统");
+        verify(chatTurnService, never()).submit(any(), any(), any(), any(), any());
     }
 }

@@ -6,13 +6,21 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
+import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +35,7 @@ class GenericHttpForwarderTimeoutTest {
 
     private static WireMockServer server;
     private static int port;
+    private SourceConnectionService connectionService;
 
     @BeforeAll
     static void startServer() {
@@ -43,6 +52,15 @@ class GenericHttpForwarderTimeoutTest {
     @BeforeEach
     void resetStubs() {
         server.resetAll();
+        connectionService = mock(SourceConnectionService.class);
+        SourceConnection connection = new SourceConnection();
+        connection.setSourceKey("booking");
+        connection.setIdentityMode("delegation-header");
+        connection.setOnBehalfHeaderName("X-On-Behalf-Of-User");
+        when(connectionService.findConnection("booking")).thenReturn(Optional.of(connection));
+        when(connectionService.resolveCredential(eq("booking"), eq("invoke")))
+                .thenReturn(Optional.of(new SourceConnectionService.ResolvedCredential(
+                        "none", Map.of(), Map.of())));
     }
 
     private GenericHttpForwarder forwarderWithTimeouts(int connectMs, int readMs) {
@@ -50,11 +68,13 @@ class GenericHttpForwarderTimeoutTest {
         properties.setConnectTimeoutMs(connectMs);
         properties.setReadTimeoutMs(readMs);
         return new GenericHttpForwarder(properties,
-                new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy())));
+                new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy(), new NoneAuthStrategy())),
+                connectionService);
     }
 
     private ToolDefinition tool(String method, String path) {
         ToolDefinition tool = new ToolDefinition();
+        tool.setSourceKey("booking");
         tool.setHttpMethod(method);
         tool.setUrlTemplate("http://localhost:" + port + path);
         return tool;

@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategy;
 import java.time.LocalDateTime;
 import lombok.Data;
 
@@ -46,16 +45,6 @@ public class ToolSource {
     /** 覆盖契约 servers.url 的调用基地址；空则取契约地址的 origin */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String baseUrl;
-
-    /** 鉴权策略类型；默认 static-header（静态服务凭证头） */
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String authType = AuthStrategy.DEFAULT_TYPE;
-
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String serviceKeyName;
-
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String serviceKeyValue;
 
     private String status;
 

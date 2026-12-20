@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategy;
 import java.time.LocalDateTime;
 import lombok.Data;
 
@@ -73,18 +72,6 @@ public class ToolDefinition {
 
     /** 契约中是否仍声明该工具：同步负责置 0/1，人工治理字段与它互不覆盖 */
     private Integer present;
-
-    /** 鉴权策略类型，由来源配置在导入时复制；默认静态服务凭证头 */
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String authType = AuthStrategy.DEFAULT_TYPE;
-
-    /** 转发时附带的服务凭证 header 名（如 X-Service-Key），导入时配置 */
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String authHeaderName;
-
-    /** 转发时附带的服务凭证 header 值 */
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String authHeaderValue;
 
     private LocalDateTime createdAt;
 

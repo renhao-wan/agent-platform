@@ -33,12 +33,28 @@ public class GatewayProperties {
         /** 覆盖契约里 servers.url 的基地址；留空则取 url 的 origin */
         private String baseUrl;
 
-        /** 鉴权策略类型；留空默认 static-header（静态服务凭证头） */
-        private String authType;
+        /** 调用连接凭证的认证策略；缺省 static-header（静态服务凭证头） */
+        private String authType = "static-header";
 
-        /** 调用该来源时附带的系统凭证头名，如 X-Service-Key；留空 = 不带凭证 */
+        /** 静态服务凭证头名，如 X-Service-Key；留空时按显式匿名（none）处理 */
         private String serviceKeyName;
 
         private String serviceKeyValue;
+
+        /** 出站用户身份模式：delegation-header（默认）| shared-service-account；每用户令牌暂不开放 */
+        private String identityMode = "delegation-header";
+
+        /** 代表用户头名，仅 delegation-header 模式使用 */
+        private String onBehalfHeaderName = "X-On-Behalf-Of-User";
+
+        /** 契约拉取认证：none（默认）| reuse（复用调用凭证）| dedicated（下方独立凭证） */
+        private String contractFetchMode = "none";
+
+        /** 契约拉取专用凭证（仅 contractFetchMode=dedicated 时有意义） */
+        private String contractFetchAuthType;
+
+        private String contractFetchServiceKeyName;
+
+        private String contractFetchServiceKeyValue;
     }
 }

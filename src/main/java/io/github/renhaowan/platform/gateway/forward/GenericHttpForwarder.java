@@ -4,11 +4,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.renhaowan.platform.common.TraceContext;
+import io.github.renhaowan.platform.gateway.credential.CredentialUnavailableException;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthContext;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthResult;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
-import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
+import io.github.renhaowan.platform.gateway.forward.auth.PerUserTokenAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
+import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.URI;
@@ -21,6 +25,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -37,6 +43,7 @@ import org.springframework.web.client.RestClient;
  * （读超时/连接建立后中断，请求可能已执行）。未知态对写操作提示先查询确认，
  * 避免模型把"响应丢了"当成"没执行"而直接重试。
  */
+@Slf4j
 @Component
 public class GenericHttpForwarder {
 
@@ -54,8 +61,18 @@ public class GenericHttpForwarder {
 
     private final RestClient restClient;
     private final AuthStrategyRegistry authStrategyRegistry;
+    private final SourceConnectionService connectionService;
+    private final UserTokenService userTokenService;
 
-    public GenericHttpForwarder(ForwardProperties properties, AuthStrategyRegistry authStrategyRegistry) {
+    public GenericHttpForwarder(ForwardProperties properties, AuthStrategyRegistry authStrategyRegistry,
+                                SourceConnectionService connectionService) {
+        this(properties, authStrategyRegistry, connectionService, null);
+    }
+
+    @Autowired
+    public GenericHttpForwarder(ForwardProperties properties, AuthStrategyRegistry authStrategyRegistry,
+                                SourceConnectionService connectionService,
+                                UserTokenService userTokenService) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.getConnectTimeoutMs()))
                 .build();
@@ -64,6 +81,8 @@ public class GenericHttpForwarder {
         factory.setReadTimeout(Duration.ofMillis(properties.getReadTimeoutMs()));
         this.restClient = RestClient.builder().requestFactory(factory).build();
         this.authStrategyRegistry = authStrategyRegistry;
+        this.connectionService = connectionService;
+        this.userTokenService = userTokenService;
     }
 
     public record ForwardResult(boolean success, int status, String body, String error, boolean unknown) {
@@ -73,11 +92,52 @@ public class GenericHttpForwarder {
         }
     }
 
+    public ForwardResult forward(ToolDefinition tool, JsonNode arguments, String onBehalfOfUserId) {
+        return forward(tool, arguments, onBehalfOfUserId, null);
+    }
+
     /**
      * @param onBehalfOfUserId 业务系统用户号（由 {@code user_mapping} 解析得到），用于业务系统按人归属数据；
      *                         null 表示不带（无用户上下文）
+     * @param userId 平台用户 id；每用户令牌模式据此取该用户绑定的个人令牌，其他模式忽略
      */
-    public ForwardResult forward(ToolDefinition tool, JsonNode arguments, String onBehalfOfUserId) {
+    public ForwardResult forward(ToolDefinition tool, JsonNode arguments, String onBehalfOfUserId, Long userId) {
+        String sourceKey = tool.getSourceKey();
+        SourceConnection connection = connectionService.findConnection(sourceKey).orElse(null);
+        if (connection == null) {
+            return new ForwardResult(false, 0, null,
+                    "系统 " + sourceKey + " 未配置连接信息，请联系管理员", false);
+        }
+        boolean perUserToken = SourceConnectionService.IDENTITY_PER_USER_TOKEN.equals(connection.getIdentityMode());
+        String usedUserToken = null;
+        SourceConnectionService.ResolvedCredential credential = null;
+        if (!perUserToken) {
+            try {
+                credential = connectionService
+                        .resolveCredential(sourceKey, SourceConnectionService.PURPOSE_INVOKE)
+                        .orElse(null);
+            } catch (CredentialUnavailableException e) {
+                log.warn("来源 {} 的连接凭证不可用：{}", sourceKey, e.getMessage());
+                return new ForwardResult(false, 0, null,
+                        "系统 " + sourceKey + " 的连接凭证无法解密，请联系管理员", false);
+            }
+            if (credential == null) {
+                return new ForwardResult(false, 0, null,
+                        "系统 " + sourceKey + " 未配置连接凭证，请联系管理员", false);
+            }
+        } else {
+            if (userTokenService == null || userId == null) {
+                return new ForwardResult(false, 0, null, userTokenMissing(sourceKey), false);
+            }
+            UserTokenService.Resolution resolution = userTokenService.resolveForInvocation(sourceKey, userId);
+            if (resolution.status() == UserTokenService.Resolution.Status.MISSING) {
+                return new ForwardResult(false, 0, null, userTokenMissing(sourceKey), false);
+            }
+            if (resolution.status() != UserTokenService.Resolution.Status.ACTIVE) {
+                return new ForwardResult(false, 0, null, userTokenInvalid(sourceKey), false);
+            }
+            usedUserToken = resolution.token();
+        }
         try {
             Map<String, String> pathValues = extractPathValues(tool.getUrlTemplate(), arguments);
             String url = fillTemplate(tool.getUrlTemplate(), pathValues);
@@ -100,46 +160,124 @@ public class GenericHttpForwarder {
             String bodyJson = bodyAllowed && httpBody != null && httpBody.size() > 0
                     ? httpBody.toString() : null;
 
-            AuthContext authContext = new AuthContext(
-                    tool.getSourceKey(), tool.getAuthType(), tool.getHttpMethod(),
-                    url, bodyJson, onBehalfOfUserId, authConfigOf(tool));
+            AuthContext authContext;
+            if (perUserToken) {
+                Map<String, String> publicConfig = new LinkedHashMap<>();
+                publicConfig.put(PerUserTokenAuthStrategy.CONFIG_HEADER_NAME,
+                        connection.getUserTokenHeaderName() == null
+                                || connection.getUserTokenHeaderName().isBlank()
+                                ? SourceConnectionService.DEFAULT_USER_TOKEN_HEADER
+                                : connection.getUserTokenHeaderName());
+                publicConfig.put(PerUserTokenAuthStrategy.CONFIG_TOKEN_PREFIX,
+                        connection.getUserTokenPrefix() == null
+                                ? SourceConnectionService.DEFAULT_USER_TOKEN_PREFIX
+                                : connection.getUserTokenPrefix());
+                authContext = new AuthContext(sourceKey, SourceConnectionService.PURPOSE_INVOKE,
+                        PerUserTokenAuthStrategy.TYPE, tool.getHttpMethod(), url, bodyJson,
+                        publicConfig, Map.of(PerUserTokenAuthStrategy.CONFIG_TOKEN, usedUserToken));
+            } else {
+                authContext = new AuthContext(
+                        sourceKey, SourceConnectionService.PURPOSE_INVOKE, credential.strategyType(),
+                        tool.getHttpMethod(), url, bodyJson, credential.publicConfig(), credential.secretConfig());
+            }
             AuthResult auth = authStrategyRegistry.authenticate(authContext);
             if (!auth.success()) {
-                return new ForwardResult(false, 0, null, "鉴权失败：" + auth.error(), false);
+                log.warn("来源 {} 的鉴权策略 {} 执行失败：{}", sourceKey,
+                        authContext.strategyType(), auth.error());
+                return perUserToken ? userTokenInvalidResult(sourceKey) : connectionCredentialUnavailable(sourceKey);
             }
-            if (!auth.queryParams().isEmpty()) {
-                url = appendQuery(url, auth.queryParams());
+            RawResponse first = send(tool.getHttpMethod(), url, bodyJson, auth, connection,
+                    perUserToken ? null : onBehalfOfUserId);
+            if (perUserToken) {
+                if (first.status() == 401) {
+                    // 个人令牌失效：标记失效并提示重新绑定，绝不回退连接凭证或共享账号
+                    userTokenService.markInvalid(sourceKey, userId, usedUserToken, "业务系统返回 401（令牌失效）");
+                    log.warn("来源 {} 用户 {} 的个人令牌返回 401，已标记失效", sourceKey, userId);
+                    return userTokenInvalidResult(sourceKey);
+                }
+                if (first.status() == 403) {
+                    // 403 说明令牌有效但无权限，不标记失效，按权限不足返回给模型
+                    return new ForwardResult(false, 403, truncate(first.body()),
+                            "权限不足：业务系统返回 403", false);
+                }
+                return httpResult(tool.getHttpMethod(), first.status(), first.body());
             }
-
-            RestClient.RequestBodySpec spec = restClient
-                    .method(HttpMethod.valueOf(tool.getHttpMethod()))
-                    .uri(URI.create(url))
-                    .accept(MediaType.APPLICATION_JSON);
-            if (bodyJson != null) {
-                spec.contentType(MediaType.APPLICATION_JSON)
-                        .body(bodyJson.getBytes(StandardCharsets.UTF_8));
+            if (first.status() == 401 && authStrategyRegistry.supportsRefresh(authContext)) {
+                // 401 才考虑刷新令牌；403 是权限问题，令牌本身有效，不触发刷新
+                log.warn("来源 {} 返回 401，刷新连接凭证后重试一次", sourceKey);
+                AuthResult refreshed = authStrategyRegistry.refresh(authContext, auth);
+                if (!refreshed.success()) {
+                    log.warn("来源 {} 刷新连接凭证失败：{}", sourceKey, refreshed.error());
+                    return connectionCredentialUnavailable(sourceKey);
+                }
+                RawResponse retried = send(tool.getHttpMethod(), url, bodyJson, refreshed, connection,
+                        onBehalfOfUserId);
+                if (retried.status() == 401) {
+                    log.warn("来源 {} 刷新连接凭证后仍返回 401，停止重试", sourceKey);
+                    return connectionCredentialUnavailable(sourceKey);
+                }
+                return httpResult(tool.getHttpMethod(), retried.status(), retried.body());
             }
-            for (Map.Entry<String, String> header : auth.headers().entrySet()) {
-                spec.header(header.getKey(), header.getValue() == null ? "" : header.getValue());
-            }
-            if (onBehalfOfUserId != null) {
-                // 不带此头时，业务系统会把所有操作记在系统账号名下，"查我的预订"就查不出真实数据
-                spec.header(ON_BEHALF_OF_HEADER, onBehalfOfUserId);
-            }
-            String traceId = TraceContext.currentTraceId();
-            if (traceId != null && !traceId.isBlank()) {
-                // 只透传不要求业务系统配合：排障时按 traceId 能对齐平台日志与业务系统访问日志
-                spec.header(TraceContext.HEADER, traceId);
-            }
-
-            return spec.exchange((request, response) -> {
-                int status = response.getStatusCode().value();
-                String body = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
-                return httpResult(tool.getHttpMethod(), status, body);
-            });
+            return httpResult(tool.getHttpMethod(), first.status(), first.body());
         } catch (Exception e) {
             return transportFailure(tool.getHttpMethod(), e);
         }
+    }
+
+    private static String userTokenMissing(String sourceKey) {
+        return "你还没有绑定系统 " + sourceKey + " 的个人令牌，请先在飞书发送 /bind " + sourceKey + " 获取绑定链接";
+    }
+
+    private static String userTokenInvalid(String sourceKey) {
+        return "你的 " + sourceKey + " 个人令牌已失效，请重新绑定";
+    }
+
+    private ForwardResult userTokenInvalidResult(String sourceKey) {
+        return new ForwardResult(false, 0, null, userTokenInvalid(sourceKey), false);
+    }
+
+    private RawResponse send(String method, String baseUrl, String bodyJson, AuthResult auth,
+                             SourceConnection connection, String onBehalfOfUserId) {
+        String url = baseUrl;
+        if (!auth.queryParams().isEmpty()) {
+            url = appendQuery(url, auth.queryParams());
+        }
+        RestClient.RequestBodySpec spec = restClient
+                .method(HttpMethod.valueOf(method))
+                .uri(URI.create(url))
+                .accept(MediaType.APPLICATION_JSON);
+        if (bodyJson != null) {
+            spec.contentType(MediaType.APPLICATION_JSON)
+                    .body(bodyJson.getBytes(StandardCharsets.UTF_8));
+        }
+        for (Map.Entry<String, String> header : auth.headers().entrySet()) {
+            spec.header(header.getKey(), header.getValue() == null ? "" : header.getValue());
+        }
+        if (onBehalfOfUserId != null
+                && SourceConnectionService.IDENTITY_DELEGATION_HEADER.equals(connection.getIdentityMode())) {
+            // 不带此头时，业务系统会把所有操作记在系统账号名下，"查我的预订"就查不出真实数据
+            String headerName = connection.getOnBehalfHeaderName() == null
+                    || connection.getOnBehalfHeaderName().isBlank()
+                    ? SourceConnectionService.DEFAULT_ON_BEHALF_HEADER
+                    : connection.getOnBehalfHeaderName();
+            spec.header(headerName, onBehalfOfUserId);
+        }
+        String traceId = TraceContext.currentTraceId();
+        if (traceId != null && !traceId.isBlank()) {
+            // 只透传不要求业务系统配合：排障时按 traceId 能对齐平台日志与业务系统访问日志
+            spec.header(TraceContext.HEADER, traceId);
+        }
+        return spec.exchange((request, response) -> new RawResponse(
+                response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private ForwardResult connectionCredentialUnavailable(String sourceKey) {
+        return new ForwardResult(false, 0, null,
+                "系统 " + sourceKey + " 的连接凭证不可用，请联系管理员", false);
+    }
+
+    private record RawResponse(int status, String body) {
     }
 
     private ForwardResult httpResult(String method, int status, String body) {
@@ -248,18 +386,6 @@ public class GenericHttpForwarder {
             copy.remove(name);
         }
         return copy;
-    }
-
-    /** 把工具上的静态头配置交给鉴权策略；策略类型由 {@code tool.getAuthType()} 选择。 */
-    private static Map<String, String> authConfigOf(ToolDefinition tool) {
-        Map<String, String> config = new LinkedHashMap<>();
-        if (tool.getAuthHeaderName() != null) {
-            config.put(StaticHeaderAuthStrategy.CONFIG_HEADER_NAME, tool.getAuthHeaderName());
-        }
-        if (tool.getAuthHeaderValue() != null) {
-            config.put(StaticHeaderAuthStrategy.CONFIG_HEADER_VALUE, tool.getAuthHeaderValue());
-        }
-        return config;
     }
 
     private String appendQuery(String url, JsonNode params) {

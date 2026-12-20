@@ -7,6 +7,7 @@ import io.github.renhaowan.platform.agent.auth.UserIdentityService;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
 import io.github.renhaowan.platform.agent.chat.ChatTurnService;
 import io.github.renhaowan.platform.common.TraceContext;
+import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Conditional;
@@ -30,6 +31,7 @@ public class FeishuMessageHandler {
     private final ObjectMapper mapper;
     private final FeishuEventDeduplicator deduplicator;
     private final FeishuUserRateLimiter rateLimiter;
+    private final UserTokenService userTokenService;
 
     public FeishuMessageHandler(FeishuApi api,
                                 FeishuProperties properties,
@@ -38,7 +40,8 @@ public class FeishuMessageHandler {
                                 FeishuConversationService conversationService,
                                 FeishuCardService cardService,
                                 ChatTurnService chatTurnService,
-                                ObjectMapper mapper) {
+                                ObjectMapper mapper,
+                                UserTokenService userTokenService) {
         this.api = api;
         this.userIdentityService = userIdentityService;
         this.rbacService = rbacService;
@@ -46,6 +49,7 @@ public class FeishuMessageHandler {
         this.cardService = cardService;
         this.chatTurnService = chatTurnService;
         this.mapper = mapper;
+        this.userTokenService = userTokenService;
         this.deduplicator = new FeishuEventDeduplicator(
                 properties.getEventDedupTtlSeconds() * 1000L,
                 properties.getEventDedupMaxEntries());
@@ -98,6 +102,11 @@ public class FeishuMessageHandler {
                 sendTextSafe(event.chatId(), "消息不能为空。");
                 return;
             }
+            if (isBindCommand(text)) {
+                // 平台绑定指令，不进入对话循环也不写入会话历史（避免绑定链接/令牌相关内容进模型上下文）
+                handleBindCommand(event.chatId(), principal.uid(), bindCommandSource(text));
+                return;
+            }
             var conversation = conversationService.findOrCreate(
                     principal.uid(), event.openId(), event.chatId());
             card = cardService.openStreamingSession(event.chatId(), event.openId(), traceId);
@@ -129,6 +138,38 @@ public class FeishuMessageHandler {
         } catch (Exception e) {
             log.warn("解析飞书文本消息失败 messageId={}：{}", event.messageId(), e.getMessage());
             return null;
+        }
+    }
+
+    private static boolean isBindCommand(String text) {
+        String trimmed = text.strip();
+        return "/bind".equals(trimmed) || trimmed.startsWith("/bind ")
+                || "绑定令牌".equals(trimmed) || trimmed.startsWith("绑定令牌 ")
+                || trimmed.startsWith("绑定令牌\u3000");
+    }
+
+    private static String bindCommandSource(String text) {
+        String trimmed = text.strip();
+        String rest;
+        if (trimmed.startsWith("/bind")) {
+            rest = trimmed.substring("/bind".length()).strip();
+        } else if (trimmed.startsWith("绑定令牌")) {
+            rest = trimmed.substring("绑定令牌".length()).strip();
+        } else {
+            rest = "";
+        }
+        return rest.isEmpty() ? null : rest;
+    }
+
+    private void handleBindCommand(String chatId, Long userId, String sourceKey) {
+        try {
+            String link = userTokenService.issueBindLink(sourceKey, userId);
+            sendTextSafe(chatId, "请在浏览器打开以下一次性链接绑定个人令牌（链接请勿转发）：\n" + link);
+        } catch (IllegalArgumentException e) {
+            sendTextSafe(chatId, e.getMessage());
+        } catch (Exception e) {
+            log.warn("生成个人令牌绑定链接失败：{}", e.getClass().getSimpleName());
+            sendTextSafe(chatId, "生成绑定链接失败，请稍后重试。");
         }
     }
 

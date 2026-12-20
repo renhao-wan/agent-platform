@@ -3,6 +3,9 @@ package io.github.renhaowan.platform.aimodel.impl;
 import io.github.renhaowan.platform.aimodel.AiModelConfigService;
 import io.github.renhaowan.platform.aimodel.entity.AiModelConfig;
 import io.github.renhaowan.platform.aimodel.mapper.AiModelConfigMapper;
+import io.github.renhaowan.platform.common.credential.CredentialAad;
+import io.github.renhaowan.platform.common.credential.CredentialEncryption;
+import io.github.renhaowan.platform.common.credential.CredentialEncryptionException;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -10,12 +13,15 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 /**
  * 模型配置的读写与缓存。单实例部署（与 ConfirmManager / 飞书去重同口径），
  * 更新写库后同步替换内存快照；客户端比较快照是否变化来决定是否重建连接。
+ * <p>API Key 加密入库：内存与调用方看到的 {@link ModelConfig} 是解密后的明文，库里是密文。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AiModelConfigServiceImpl implements AiModelConfigService {
@@ -23,6 +29,7 @@ public class AiModelConfigServiceImpl implements AiModelConfigService {
     private static final Map<String, ModelConfig> DEFAULTS = defaults();
 
     private final AiModelConfigMapper mapper;
+    private final CredentialEncryption encryption;
     private final ConcurrentMap<String, ModelConfig> cache = new ConcurrentHashMap<>();
 
     private static Map<String, ModelConfig> defaults() {
@@ -53,7 +60,7 @@ public class AiModelConfigServiceImpl implements AiModelConfigService {
         }
         return new ModelConfig(capability,
                 orDefault(row.getBaseUrl(), defaults.baseUrl()),
-                orDefault(row.getApiKey(), ""),
+                decryptKey(row, capability),
                 orDefault(row.getModel(), defaults.model()));
     }
 
@@ -85,7 +92,10 @@ public class AiModelConfigServiceImpl implements AiModelConfigService {
         row.setCapability(capability);
         row.setBaseUrl(baseUrl);
         row.setModel(model);
-        row.setApiKey(apiKey == null ? "" : apiKey);
+        String storedKey = apiKey == null || apiKey.isBlank()
+                ? ""
+                : encryption.encrypt(apiKey, aad(capability));
+        row.setApiKey(storedKey);
         row.setUpdatedAt(LocalDateTime.now());
         if (mapper.selectById(capability) == null) {
             mapper.insert(row);
@@ -93,9 +103,10 @@ public class AiModelConfigServiceImpl implements AiModelConfigService {
             mapper.updateById(row);
         }
 
-        ModelConfig saved = new ModelConfig(capability, baseUrl, row.getApiKey(), model);
+        ModelConfig saved = new ModelConfig(capability, baseUrl, apiKey == null ? "" : apiKey, model);
         cache.put(capability, saved);
-        return new ModelView(capability, baseUrl, model, !row.getApiKey().isBlank(), row.getUpdatedAt());
+        return new ModelView(capability, baseUrl, model,
+                saved.apiKey() != null && !saved.apiKey().isBlank(), row.getUpdatedAt());
     }
 
     /** 更新前以数据库当前值为准，避免缓存过期时把密钥清掉。 */
@@ -107,8 +118,37 @@ public class AiModelConfigServiceImpl implements AiModelConfigService {
         }
         return new ModelConfig(capability,
                 orDefault(row.getBaseUrl(), defaults.baseUrl()),
-                orDefault(row.getApiKey(), ""),
+                decryptKey(row, capability),
                 orDefault(row.getModel(), defaults.model()));
+    }
+
+    /**
+     * 读取并解密 API Key。历史明文密钥在首次读取时原地加密迁移；解密失败只给出可操作提示，
+     * 不带密文或异常细节。
+     */
+    private String decryptKey(AiModelConfig row, String capability) {
+        String stored = row.getApiKey();
+        if (stored == null || stored.isBlank()) {
+            return "";
+        }
+        if (encryption.isEncrypted(stored)) {
+            try {
+                return encryption.decrypt(stored, aad(capability));
+            } catch (CredentialEncryptionException e) {
+                throw new IllegalStateException("模型配置的 API Key 无法解密，请在管理后台重新录入");
+            }
+        }
+        try {
+            row.setApiKey(encryption.encrypt(stored, aad(capability)));
+            mapper.updateById(row);
+        } catch (RuntimeException e) {
+            log.warn("模型 API Key 明文迁移加密失败（能力 {}）：{}", capability, e.getClass().getSimpleName());
+        }
+        return stored;
+    }
+
+    private static String aad(String capability) {
+        return CredentialAad.aiModel(capability);
     }
 
     private static String normalizeBaseUrl(String raw) {

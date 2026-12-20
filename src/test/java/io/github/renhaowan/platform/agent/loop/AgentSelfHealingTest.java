@@ -33,15 +33,19 @@ import io.github.renhaowan.platform.agent.sse.AgentEventEmitter;
 import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
 import io.github.renhaowan.platform.agent.tool.impl.InProcessToolGateway;
 import io.github.renhaowan.platform.agent.tool.impl.ToolSelectorChain;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.forward.ForwardProperties;
 import io.github.renhaowan.platform.gateway.forward.GenericHttpForwarder;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
+import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
 import io.github.renhaowan.platform.gateway.registry.ToolAccessService;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterAll;
@@ -77,6 +81,9 @@ class AgentSelfHealingTest {
 
     @Mock
     private UserMappingService userMappingService;
+
+    @Mock
+    private SourceConnectionService connectionService;
 
     @Mock
     private AgentSessionService sessionService;
@@ -116,14 +123,26 @@ class AgentSelfHealingTest {
 
     private AgentRunner runner() {
         var forwarder = new GenericHttpForwarder(new ForwardProperties(),
-                new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy())));
-        var toolAccess = new ToolAccessService(registryService, forwarder, userMappingService);
+                new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy(), new NoneAuthStrategy())),
+                connectionService);
+        var toolAccess = new ToolAccessService(registryService, forwarder, userMappingService, connectionService);
         var toolGateway = new InProcessToolGateway(toolAccess, properties);
         return new AgentRunner(planner, new ToolSelectorChain(List.of(), Integer.MAX_VALUE),
                 toolRegistry, toolGateway,
                 new HistoryRecallTool(chatMessageMapper, checkpointMapper),
                 sessionService, new ContextTrimmerImpl(6000), confirmManager, tokenRecorder, properties,
                 new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+    }
+
+    private void stubBookingConnection() {
+        SourceConnection connection = new SourceConnection();
+        connection.setSourceKey("booking");
+        connection.setIdentityMode(SourceConnectionService.IDENTITY_DELEGATION_HEADER);
+        connection.setOnBehalfHeaderName(SourceConnectionService.DEFAULT_ON_BEHALF_HEADER);
+        when(connectionService.findConnection("booking")).thenReturn(Optional.of(connection));
+        when(connectionService.resolveCredential("booking", SourceConnectionService.PURPOSE_INVOKE))
+                .thenReturn(Optional.of(new SourceConnectionService.ResolvedCredential(
+                        NoneAuthStrategy.TYPE, Map.of(), Map.of())));
     }
 
     private ToolDefinition createBookingTool() {
@@ -169,6 +188,7 @@ class AgentSelfHealingTest {
         when(toolRegistry.requireConfirm(anyString())).thenReturn(false);
         when(registryService.find("gw1", "create_booking")).thenReturn(Optional.of(createBookingTool()));
         when(userMappingService.findExternalUserId("booking", 1L)).thenReturn(Optional.of("101"));
+        stubBookingConnection();
         when(planner.decide(anyList(), any()))
                 .thenReturn(toolCall("c1", "{\"roomId\":2}"),
                         toolCall("c2", "{\"roomId\":2}"),

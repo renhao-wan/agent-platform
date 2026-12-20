@@ -2,6 +2,8 @@ package io.github.renhaowan.platform.gateway.registry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -9,6 +11,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.agent.AgentProperties;
+import io.github.renhaowan.platform.gateway.credential.CredentialUnavailableException;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthContext;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
 import io.github.renhaowan.platform.gateway.registry.impl.ContractSyncServiceImpl;
@@ -16,6 +22,7 @@ import io.github.renhaowan.platform.gateway.registry.impl.OpenApiImportServiceIm
 import io.github.renhaowan.platform.gateway.registry.mapper.ToolSourceMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -27,7 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 
-/** 对账主流程：成功收敛、失败保留 last-known-good、冲突整份放弃、并发触发返回 BUSY。 */
+/** 对账主流程：成功收敛、失败保留 last-known-good、冲突整份放弃、并发触发返回 BUSY、契约拉取认证。 */
 class ContractSyncServiceTest {
 
     private static final String CONTRACT = """
@@ -53,6 +60,7 @@ class ContractSyncServiceTest {
     private final ToolSourceMapper sourceMapper = mock(ToolSourceMapper.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final SourceRegistryService sourceRegistry = mock(SourceRegistryService.class);
+    private final SourceConnectionService connectionService = mock(SourceConnectionService.class);
     private final AgentProperties agentProperties = new AgentProperties();
 
     private ContractFetcher fetcher;
@@ -66,8 +74,8 @@ class ContractSyncServiceTest {
 
     private ContractSyncService service() {
         return new ContractSyncServiceImpl(sourceRegistry, agentProperties,
-                new OpenApiImportServiceImpl(), registryService, sourceMapper, fetcher, events,
-                new SimpleMeterRegistry(), new com.fasterxml.jackson.databind.ObjectMapper());
+                new OpenApiImportServiceImpl(), registryService, sourceMapper, fetcher, connectionService,
+                events, new SimpleMeterRegistry(), new com.fasterxml.jackson.databind.ObjectMapper());
     }
 
     private ToolSource source(String id, String url) {
@@ -76,12 +84,16 @@ class ContractSyncServiceTest {
         source.setGatewayId("gw1");
         source.setContractUrl(url);
         source.setBaseUrl(null);
-        source.setServiceKeyName("X-Service-Key");
-        source.setServiceKeyValue("demo-key");
         source.setOrigin(ToolSource.ORIGIN_CONFIG);
         source.setEnabled(1);
         source.setStatus(ToolSource.STATUS_OK);
         return source;
+    }
+
+    private SourceConnection connection(String sourceKey, String contractFetchMode) {
+        SourceConnection connection = SourceConnection.defaultFor(sourceKey);
+        connection.setContractFetchMode(contractFetchMode);
+        return connection;
     }
 
     private void firstSyncWritesNewSource() {
@@ -103,8 +115,7 @@ class ContractSyncServiceTest {
         firstSyncWritesNewSource();
 
         ContractSyncService.SyncReport report = service().sync(
-                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null,
-                        "X-Service-Key", "demo-key"));
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
 
         assertThat(report.status()).isEqualTo(ToolSource.STATUS_OK);
         assertThat(report.added()).isEqualTo(1);
@@ -112,8 +123,6 @@ class ContractSyncServiceTest {
         assertThat(tool.getName()).isEqualTo("cancel_thing");
         assertThat(tool.getContractRequiredPermission()).isEqualTo("booking:cancel");
         assertThat(tool.getContractRequireConfirm()).isEqualTo(1);
-        assertThat(tool.getAuthType()).isEqualTo("static-header");
-        assertThat(tool.getAuthHeaderValue()).isEqualTo("demo-key");
         // 契约自称的 host 不可信：既然从 source.local 拉到，就发回 source.local
         assertThat(tool.getUrlTemplate())
                 .isEqualTo("http://source.local/api/v1/things/{id}/cancel");
@@ -121,24 +130,125 @@ class ContractSyncServiceTest {
     }
 
     @Test
-    void sourceAuthTypeIsCopiedToTools() {
-        firstSyncWritesNewSource();
-
-        service().sync(new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json",
-                null, "oauth2", "X-Service-Key", "demo-key"));
-
-        assertThat(appliedTools().get(0).getAuthType()).isEqualTo("oauth2");
-    }
-
-    @Test
     void explicitBaseUrlOverridesContractOrigin() {
         firstSyncWritesNewSource();
 
         service().sync(new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json",
-                "http://my-gateway:9000", null, null));
+                "http://my-gateway:9000"));
 
         assertThat(appliedTools().get(0).getUrlTemplate())
                 .isEqualTo("http://my-gateway:9000/api/v1/things/{id}/cancel");
+    }
+
+    @Test
+    void anonymousFetchModeUsesNoneStrategyWithoutResolvingAnyCredential() {
+        firstSyncWritesNewSource();
+        ContractFetcher mockFetcher = mock(ContractFetcher.class);
+        when(mockFetcher.fetch(anyString(), any(AuthContext.class))).thenReturn(CONTRACT);
+        fetcher = mockFetcher;
+
+        service().sync(new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
+
+        ArgumentCaptor<AuthContext> captor = ArgumentCaptor.forClass(AuthContext.class);
+        verify(mockFetcher).fetch(eq("http://source.local/openapi.json"), captor.capture());
+        assertThat(captor.getValue().strategyType()).isEqualTo("none");
+        verify(connectionService, never()).resolveCredential(any(), any());
+    }
+
+    @Test
+    void reuseFetchModeResolvesInvokeCredentialForContractFetch() {
+        firstSyncWritesNewSource();
+        when(connectionService.findConnection("booking"))
+                .thenReturn(Optional.of(connection("booking", SourceConnectionService.FETCH_REUSE)));
+        when(connectionService.resolveCredential("booking", SourceConnectionService.PURPOSE_INVOKE))
+                .thenReturn(Optional.of(new SourceConnectionService.ResolvedCredential(
+                        "static-header", java.util.Map.of("headerName", "X-Service-Key"),
+                        java.util.Map.of("headerValue", "demo-key"))));
+        ContractFetcher mockFetcher = mock(ContractFetcher.class);
+        when(mockFetcher.fetch(anyString(), any(AuthContext.class))).thenReturn(CONTRACT);
+        fetcher = mockFetcher;
+
+        ContractSyncService.SyncReport report = service().sync(
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
+
+        assertThat(report.status()).isEqualTo(ToolSource.STATUS_OK);
+        ArgumentCaptor<AuthContext> captor = ArgumentCaptor.forClass(AuthContext.class);
+        verify(mockFetcher).fetch(eq("http://source.local/openapi.json"), captor.capture());
+        assertThat(captor.getValue().strategyType()).isEqualTo("static-header");
+        assertThat(captor.getValue().publicConfig()).containsEntry("headerName", "X-Service-Key");
+        assertThat(captor.getValue().secretConfig()).containsEntry("headerValue", "demo-key");
+    }
+
+    @Test
+    void dedicatedFetchModeResolvesSeparateContractFetchCredential() {
+        firstSyncWritesNewSource();
+        when(connectionService.findConnection("booking"))
+                .thenReturn(Optional.of(connection("booking", SourceConnectionService.FETCH_DEDICATED)));
+        when(connectionService.resolveCredential("booking", SourceConnectionService.PURPOSE_CONTRACT_FETCH))
+                .thenReturn(Optional.of(new SourceConnectionService.ResolvedCredential(
+                        "static-header", java.util.Map.of("headerName", "X-Fetch-Key"),
+                        java.util.Map.of("headerValue", "fetch-secret"))));
+        ContractFetcher mockFetcher = mock(ContractFetcher.class);
+        when(mockFetcher.fetch(anyString(), any(AuthContext.class))).thenReturn(CONTRACT);
+        fetcher = mockFetcher;
+
+        ContractSyncService.SyncReport report = service().sync(
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
+
+        assertThat(report.status()).isEqualTo(ToolSource.STATUS_OK);
+        ArgumentCaptor<AuthContext> captor = ArgumentCaptor.forClass(AuthContext.class);
+        verify(mockFetcher).fetch(eq("http://source.local/openapi.json"), captor.capture());
+        assertThat(captor.getValue().publicConfig()).containsEntry("headerName", "X-Fetch-Key");
+        assertThat(captor.getValue().secretConfig()).containsEntry("headerValue", "fetch-secret");
+        verify(connectionService, never()).resolveCredential("booking", SourceConnectionService.PURPOSE_INVOKE);
+    }
+
+    @Test
+    void reuseFetchModeWithoutCredentialFailsAndKeepsToolsUntouched() {
+        ToolSource previous = source("booking", "http://source.local/openapi.json");
+        previous.setContractHash("hash-of-last-good");
+        previous.setToolCount(7);
+        when(sourceMapper.selectOne(any())).thenReturn(previous);
+        when(sourceMapper.selectById(any())).thenReturn(previous);
+        when(connectionService.findConnection("booking"))
+                .thenReturn(Optional.of(connection("booking", SourceConnectionService.FETCH_REUSE)));
+        when(connectionService.resolveCredential("booking", SourceConnectionService.PURPOSE_INVOKE))
+                .thenReturn(Optional.empty());
+
+        ContractSyncService.SyncReport report = service().sync(
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
+
+        assertThat(report.status()).isEqualTo(ToolSource.STATUS_FAILED);
+        assertThat(report.error()).contains("契约拉取凭证不可用").contains("未配置契约拉取凭证");
+        verify(registryService, never()).applySnapshot(any(), any(), any());
+    }
+
+    @Test
+    void undecryptableFetchCredentialFailsAndPreservesLastKnownGood() {
+        ToolSource previous = source("booking", "http://source.local/openapi.json");
+        previous.setContractHash("hash-of-last-good");
+        previous.setToolCount(7);
+        when(sourceMapper.selectOne(any())).thenReturn(previous);
+        when(sourceMapper.selectById(any())).thenReturn(previous);
+        when(connectionService.findConnection("booking"))
+                .thenReturn(Optional.of(connection("booking", SourceConnectionService.FETCH_REUSE)));
+        when(connectionService.resolveCredential("booking", SourceConnectionService.PURPOSE_INVOKE))
+                .thenThrow(new CredentialUnavailableException("凭证无法解密"));
+        List<ToolSource> updates = new ArrayList<>();
+        when(sourceMapper.updateById(any(ToolSource.class))).thenAnswer(invocation -> {
+            updates.add(invocation.getArgument(0));
+            return 1;
+        });
+
+        ContractSyncService.SyncReport report = service().sync(
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
+
+        assertThat(report.status()).isEqualTo(ToolSource.STATUS_FAILED);
+        assertThat(report.error()).contains("凭证无法解密");
+        verify(registryService, never()).applySnapshot(any(), any(), any());
+        assertThat(updates).hasSize(1);
+        assertThat(updates.get(0).getContractHash()).isEqualTo("hash-of-last-good");
+        assertThat(updates.get(0).getToolCount()).isEqualTo(7);
     }
 
     @Test
@@ -151,7 +261,7 @@ class ContractSyncServiceTest {
         previous.setLastSuccessAt(LocalDateTime.of(2026, 10, 19, 10, 0));
         when(sourceMapper.selectOne(any())).thenReturn(previous);
         when(sourceMapper.selectById(any())).thenReturn(previous);
-        java.util.List<ToolSource> updates = new java.util.ArrayList<>();
+        List<ToolSource> updates = new ArrayList<>();
         when(sourceMapper.updateById(any(ToolSource.class))).thenAnswer(invocation -> {
             updates.add(invocation.getArgument(0));
             return 1;
@@ -161,7 +271,7 @@ class ContractSyncServiceTest {
         };
 
         ContractSyncService.SyncReport report = service().sync(
-                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null, null, null));
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
 
         assertThat(report.status()).isEqualTo(ToolSource.STATUS_FAILED);
         verify(registryService, never()).applySnapshot(any(), any(), any());
@@ -180,7 +290,7 @@ class ContractSyncServiceTest {
         fetcher = url -> "{not json";
 
         ContractSyncService.SyncReport report = service().sync(
-                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null, null, null));
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
 
         assertThat(report.status()).isEqualTo(ToolSource.STATUS_FAILED);
         verify(registryService, never()).applySnapshot(any(), any(), any());
@@ -194,7 +304,7 @@ class ContractSyncServiceTest {
                 .thenThrow(new IllegalStateException("工具名冲突：cancel_thing"));
 
         ContractSyncService.SyncReport report = service().sync(
-                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null, null, null));
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
 
         assertThat(report.status()).isEqualTo(ToolSource.STATUS_CONFLICT);
         assertThat(report.error()).contains("工具名冲突");
@@ -208,7 +318,7 @@ class ContractSyncServiceTest {
         previous.setStatus(ToolSource.STATUS_OK);
         when(sourceMapper.selectOne(any())).thenReturn(previous);
         when(sourceMapper.selectById(any())).thenReturn(previous);
-        java.util.List<ToolSource> updates = new java.util.ArrayList<>();
+        List<ToolSource> updates = new ArrayList<>();
         when(sourceMapper.updateById(any(ToolSource.class))).thenAnswer(invocation -> {
             updates.add(invocation.getArgument(0));
             return 1;
@@ -218,7 +328,7 @@ class ContractSyncServiceTest {
                         "工具名冲突：cancel_thing 已由来源 booking 声明；请先从旧契约移除或改名"));
 
         ContractSyncService.SyncReport report = service().sync(
-                new ContractSyncService.SourceSpec("demo", "http://source.local/openapi.json", null, null, null));
+                new ContractSyncService.SourceSpec("demo", "http://source.local/openapi.json", null));
 
         assertThat(report.status()).isEqualTo(ToolSource.STATUS_CONFLICT);
         assertThat(updates).hasSize(1);
@@ -237,7 +347,7 @@ class ContractSyncServiceTest {
                 .when(events).publishEvent(any(ToolCatalogChangedEvent.class));
 
         ContractSyncService.SyncReport report = service().sync(
-                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null, null, null));
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
 
         assertThat(report.status()).isEqualTo(ToolSource.STATUS_OK);
         assertThat(report.added()).isEqualTo(1);
@@ -278,7 +388,7 @@ class ContractSyncServiceTest {
         firstSyncWritesNewSource();
         ContractSyncService service = service();
         ContractSyncService.SourceSpec spec = new ContractSyncService.SourceSpec(
-                "booking", "http://source.local/openapi.json", null, null, null);
+                "booking", "http://source.local/openapi.json", null);
 
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
@@ -314,7 +424,7 @@ class ContractSyncServiceTest {
                 .thenReturn(Optional.of(source("booking", "http://booking.local/openapi.json")));
         ContractSyncService service = service();
         ContractSyncService.SourceSpec spec = new ContractSyncService.SourceSpec(
-                "booking", "http://booking.local/openapi.json", null, null, null);
+                "booking", "http://booking.local/openapi.json", null);
 
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {

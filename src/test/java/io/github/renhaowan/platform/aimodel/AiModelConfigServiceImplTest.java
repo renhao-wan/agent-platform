@@ -14,13 +14,22 @@ import io.github.renhaowan.platform.aimodel.AiModelConfigService.UpdateCommand;
 import io.github.renhaowan.platform.aimodel.entity.AiModelConfig;
 import io.github.renhaowan.platform.aimodel.impl.AiModelConfigServiceImpl;
 import io.github.renhaowan.platform.aimodel.mapper.AiModelConfigMapper;
+import io.github.renhaowan.platform.common.credential.CredentialAad;
+import io.github.renhaowan.platform.common.credential.CredentialEncryption;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 class AiModelConfigServiceImplTest {
 
+    private static final String TEST_KEY = Base64.getEncoder()
+            .encodeToString("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+
     private final AiModelConfigMapper mapper = mock(AiModelConfigMapper.class);
-    private final AiModelConfigServiceImpl service = new AiModelConfigServiceImpl(mapper);
+    private final CredentialEncryption encryption = new CredentialEncryption(TEST_KEY, "");
+    private final AiModelConfigServiceImpl service = new AiModelConfigServiceImpl(mapper, encryption);
 
     @Test
     void missingRowFallsBackToDefaultsWithoutKey() {
@@ -36,7 +45,7 @@ class AiModelConfigServiceImplTest {
 
     @Test
     void configIsCachedUntilUpdated() {
-        AiModelConfig row = row("chat", "https://api.deepseek.com", "old-key", "deepseek-flash");
+        AiModelConfig row = row("chat", "https://api.deepseek.com", encrypted("old-key"), "deepseek-flash");
         when(mapper.selectById("chat")).thenReturn(row);
 
         service.chat();
@@ -47,17 +56,17 @@ class AiModelConfigServiceImplTest {
 
     @Test
     void blankApiKeyKeepsExistingSecretAndNormalizesBaseUrl() {
-        AiModelConfig existing = row("chat", "https://api.deepseek.com", "old-key", "deepseek-flash");
+        AiModelConfig existing = row("chat", "https://api.deepseek.com", encrypted("old-key"), "deepseek-flash");
         when(mapper.selectById("chat")).thenReturn(existing);
 
         ModelView view = service.update("chat",
                 new UpdateCommand(" https://api.deepseek.com/ ", " deepseek-chat ", "  "));
 
-        ArgumentCaptor<AiModelConfig> saved = ArgumentCaptor.forClass(AiModelConfig.class);
-        verify(mapper).updateById(saved.capture());
-        assertThat(saved.getValue().getApiKey()).isEqualTo("old-key");
-        assertThat(saved.getValue().getBaseUrl()).isEqualTo("https://api.deepseek.com");
-        assertThat(saved.getValue().getModel()).isEqualTo("deepseek-chat");
+        AiModelConfig saved = lastUpdated();
+        assertThat(saved.getApiKey()).isNotEqualTo("old-key").startsWith("enc:v1:");
+        assertThat(decrypt(saved.getApiKey())).isEqualTo("old-key");
+        assertThat(saved.getBaseUrl()).isEqualTo("https://api.deepseek.com");
+        assertThat(saved.getModel()).isEqualTo("deepseek-chat");
         assertThat(view.apiKeyConfigured()).isTrue();
         assertThat(view.baseUrl()).isEqualTo("https://api.deepseek.com");
         assertThat(service.chat().model()).isEqualTo("deepseek-chat");
@@ -65,18 +74,43 @@ class AiModelConfigServiceImplTest {
     }
 
     @Test
-    void providedApiKeyReplacesSecret() {
-        AiModelConfig existing = row("chat", "https://api.deepseek.com", "old-key", "deepseek-flash");
+    void providedApiKeyReplacesSecretWithCiphertext() {
+        AiModelConfig existing = row("chat", "https://api.deepseek.com", encrypted("old-key"), "deepseek-flash");
         when(mapper.selectById("chat")).thenReturn(existing);
 
         ModelView view = service.update("chat",
                 new UpdateCommand("https://api.deepseek.com", "deepseek-chat", " new-key "));
 
-        ArgumentCaptor<AiModelConfig> saved = ArgumentCaptor.forClass(AiModelConfig.class);
-        verify(mapper).updateById(saved.capture());
-        assertThat(saved.getValue().getApiKey()).isEqualTo("new-key");
+        AiModelConfig saved = lastUpdated();
+        assertThat(saved.getApiKey()).isNotEqualTo("new-key").startsWith("enc:v1:");
+        assertThat(decrypt(saved.getApiKey())).isEqualTo("new-key");
         assertThat(view.apiKeyConfigured()).isTrue();
         assertThat(service.chat().apiKey()).isEqualTo("new-key");
+    }
+
+    @Test
+    void historicalPlaintextKeyIsEncryptedInPlaceOnRead() {
+        AiModelConfig legacy = row("chat", "https://api.deepseek.com", "legacy-plain-key", "deepseek-flash");
+        when(mapper.selectById("chat")).thenReturn(legacy);
+
+        ModelConfig config = service.chat();
+
+        assertThat(config.apiKey()).isEqualTo("legacy-plain-key");
+        AiModelConfig saved = lastUpdated();
+        assertThat(saved.getApiKey()).isNotEqualTo("legacy-plain-key").startsWith("enc:v1:");
+        assertThat(decrypt(saved.getApiKey())).isEqualTo("legacy-plain-key");
+    }
+
+    @Test
+    void undecryptableStoredKeyFailsWithActionableMessage() {
+        AiModelConfig broken = row("chat", "https://api.deepseek.com",
+                "enc:v1:000000000000:AAAAAAAAAAAAAAAAAAAAAA==", "deepseek-flash");
+        when(mapper.selectById("chat")).thenReturn(broken);
+
+        assertThatThrownBy(service::chat)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("无法解密")
+                .hasMessageContaining("重新录入");
     }
 
     @Test
@@ -85,7 +119,10 @@ class AiModelConfigServiceImplTest {
 
         service.update("chat", new UpdateCommand("https://api.deepseek.com", "deepseek-flash", "k"));
 
-        verify(mapper).insert(any(AiModelConfig.class));
+        ArgumentCaptor<AiModelConfig> saved = ArgumentCaptor.forClass(AiModelConfig.class);
+        verify(mapper).insert(saved.capture());
+        assertThat(saved.getValue().getApiKey()).startsWith("enc:v1:");
+        assertThat(decrypt(saved.getValue().getApiKey())).isEqualTo("k");
     }
 
     @Test
@@ -97,6 +134,21 @@ class AiModelConfigServiceImplTest {
         assertThatThrownBy(() -> service.update("chat", new UpdateCommand("api.deepseek.com", "m", "k")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("http://");
+    }
+
+    private String encrypted(String plaintext) {
+        return encryption.encrypt(plaintext, CredentialAad.aiModel("chat"));
+    }
+
+    private String decrypt(String ciphertext) {
+        return encryption.decrypt(ciphertext, CredentialAad.aiModel("chat"));
+    }
+
+    private AiModelConfig lastUpdated() {
+        ArgumentCaptor<AiModelConfig> saved = ArgumentCaptor.forClass(AiModelConfig.class);
+        verify(mapper, org.mockito.Mockito.atLeastOnce()).updateById(saved.capture());
+        List<AiModelConfig> values = saved.getAllValues();
+        return values.get(values.size() - 1);
     }
 
     private static AiModelConfig row(String capability, String baseUrl, String apiKey, String model) {

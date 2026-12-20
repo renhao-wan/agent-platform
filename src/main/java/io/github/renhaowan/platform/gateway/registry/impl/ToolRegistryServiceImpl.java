@@ -125,12 +125,9 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
                     tool.getContractRequiredPermission())
                     || !Objects.equals(old.getContractRequireConfirm(), tool.getContractRequireConfirm());
             boolean contractChanged = hashChanged || contractColumnsChanged;
-            boolean authChanged = !Objects.equals(old.getAuthType(), tool.getAuthType())
-                    || !Objects.equals(old.getAuthHeaderName(), tool.getAuthHeaderName())
-                    || !Objects.equals(old.getAuthHeaderValue(), tool.getAuthHeaderValue());
             boolean wasStale = !Integer.valueOf(1).equals(old.getPresent());
 
-            if (!contractChanged && !authChanged && !wasStale) {
+            if (!contractChanged && !wasStale) {
                 unchanged++;
                 continue;
             }
@@ -139,11 +136,7 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             }
             tool.setUpdatedAt(LocalDateTime.now());
             mapper.updateById(tool);
-            if (contractChanged || wasStale) {
-                updated++;
-            } else {
-                unchanged++;
-            }
+            updated++;
         }
 
         Set<String> desiredNames = new HashSet<>(byName.keySet());

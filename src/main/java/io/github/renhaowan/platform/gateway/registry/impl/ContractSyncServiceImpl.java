@@ -3,7 +3,11 @@ package io.github.renhaowan.platform.gateway.registry.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.renhaowan.platform.agent.AgentProperties;
-import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategy;
+import io.github.renhaowan.platform.gateway.credential.CredentialUnavailableException;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthContext;
+import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.ContractFetcher;
 import io.github.renhaowan.platform.gateway.registry.ContractSyncService;
 import io.github.renhaowan.platform.gateway.registry.OpenApiImportService;
@@ -44,6 +48,7 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     private final ToolRegistryService registryService;
     private final ToolSourceMapper sourceMapper;
     private final ContractFetcher fetcher;
+    private final SourceConnectionService connectionService;
     private final ApplicationEventPublisher events;
     private final MeterRegistry meterRegistry;
     private final ObjectMapper objectMapper;
@@ -51,6 +56,7 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     public ContractSyncServiceImpl(SourceRegistryService sourceRegistry, AgentProperties agentProperties,
                                    OpenApiImportService importService, ToolRegistryService registryService,
                                    ToolSourceMapper sourceMapper, ContractFetcher fetcher,
+                                   SourceConnectionService connectionService,
                                    ApplicationEventPublisher events, MeterRegistry meterRegistry,
                                    ObjectMapper objectMapper) {
         this.sourceRegistry = sourceRegistry;
@@ -59,6 +65,7 @@ public class ContractSyncServiceImpl implements ContractSyncService {
         this.registryService = registryService;
         this.sourceMapper = sourceMapper;
         this.fetcher = fetcher;
+        this.connectionService = connectionService;
         this.events = events;
         this.meterRegistry = meterRegistry;
         this.objectMapper = objectMapper;
@@ -107,7 +114,11 @@ public class ContractSyncServiceImpl implements ContractSyncService {
         try {
             String contract;
             try {
-                contract = fetcher.fetch(spec.contractUrl());
+                AuthContext fetchAuth = fetchAuthContext(spec);
+                contract = fetcher.fetch(spec.contractUrl(), fetchAuth);
+            } catch (CredentialUnavailableException e) {
+                return failed(spec, ToolSource.STATUS_FAILED,
+                        new IllegalStateException("契约拉取凭证不可用：" + e.getMessage()));
             } catch (Exception e) {
                 return failed(spec, ToolSource.STATUS_FAILED, e);
             }
@@ -118,11 +129,6 @@ public class ContractSyncServiceImpl implements ContractSyncService {
             } catch (Exception e) {
                 return failed(spec, ToolSource.STATUS_FAILED, e);
             }
-            tools.forEach(tool -> {
-                tool.setAuthType(AuthStrategy.normalizeType(spec.authType()));
-                tool.setAuthHeaderName(spec.serviceKeyName());
-                tool.setAuthHeaderValue(spec.serviceKeyValue());
-            });
 
             try {
                 ToolRegistryService.SnapshotResult applied = registryService.applySnapshot(
@@ -175,8 +181,49 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     @Override
     public List<SourceView> sources() {
         return sourceRegistry.listAll().stream()
-                .map(SourceView::of)
+                .map(source -> SourceView.of(source,
+                        connectionService.findConnection(source.getSourceKey()).orElse(null),
+                        safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_INVOKE),
+                        safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_CONTRACT_FETCH),
+                        safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_OAUTH_CLIENT)))
                 .toList();
+    }
+
+    private SourceConnectionService.CredentialSummary safeSummary(String sourceKey, String purpose) {
+        try {
+            return connectionService.credentialSummary(sourceKey, purpose).orElse(null);
+        } catch (RuntimeException e) {
+            log.warn("读取来源 {} 的 {} 凭证摘要失败：{}", sourceKey, purpose, e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    /**
+     * 契约拉取认证：none 显式匿名；reuse 复用调用凭证；dedicated 使用独立拉取凭证。
+     * 凭证缺失或解密失败直接抛 CredentialUnavailableException，由对账记 FAILED 并保留上一版。
+     */
+    private AuthContext fetchAuthContext(SourceSpec spec) {
+        SourceConnection connection = connectionService.findConnection(spec.sourceKey())
+                .orElseGet(() -> SourceConnection.defaultFor(spec.sourceKey()));
+        String mode = connection.getContractFetchMode() == null
+                ? SourceConnectionService.FETCH_NONE : connection.getContractFetchMode();
+        if (SourceConnectionService.FETCH_NONE.equals(mode)) {
+            return new AuthContext(spec.sourceKey(), SourceConnectionService.PURPOSE_CONTRACT_FETCH,
+                    NoneAuthStrategy.TYPE, "GET", spec.contractUrl(), null,
+                    java.util.Map.of(), java.util.Map.of());
+        }
+        if (SourceConnectionService.IDENTITY_PER_USER_TOKEN.equals(connection.getIdentityMode())
+                && SourceConnectionService.FETCH_REUSE.equals(mode)) {
+            throw new IllegalStateException("每用户令牌模式不支持复用连接凭证，契约拉取认证请改为 none 或 dedicated");
+        }
+        String purpose = SourceConnectionService.FETCH_DEDICATED.equals(mode)
+                ? SourceConnectionService.PURPOSE_CONTRACT_FETCH
+                : SourceConnectionService.PURPOSE_INVOKE;
+        SourceConnectionService.ResolvedCredential credential = connectionService
+                .resolveCredential(spec.sourceKey(), purpose)
+                .orElseThrow(() -> new CredentialUnavailableException("未配置契约拉取凭证"));
+        return new AuthContext(spec.sourceKey(), purpose, credential.strategyType(), "GET",
+                spec.contractUrl(), null, credential.publicConfig(), credential.secretConfig());
     }
 
     /** 缓存刷新是尽力而为：监听器失败不能让一次已经落库成功的对账变成 FAILED。 */
@@ -218,8 +265,7 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     }
 
     private SourceSpec specOf(ToolSource source) {
-        return new SourceSpec(source.getSourceKey(), source.getContractUrl(), source.getBaseUrl(),
-                source.getAuthType(), source.getServiceKeyName(), source.getServiceKeyValue());
+        return new SourceSpec(source.getSourceKey(), source.getContractUrl(), source.getBaseUrl());
     }
 
     private String baseUrlOf(SourceSpec spec) {
@@ -274,8 +320,6 @@ public class ContractSyncServiceImpl implements ContractSyncService {
         created.setGatewayId(agentProperties.getGatewayId());
         created.setContractUrl(spec.contractUrl());
         created.setBaseUrl(spec.baseUrl());
-        created.setServiceKeyName(spec.serviceKeyName());
-        created.setServiceKeyValue(spec.serviceKeyValue());
         created.setOrigin(ToolSource.ORIGIN_ADMIN);
         created.setEnabled(1);
         created.setStatus(ToolSource.STATUS_PENDING);

@@ -8,6 +8,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -32,25 +33,58 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/admin/sources")
 public class ToolSourceAdminController {
 
+    public record CredentialRequest(String strategyType, Map<String, String> publicConfig,
+                                    Map<String, String> secretConfig) {
+
+        SourceRegistryService.CredentialCommand toCommand() {
+            return new SourceRegistryService.CredentialCommand(strategyType, publicConfig, secretConfig);
+        }
+    }
+
+    public record OAuthClientRequest(String authorizeUrl, String tokenUrl, String clientId,
+                                     String clientSecret, String scope) {
+
+        SourceRegistryService.OAuthClientCommand toCommand() {
+            return new SourceRegistryService.OAuthClientCommand(
+                    authorizeUrl, tokenUrl, clientId, clientSecret, scope);
+        }
+    }
+
     public record CreateSourceRequest(
             @NotBlank @Pattern(regexp = "[A-Za-z0-9._-]{1,128}",
                     message = "只允许字母、数字、点、下划线和连字符，最长 128") String sourceKey,
-            @NotBlank String contractUrl, String baseUrl, String authType,
-            String serviceKeyName, String serviceKeyValue, Boolean enabled) {
+            @NotBlank String contractUrl, String baseUrl, String identityMode, String onBehalfHeaderName,
+            String contractFetchMode, CredentialRequest invokeCredential,
+            CredentialRequest contractFetchCredential, Boolean enabled,
+            String userTokenHeaderName, String userTokenPrefix,
+            String userTokenVerifyUrl, String userTokenUsernameJsonPath,
+            OAuthClientRequest oauthClient) {
 
         SourceRegistryService.SourceCommand toCommand() {
-            return new SourceRegistryService.SourceCommand(sourceKey, contractUrl, baseUrl, authType,
-                    serviceKeyName, serviceKeyValue, enabled);
+            return new SourceRegistryService.SourceCommand(sourceKey, contractUrl, baseUrl, enabled,
+                    identityMode, onBehalfHeaderName, contractFetchMode,
+                    invokeCredential == null ? null : invokeCredential.toCommand(),
+                    contractFetchCredential == null ? null : contractFetchCredential.toCommand(),
+                    userTokenHeaderName, userTokenPrefix, userTokenVerifyUrl, userTokenUsernameJsonPath,
+                    oauthClient == null ? null : oauthClient.toCommand());
         }
     }
 
     public record UpdateSourceRequest(
-            @NotBlank String contractUrl, String baseUrl, String authType,
-            String serviceKeyName, String serviceKeyValue, Boolean enabled) {
+            @NotBlank String contractUrl, String baseUrl, String identityMode, String onBehalfHeaderName,
+            String contractFetchMode, CredentialRequest invokeCredential,
+            CredentialRequest contractFetchCredential, Boolean enabled,
+            String userTokenHeaderName, String userTokenPrefix,
+            String userTokenVerifyUrl, String userTokenUsernameJsonPath,
+            OAuthClientRequest oauthClient) {
 
         SourceRegistryService.SourceCommand toCommand(String sourceKey) {
-            return new SourceRegistryService.SourceCommand(sourceKey, contractUrl, baseUrl, authType,
-                    serviceKeyName, serviceKeyValue, enabled);
+            return new SourceRegistryService.SourceCommand(sourceKey, contractUrl, baseUrl, enabled,
+                    identityMode, onBehalfHeaderName, contractFetchMode,
+                    invokeCredential == null ? null : invokeCredential.toCommand(),
+                    contractFetchCredential == null ? null : contractFetchCredential.toCommand(),
+                    userTokenHeaderName, userTokenPrefix, userTokenVerifyUrl, userTokenUsernameJsonPath,
+                    oauthClient == null ? null : oauthClient.toCommand());
         }
     }
 

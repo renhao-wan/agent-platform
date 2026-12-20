@@ -62,11 +62,12 @@ class ToolCatalogControllerTest {
     }
 
     @Test
-    void toolCredentialsNeverLeaveTheBoundary() throws Exception {
-        ToolDefinition withSecret = tool("cancel_booking", "取消指定预订");
-        withSecret.setAuthHeaderName("X-Service-Key");
-        withSecret.setAuthHeaderValue("super-secret-service-key");
-        when(toolGateway.listTools()).thenReturn(List.of(withSecret));
+    void toolsListExposesOnlyBriefFields() throws Exception {
+        ToolDefinition withInternals = tool("cancel_booking", "取消指定预订");
+        withInternals.setSourceKey("booking");
+        withInternals.setHttpMethod("POST");
+        withInternals.setUrlTemplate("http://internal:8090/api/v1/bookings/{id}/cancel");
+        when(toolGateway.listTools()).thenReturn(List.of(withInternals));
         when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(new UserPrincipal(1L, "ADMIN", Set.of("*"))));
 
         String body = mockMvc.perform(get("/api/v1/tools")
@@ -74,8 +75,9 @@ class ToolCatalogControllerTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 
-        // 转发用的服务凭证属于工具层内部，绝不能顺着"给前端看的工具清单"漏出去
-        assertThat(body).doesNotContain("super-secret-service-key").doesNotContain("X-Service-Key");
+        // 给前端看的工具清单只出 name/description/requiredPermission，来源、地址与鉴权信息都不出边界
+        assertThat(body).doesNotContain("sourceKey").doesNotContain("urlTemplate")
+                .doesNotContain("httpMethod").doesNotContain("X-Service-Key");
     }
 
     private ToolDefinition tool(String name, String description) {

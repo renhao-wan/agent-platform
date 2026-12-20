@@ -96,7 +96,7 @@
   - `TINYINT` 布尔标记（`enabled` / `present` / `require_confirm` / `status` / `builtin` / `seeded`）：实体里都是 `Integer`（`ToolDefinition.java:48-60`、`AppUser.java:33`），**用 `SMALLINT` 保持 Java 不变**；若改用 `BOOLEAN` 必须同步把实体与读取处改成 `Boolean`，二选一不可只改 DDL。
   - `input_schema JSON`：实体里是 `String`（`ToolDefinition.java:46`），PG 的 `json` 列对 varchar 参数会报类型不匹配 → **改 `TEXT`**（代码本来当字符串用），不要照搬 JSON 列。
   - `ENGINE / CHARSET / COMMENT / UNIQUE KEY / INDEX` 内联写法全部改 PG 语法。
-- 最终列核对（以当前 `schema.sql` 的最终形态为准）：`tool_definition`（含 source_key、contract_hash、present、enabled、contract_required_permission、contract_require_confirm、required_permission、require_confirm、permission_overridden、confirm_overridden、auth_header_name/value）、`tool_source`、`chat_session`（user_id）、`chat_message`（tool_arguments）、`checkpoint`、`llm_usage`、`app_user`、`app_role`、`app_role_permission`。
+- 最终列核对（以当前 `schema.sql` 的最终形态为准）：`tool_definition`（含 source_key、contract_hash、present、enabled、contract_required_permission、contract_require_confirm、required_permission、require_confirm、permission_overridden、confirm_overridden；决策 16 已删除 auth_header_name/value）、`tool_source`、`source_connection`、`source_credential`、`user_token`、`user_token_bind_code`（决策 16 新增）、`chat_session`（user_id）、`chat_message`（tool_arguments）、`checkpoint`、`llm_usage`、`app_user`、`app_role`、`app_role_permission`。
 
 ### 1.4 data.sql 与查询适配
 
@@ -292,13 +292,15 @@
 - 平台只按来源配置选策略，不写「哪个系统用什么凭证」这类业务判断（不变量 4）；
 - 阶段 0.1 问清真实后台的鉴权方式：静态服务凭证则零改动；OAuth2 / SSO 则按策略补一层。
 
-> **状态（2026-12-20）**：已抽 `gateway/forward/auth`（`AuthStrategy` / `AuthContext` / `AuthResult` / `AuthStrategyRegistry`）并接通来源 `authType`（默认 `static-header`）；转发层只消费策略返回的请求头/查询参数，未知策略与策略异常 fail-closed 包装为 `isError` 文本。
+> **状态（2026-12-20）**：已抽 `gateway/forward/auth`（`AuthStrategy` / `AuthContext` / `AuthResult` / `AuthStrategyRegistry`）并接通来源凭证策略（当前 `none` / `static-header` / `form-login-token` / `per-user-token`）；转发层只消费策略返回的请求头/查询参数，未知策略、缺凭证、凭证无法解密、登录/刷新失败、个人令牌未绑定/失效与策略异常一律 fail-closed，模型侧只看到通用可读错误。连接配置（身份模式、代表用户头名、契约拉取认证、每用户令牌注入/校验配置）与加密凭证已独立成表（决策 16）：工具表不再存鉴权列，来源显式声明身份模式（代表用户头 / 共享服务账号 / 每用户令牌），`CREDENTIAL_ENCRYPTION_KEY` 必填并支持上一把密钥轮换重加密（模型 API Key 与用户令牌同机制加密）。`form-login-token` 令牌只缓存在内存、按来源单飞、凭证变更或来源停用即失效；401 刷新并重发原请求一次由转发器编排，403 不刷新。`per-user-token` 通过飞书 `/bind` 一次性链接在受保护页面绑定个人令牌，401 标记失效、403 不标记，管理员只能查看状态/后台用户名并撤销。
 >
-> 当前仅实现 **`static-header`**（来源配置的静态服务凭证头）。此前针对 `iot-pillot` 尝试的 `login-bearer`（账号密码登录换 Bearer 令牌）、来源级权限/确认兜底与工具白名单等平台侧补丁已全部撤回：共享管理员账号不代表最终用户、来源级兜底与白名单让平台承担了业务语义，偏离原目标。路线上倾向于在业务系统/适配层解决一次性身份通道问题，待确认后再实现具体策略；OAuth2 / Basic / 签名 / query 凭证 / 用户级 token 仍未实现。
+> 此前针对 `iot-pillot` 尝试的 `login-bearer`（账号密码登录换 Bearer 令牌）、来源级权限/确认兜底与工具白名单等平台侧补丁已全部撤回：共享管理员账号不代表最终用户、来源级兜底与白名单让平台承担了业务语义，偏离原目标。真实后台的一次性身份通道按决策 16 分阶段实现：第一、二、三阶段已落 `none` / `static-header` / `form-login-token` / `per-user-token` + 身份模式 + 契约拉取认证 + 内存令牌缓存与 401 刷新重试一次 + 每用户令牌表/一次性绑定页/401 失效与 403 权限不足流转，并补充每用户令牌的可选 OAuth2 授权码授权回调。Basic / 签名 / query 凭证仍未实现。
 >
 > 保留的通用能力：**Swagger 2.0 契约导入**（`in: body` 归一为 body 包装、`schemes + host + basePath` 推导基地址、参数顶层约束保留）与 `AuthStrategy` 扩展点。真实后台 `iot-pillot` 已 fork 调研：Swagger 2.0、无 `operationId`、无权限/确认扩展、单端登录 JWT、无静态服务凭证；其当前 Swagger 缺少部分新路由。
 >
 > **治理模型重构（2026-12-20，决策 15）**：接口事实（契约同步）与治理策略（启用、权限要求、人工确认）分离。契约里的权限/确认声明降级为可选建议默认值；管理员在工具目录配置并优先于契约声明；新导入工具默认禁用；契约同步永不覆盖管理员治理状态。这样改不了源码的存量后台也能使用权限闸门与确认闸门。
+>
+> **连接凭证与出站身份分离（2026-12-20，决策 16 三阶段落地）**：`source_connection` + `source_credential` 独立保存来源连接配置与加密凭证；工具表的鉴权列删除，来源旧凭证由启动迁移加密入新表后删列；身份模式「代表用户头」（映射 + 可配置代表用户头）、「共享服务账号」（不查映射、不发代表用户头）与「每用户令牌」落地；契约拉取认证 `none` / `reuse` / `dedicated` 生效；密钥缺失拒绝启动，旧密文启动时幂等重加密；第二阶段补 `form-login-token` 通用策略（登录换令牌、JSON/表单请求、令牌 JSON 位置与前缀、过期与提前刷新、可选刷新接口）、内存令牌缓存按来源单飞与凭证变更即失效、转发器编排 401 刷新并重发原请求一次（403 不刷新、二次 401/刷新失败 fail-closed、错误文案脱敏）；第三阶段补 `user_token` / `user_token_bind_code`、飞书 `/bind` 一次性绑定链接与受保护绑定页 `/bind-token`、来源页每用户令牌配置、管理端「个人令牌绑定」查看与撤销（不查看原文、不代录）、401 标记失效与 403 权限不足流转、绝不回退连接凭证；并补充 `user_token_oauth_state` 与来源可选 OAuth2 授权码客户端配置，绑定页可跳转业务系统授权并在回调校验一次性 state、换取并校验令牌后保存加密 access/refresh token。
 
 ### C. 管理接口直连体验（暂缓，2026-12-20 记录）
 

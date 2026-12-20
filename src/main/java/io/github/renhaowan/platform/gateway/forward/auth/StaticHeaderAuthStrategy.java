@@ -5,8 +5,8 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 /**
- * 现有默认策略：把来源配置的静态服务凭证写入指定请求头。
- * <p>未配置 headerName 时不附加凭证，保持历史上"来源可不配凭证"的行为。
+ * 静态服务凭证头策略：公开配置 {@code headerName}，敏感配置 {@code headerValue}。
+ * 未正确配置时 fail-closed，不静默匿名发送；需要匿名访问请显式选择 {@link NoneAuthStrategy}。
  */
 @Component
 public class StaticHeaderAuthStrategy implements AuthStrategy {
@@ -22,13 +22,16 @@ public class StaticHeaderAuthStrategy implements AuthStrategy {
 
     @Override
     public AuthResult apply(AuthContext context) {
-        String name = context.config().get(CONFIG_HEADER_NAME);
+        String name = context.publicConfig().get(CONFIG_HEADER_NAME);
         if (name == null || name.isBlank()) {
-            return AuthResult.none();
+            return AuthResult.failure("静态凭证头未配置 headerName");
         }
-        String value = context.config().get(CONFIG_HEADER_VALUE);
+        String value = context.secretConfig().get(CONFIG_HEADER_VALUE);
+        if (value == null) {
+            return AuthResult.failure("静态凭证头未配置 headerValue");
+        }
         Map<String, String> headers = new LinkedHashMap<>();
-        headers.put(name, value == null ? "" : value);
+        headers.put(name.trim(), value);
         return AuthResult.ok(headers);
     }
 }

@@ -67,9 +67,14 @@ platform:
     # 管理员可在运行时用 POST/PUT/DELETE /admin/sources 管理来源，编辑过的来源归管理端所有，
     # 配置不再覆盖它；接口事实永远由契约推导，启用/权限/确认在 /admin/tools 配置。
     #
-    # 可选 auth-type：来源的鉴权策略类型。当前内置 static-header（缺省）：静态服务凭证头，
-    # 沿用上面的 service-key-name / service-key-value；其他策略等真实后台确认后再按需实现，
-    # 扩展点见 gateway/forward/auth。
+    # 来源连接与凭证种子（决策 16）：
+    #   - identity-mode：出站用户身份模式，默认 delegation-header（代表用户头）；可选 shared-service-account（共享服务账号，不查映射、不发代表用户头）。
+    #     每用户令牌模式（per-user-token）需要校验地址等额外配置，请在管理后台登记，不支持在这里配置种子。
+    #   - on-behalf-header-name：代表用户头名，默认 X-On-Behalf-Of-User。
+    #   - auth-type / service-key-name / service-key-value：调用业务系统的连接凭证（缺省 static-header 静态凭证头；auth-type=none 或头名为空视为显式匿名）。
+    #   - contract-fetch-mode：契约拉取认证，none（默认，匿名）| reuse（复用调用凭证）| dedicated（下方 contract-fetch-* 独立凭证）。
+    # 以上字段启动时落库到 source_connection / source_credential，敏感值加密存储；配置里的明文仅用于本地演示，生产凭证请在管理后台录入。
+    # 凭证加密密钥 CREDENTIAL_ENCRYPTION_KEY（32 字节 Base64）始终必填，缺失拒绝启动。
     #
     # GATEWAY_BACKEND_HOST 是唯一的拓扑开关：平台跑在容器里时由 docker-compose 覆盖成
     # host.docker.internal。两个仓库各自一份 compose、各占一个 docker 网络，容器解析不到
@@ -114,6 +119,11 @@ platform:
     inbound-queue-capacity: 64
     # 同用户入站消息限流（条/秒）：飞书同用户发消息 5 QPS
     inbound-max-messages-per-second-per-user: 5
+  # 每用户令牌（决策 16 第三阶段）：飞书 /bind 指令生成一次性绑定链接，用户打开页面自行粘贴个人令牌。
+  # bind-page-base-url 是用户浏览器可访问的平台入口根地址（生产填域名，本地默认 http://localhost）。
+  user-token:
+    bind-page-base-url: ${PLATFORM_PUBLIC_BASE_URL:http://localhost}
+    bind-code-ttl-seconds: ${USER_TOKEN_BIND_CODE_TTL_SECONDS:600}
   agent:
     gateway-id: ${AGENT_GATEWAY_ID:gw1}
     max-steps: 8

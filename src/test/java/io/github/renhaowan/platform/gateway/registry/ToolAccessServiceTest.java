@@ -3,11 +3,14 @@ package io.github.renhaowan.platform.gateway.registry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.forward.GenericHttpForwarder;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
@@ -35,8 +38,23 @@ class ToolAccessServiceTest {
     @Mock
     private UserMappingService userMappingService;
 
+    @Mock
+    private SourceConnectionService connectionService;
+
     private ToolAccessService service() {
-        return new ToolAccessService(registryService, forwarder, userMappingService);
+        return new ToolAccessService(registryService, forwarder, userMappingService, connectionService);
+    }
+
+    private void givenConnection(String sourceKey, String identityMode) {
+        SourceConnection connection = new SourceConnection();
+        connection.setSourceKey(sourceKey);
+        connection.setIdentityMode(identityMode);
+        connection.setOnBehalfHeaderName(SourceConnectionService.DEFAULT_ON_BEHALF_HEADER);
+        when(connectionService.findConnection(sourceKey)).thenReturn(Optional.of(connection));
+    }
+
+    private void givenDelegation() {
+        givenConnection(SOURCE, SourceConnectionService.IDENTITY_DELEGATION_HEADER);
     }
 
     private ToolDefinition tool(String name, String requiredPermission) {
@@ -61,7 +79,7 @@ class ToolAccessServiceTest {
     }
 
     private void givenForwardSuccess(String body) {
-        when(forwarder.forward(any(ToolDefinition.class), any(), any()))
+        when(forwarder.forward(any(ToolDefinition.class), any(), any(), any()))
                 .thenReturn(new GenericHttpForwarder.ForwardResult(true, 200, body, null));
     }
 
@@ -95,8 +113,9 @@ class ToolAccessServiceTest {
 
         assertThat(service().invoke(GATEWAY, user(9L, "booking:cancel"), "cancel_booking", "{}").text())
                 .contains("权限不足").contains("iot:admin");
-        verify(forwarder, never()).forward(any(), any(), any());
+        verify(forwarder, never()).forward(any(), any(), any(), any());
 
+        givenDelegation();
         givenMapping(9L, "emp-9");
         givenForwardSuccess("{}");
         assertThat(service().invoke(GATEWAY, user(9L, "iot:admin"), "cancel_booking", "{}").isError()).isFalse();
@@ -108,6 +127,7 @@ class ToolAccessServiceTest {
         tool.setPermissionOverridden(1);
         tool.setRequiredPermission(null);
         when(registryService.find(GATEWAY, "cancel_booking")).thenReturn(Optional.of(tool));
+        givenDelegation();
         givenMapping(9L, "emp-9");
         givenForwardSuccess("{}");
 
@@ -126,7 +146,7 @@ class ToolAccessServiceTest {
 
         assertThat(result.isError()).isTrue();
         assertThat(result.text()).contains("权限不足").contains("booking:cancel");
-        verify(forwarder, never()).forward(any(), any(), any());
+        verify(forwarder, never()).forward(any(), any(), any(), any());
         verify(userMappingService, never()).findExternalUserId(any(), any());
     }
 
@@ -134,6 +154,7 @@ class ToolAccessServiceTest {
     void matchingPermissionIsForwarded() {
         when(registryService.find(GATEWAY, "cancel_booking"))
                 .thenReturn(Optional.of(tool("cancel_booking", "booking:cancel")));
+        givenDelegation();
         givenMapping(9L, "emp-9");
         givenForwardSuccess("{\"status\":\"CANCELLED\"}");
 
@@ -142,13 +163,14 @@ class ToolAccessServiceTest {
 
         assertThat(result.isError()).isFalse();
         assertThat(result.text()).contains("CANCELLED");
-        verify(forwarder).forward(any(), any(), eq("emp-9"));
+        verify(forwarder).forward(any(), any(), eq("emp-9"), eq(9L));
     }
 
     @Test
     void wildcardPermissionCoversEveryRequiredPermission() {
         when(registryService.find(GATEWAY, "cancel_booking"))
                 .thenReturn(Optional.of(tool("cancel_booking", "booking:cancel")));
+        givenDelegation();
         givenMapping(9L, "emp-9");
         givenForwardSuccess("{}");
 
@@ -159,6 +181,7 @@ class ToolAccessServiceTest {
     void publicToolIsForwardedWithoutPermission() {
         when(registryService.find(GATEWAY, "search_rooms"))
                 .thenReturn(Optional.of(tool("search_rooms", null)));
+        givenDelegation();
         givenMapping(9L, "emp-9");
         givenForwardSuccess("{\"rooms\":3}");
 
@@ -169,19 +192,21 @@ class ToolAccessServiceTest {
     void mappedExternalUserIdTravelsWithTheCallSoBackendCanOwnDataPerUser() {
         when(registryService.find(GATEWAY, "list_bookings"))
                 .thenReturn(Optional.of(tool("list_bookings", null)));
+        givenDelegation();
         givenMapping(42L, "ST-0042");
         givenForwardSuccess("[]");
 
         service().invoke(GATEWAY, user(42L), "list_bookings", "{}");
 
         // 身份必须是出站映射得到的业务系统用户号，而不是平台 uid（同 id 只是旧假设）
-        verify(forwarder).forward(any(ToolDefinition.class), any(), eq("ST-0042"));
+        verify(forwarder).forward(any(ToolDefinition.class), any(), eq("ST-0042"), eq(42L));
     }
 
     @Test
     void unmappedUserIsRejectedFailClosedWithoutForwarding() {
         when(registryService.find(GATEWAY, "list_bookings"))
                 .thenReturn(Optional.of(tool("list_bookings", null)));
+        givenDelegation();
         when(userMappingService.findExternalUserId(SOURCE, 42L)).thenReturn(Optional.empty());
 
         ToolAccessService.ToolCallResult result =
@@ -189,7 +214,7 @@ class ToolAccessServiceTest {
 
         assertThat(result.isError()).isTrue();
         assertThat(result.text()).contains("账号映射").contains("联系管理员");
-        verify(forwarder, never()).forward(any(), any(), any());
+        verify(forwarder, never()).forward(any(), any(), any(), any());
     }
 
     @Test
@@ -197,11 +222,58 @@ class ToolAccessServiceTest {
         ToolDefinition expenseTool = tool("list_expenses", null);
         expenseTool.setSourceKey("expense");
         when(registryService.find(GATEWAY, "list_expenses")).thenReturn(Optional.of(expenseTool));
+        givenConnection("expense", SourceConnectionService.IDENTITY_DELEGATION_HEADER);
         when(userMappingService.findExternalUserId("expense", 9L)).thenReturn(Optional.of("9001"));
         givenForwardSuccess("{}");
 
         assertThat(service().invoke(GATEWAY, user(9L), "list_expenses", "{}").isError()).isFalse();
-        verify(forwarder).forward(eq(expenseTool), any(), eq("9001"));
+        verify(forwarder).forward(eq(expenseTool), any(), eq("9001"), eq(9L));
+    }
+
+    // ---------- 身份模式：共享服务账号不查映射、不附代表用户头 ----------
+
+    @Test
+    void sharedServiceAccountSkipsMappingAndDoesNotSendOnBehalfOfHeader() {
+        when(registryService.find(GATEWAY, "list_bookings"))
+                .thenReturn(Optional.of(tool("list_bookings", null)));
+        givenConnection(SOURCE, SourceConnectionService.IDENTITY_SHARED_SERVICE_ACCOUNT);
+        givenForwardSuccess("[]");
+
+        ToolAccessService.ToolCallResult result =
+                service().invoke(GATEWAY, user(42L), "list_bookings", "{}");
+
+        assertThat(result.isError()).isFalse();
+        verify(userMappingService, never()).findExternalUserId(any(), any());
+        verify(forwarder).forward(any(ToolDefinition.class), any(), isNull(), eq(42L));
+    }
+
+    @Test
+    void perUserTokenModeForwardsWithoutMappingAndPassesPlatformUserId() {
+        ToolDefinition tool = tool("list_bookings", null);
+        when(registryService.find(GATEWAY, "list_bookings")).thenReturn(Optional.of(tool));
+        givenConnection(SOURCE, SourceConnectionService.IDENTITY_PER_USER_TOKEN);
+        givenForwardSuccess("[]");
+
+        ToolAccessService.ToolCallResult result =
+                service().invoke(GATEWAY, user(42L), "list_bookings", "{}");
+
+        assertThat(result.isError()).isFalse();
+        verify(userMappingService, never()).findExternalUserId(any(), any());
+        verify(forwarder).forward(eq(tool), any(), isNull(), eq(42L));
+    }
+
+    @Test
+    void missingConnectionConfigurationFailsClosed() {
+        when(registryService.find(GATEWAY, "list_bookings"))
+                .thenReturn(Optional.of(tool("list_bookings", null)));
+        when(connectionService.findConnection(SOURCE)).thenReturn(Optional.empty());
+
+        ToolAccessService.ToolCallResult result =
+                service().invoke(GATEWAY, user(42L), "list_bookings", "{}");
+
+        assertThat(result.isError()).isTrue();
+        assertThat(result.text()).contains("连接信息").contains("联系管理员");
+        verify(forwarder, never()).forward(any(), any(), any(), any());
     }
 
     // ---------- 弹确认前的只读预判（不能替代闸门 2） ----------
@@ -215,7 +287,7 @@ class ToolAccessServiceTest {
 
         assertThat(denial).isPresent();
         assertThat(denial.get()).contains("权限不足").contains("booking:cancel");
-        verify(forwarder, never()).forward(any(), any(), any());
+        verify(forwarder, never()).forward(any(), any(), any(), any());
     }
 
     @Test
@@ -241,15 +313,16 @@ class ToolAccessServiceTest {
 
         assertThat(result.isError()).isTrue();
         assertThat(result.text()).contains("unknown tool");
-        verify(forwarder, never()).forward(any(), any(), any());
+        verify(forwarder, never()).forward(any(), any(), any(), any());
     }
 
     @Test
     void backendFailureIsCarriedBackAsErrorText() {
         when(registryService.find(GATEWAY, "create_booking"))
                 .thenReturn(Optional.of(tool("create_booking", null)));
+        givenDelegation();
         givenMapping(9L, "emp-9");
-        when(forwarder.forward(any(ToolDefinition.class), any(), any()))
+        when(forwarder.forward(any(ToolDefinition.class), any(), any(), any()))
                 .thenReturn(new GenericHttpForwarder.ForwardResult(
                         false, 500, "", "backend responded 500"));
 
@@ -270,13 +343,14 @@ class ToolAccessServiceTest {
 
         assertThat(result.isError()).isTrue();
         assertThat(result.text()).contains("JSON");
-        verify(forwarder, never()).forward(any(), any(), any());
+        verify(forwarder, never()).forward(any(), any(), any(), any());
     }
 
     @Test
     void blankArgumentsAreTreatedAsNoArguments() {
         when(registryService.find(GATEWAY, "list_rooms"))
                 .thenReturn(Optional.of(tool("list_rooms", null)));
+        givenDelegation();
         givenMapping(9L, "emp-9");
         givenForwardSuccess("[]");
 

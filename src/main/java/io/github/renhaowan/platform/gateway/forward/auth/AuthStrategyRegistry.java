@@ -3,14 +3,16 @@ package io.github.renhaowan.platform.gateway.forward.auth;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * 鉴权策略注册表：按来源配置的鉴权类型选择策略并执行。
+ * 鉴权策略注册表：按来源连接凭证的策略类型选择策略并执行。
  * <p>
  * 未知类型与策略执行异常一律 fail-closed，返回失败结果而不是静默放行；
  * 重复策略类型在启动装配时直接失败，避免配置指向不确定的实现。
  */
+@Slf4j
 @Component
 public class AuthStrategyRegistry {
 
@@ -37,7 +39,7 @@ public class AuthStrategyRegistry {
     }
 
     public AuthResult authenticate(AuthContext context) {
-        String type = AuthStrategy.normalizeType(context == null ? null : context.authType());
+        String type = AuthStrategy.normalizeType(context == null ? null : context.strategyType());
         AuthStrategy strategy = strategies.get(type);
         if (strategy == null) {
             return AuthResult.failure("未注册的鉴权策略：" + type);
@@ -46,8 +48,31 @@ public class AuthStrategyRegistry {
             AuthResult result = strategy.apply(context);
             return result == null ? AuthResult.failure("鉴权策略返回空结果：" + type) : result;
         } catch (RuntimeException e) {
-            String detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            return AuthResult.failure("鉴权策略执行失败（" + type + "）：" + detail);
+            // 异常详情只进平台日志（仅类名，避免把敏感值带出），对外只给通用失败
+            log.warn("鉴权策略 {} 执行异常：{}", type, e.getClass().getSimpleName());
+            return AuthResult.failure("鉴权策略执行失败（" + type + "）");
+        }
+    }
+
+    public boolean supportsRefresh(AuthContext context) {
+        String type = AuthStrategy.normalizeType(context == null ? null : context.strategyType());
+        AuthStrategy strategy = strategies.get(type);
+        return strategy != null && strategy.supportsRefresh();
+    }
+
+    /** 收到 401 后调用策略刷新；未知策略或异常一律 fail-closed。 */
+    public AuthResult refresh(AuthContext context, AuthResult previousAuth) {
+        String type = AuthStrategy.normalizeType(context == null ? null : context.strategyType());
+        AuthStrategy strategy = strategies.get(type);
+        if (strategy == null) {
+            return AuthResult.failure("未注册的鉴权策略：" + type);
+        }
+        try {
+            AuthResult result = strategy.refresh(context, previousAuth);
+            return result == null ? AuthResult.failure("鉴权策略返回空结果：" + type) : result;
+        } catch (RuntimeException e) {
+            log.warn("鉴权策略 {} 刷新异常：{}", type, e.getClass().getSimpleName());
+            return AuthResult.failure("鉴权策略刷新失败（" + type + "）");
         }
     }
 }

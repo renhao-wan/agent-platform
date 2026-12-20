@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 换个业务系统接入，示例就成了错的。改为运行时按工具生成：接什么系统，示例就是什么。
  * <p>
  * 只出 {@code name} / {@code description} / {@code requiredPermission}：
- * {@code auth_header_value} 是转发用的服务凭证，不出这个边界。
+ * 凭证与来源连接配置属于转发层内部，不出这个边界。
  */
 @RestController
 @RequiredArgsConstructor

@@ -2,7 +2,7 @@
 
 基于 Java / Spring Boot 3 的 AI 助手平台。后台服务提供一份 OpenAPI 文档，接口即可注册为大模型工具；Agent 运行时在越权拦截、敏感确认和上下文裁剪的约束下调用这些工具完成业务操作，推理过程通过 SSE 实时推送。
 
-当前形态是自带管理后台与飞书机器人门面的单企业入口：管理后台（Vue 3 + Element Plus）只服务管理员、运维与对话调试，终端用户侧走飞书机器人；业务系统不做 AI 改造，面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。当前覆盖静态服务凭证出站鉴权（`AuthStrategy` 扩展点）与 OpenAPI 3 / Swagger 2.0 契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
+当前形态是自带管理后台与飞书机器人门面的单企业入口：管理后台（Vue 3 + Element Plus）只服务管理员、运维与对话调试，终端用户侧走飞书机器人；业务系统不做 AI 改造，面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。连接凭证与出站身份已分离（决策 16）：凭证加密存储（`CREDENTIAL_ENCRYPTION_KEY` 必填、支持密钥轮换），来源显式声明身份模式（代表用户头 / 共享服务账号 / 每用户令牌），出站策略支持 `none` / `static-header` / `form-login-token`（登录换令牌、内存缓存、401 刷新重试一次）与 `per-user-token`（飞书 `/bind` 一次性链接绑定个人令牌或可选 OAuth2 授权码绑定、401 失效/403 权限不足、不回退连接凭证），支持 OpenAPI 3 / Swagger 2.0 契约导入；其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
 
 管理后台工程在独立仓库 `agent-platform-admin-ui`（Vue 3 + Vite + Element Plus），镜像只托管静态页面；入口网关（TLS、Basic Auth、`/api/`、`/admin/` 反代、`/api/v1/chat` SSE 不缓冲）与 compose/监控/证书目录约定在独立部署仓库 `agent-platform-deploy`。本仓库只包含后端源码、测试与平台镜像构建，不托管静态页面，也不保存部署编排与服务器密钥，见 [决策 14](docs/decisions/14-管理后台与入口.md)。
 
@@ -36,7 +36,7 @@
 3. **ReAct 显式循环**：按规划、执行、反思逐步推进，SSE 分阶段推送 plan / tool_call / tool_result / confirm_request / answer 事件。
 4. **上下文工程**：上下文超出窗口时按滑动窗口与工具轨迹摘要混合裁剪，Token 用量全链路记录。
 5. **轻量 RBAC 与三道权限闸门**：JWT 只带身份（uid + 调用方 cid），角色与权限在每次请求时回库加载，停用或降权在下一个请求生效；管理端提供角色-权限矩阵与工具治理（启用 / 权限要求 / 人工确认，管理员设置优先于契约声明）。三道闸门分别是清单组装、执行点鉴权和敏感操作人工确认。清单组装把能力与生效权限要求一并下发给模型，不按权限裁剪，否则模型会把权限问题答成能力问题；执行点鉴权是真正的安全边界；敏感操作需要人工二次确认。校验依据是代码里的用户权限集合，与模型输出无关。
-6. **中间件三前提**：出站映射 `user_mapping` 按来源把平台用户映射为业务系统用户号（无映射 fail-closed，不再依赖"同 id"假设）；`api_client` + JWT 调用方标识 `cid` 让会话与用量可按调用方隔离；`user_identity` + `/api/v1/auth/exchange` 支持受信任的外部身份换取平台 JWT（`IdentityProvider` 扩展点已实现 local / feishu）。管理接口 `/admin/mappings`、`/admin/clients`、`/admin/identities`，见 [决策 11](docs/decisions/11-调用方隔离与身份联邦.md)。
+6. **中间件三前提与出站身份**：出站映射 `user_mapping` 按来源把平台用户映射为业务系统用户号，仅「代表用户头」身份模式使用（无映射 fail-closed，不再依赖"同 id"假设）；「共享服务账号」来源不查映射、不附代表用户头；「每用户令牌」来源用用户自行绑定的个人令牌替代连接凭证，用户在飞书发送 `/bind` 获取限时一次性链接并在受保护页面粘贴令牌，管理员只能查看状态/后台用户名并撤销；调用返回 401 标记失效并提示重新绑定、403 不标记失效，未绑定/失效绝不回退连接凭证。`api_client` + JWT 调用方标识 `cid` 让会话与用量可按调用方隔离；`user_identity` + `/api/v1/auth/exchange` 支持受信任的外部身份换取平台 JWT（`IdentityProvider` 扩展点已实现 local / feishu）。连接凭证按来源加密存储，密钥轮换幂等重加密；`form-login-token` 动态令牌只在内存按来源缓存并单飞、收到 401 刷新后重发原请求一次（403 不刷新、刷新失败 fail-closed），凭证更新或来源停用即失效。管理接口 `/admin/mappings`、`/admin/clients`、`/admin/identities`、`/admin/user-tokens`，见 [决策 11](docs/decisions/11-调用方隔离与身份联邦.md) 与 [决策 16](docs/decisions/16-连接凭证与出站身份.md)。
 7. **可观测性**：每个请求生成 traceId 写入 MDC/日志、SSE 事件、`chat_message` 与出站请求头 `X-Trace-Id`，一个编号串起对话与排障；Prometheus 抓取 `8081/actuator/prometheus` 的业务指标，Alertmanager 规则经独立转发器推送到飞书机器人；Promtail → Loki 采集容器日志，Grafana 预置指标 + 日志看板。监控组件放在 compose 的 `monitoring` profile，端口只绑本机回环，见 [OBSERVABILITY.md](docs/architecture/OBSERVABILITY.md) 与 [决策 12](docs/decisions/12-可观测性落地.md)。
 8. **飞书机器人门面**：与主应用同进程的 `feishu/` 分包，经官方 SDK 长连接订阅 `im.message.receive_v1` 与 `card.action.trigger`；入站事件按 `event_id`/`message_id` 幂等去重，按 `user_identity(provider=feishu)` 找平台用户、以 `client=feishu` 复用同一个 `AgentRunner` 与三道闸门；正文用 CardKit JSON 2.0 流式卡片（500ms 合并刷新、sequence 严格递增、结束后强制同步并关闭流式），敏感操作发独立确认卡片并在 3 秒内校验发起人 `open_id` 后恢复 `ConfirmManager`。未配置 `FEISHU_APP_ID`/`FEISHU_APP_SECRET` 时门面不装配，见 [决策 13](docs/decisions/13-飞书门面.md)。
 
@@ -52,15 +52,17 @@ cd ../agent-platform-admin-ui && docker build -t agent-platform-admin-ui:local .
 # 2. 在部署仓库配置 .env（.env 已 gitignore，照 .env.example 复制一份）
 cd ../agent-platform-deploy && cp .env.example .env
 #    编辑 .env，填入 JWT_SECRET（至少 32 字节）：openssl rand -base64 48
+#    CREDENTIAL_ENCRYPTION_KEY（32 字节 Base64）必填：openssl rand -base64 32；加密业务系统连接凭证与模型 API Key
 #    对话模型（地址/模型/API Key）在启动后到管理后台「模型配置」填写，存数据库即时生效
 #    需要飞书机器人门面/身份交换时填 FEISHU_APP_ID / FEISHU_APP_SECRET；留空则飞书门面不装配
+#    每用户令牌绑定链接的根地址可选填 PLATFORM_PUBLIC_BASE_URL（生产填用户可达域名，默认 http://localhost）
 #    GRAFANA_ADMIN_PASSWORD 必填（compose 会校验全部服务，即使暂不启用监控）：用作 Grafana 管理员 admin 的密码
 
 # 3. 起 PostgreSQL(5433，业务库 agent_platform) + agent-platform(8000，仅回环)
 #    + admin-ui(静态页面，仅内网) + gateway(nginx 80/443，唯一公网入口)
 docker compose up -d
 
-# 4. 浏览器打开 http://localhost/ 登录管理后台（对话调试 + 用户/RBAC/映射/身份/调用方/来源/工具/模型配置）
+# 4. 浏览器打开 http://localhost/ 登录管理后台（对话调试 + 用户/RBAC/映射/身份/个人令牌绑定/调用方/来源/工具/模型配置）
 # 4.1 可选：前端本地开发在独立前端仓库 agent-platform-admin-ui 中执行 npm run dev（Vite 代理 /api、/admin 到 8000）
 
 # 5. 可选：同时起可观测性组件（Prometheus / Alertmanager / 飞书转发器 / Loki / Promtail / Grafana）
@@ -122,7 +124,7 @@ Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-P
 ## 测试
 
 ```bash
-mvn test    # 373 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、工具治理策略（新工具默认禁用、管理员覆盖与契约建议、同步不覆盖治理状态）、RBAC（身份加载 / 权限映射 / /admin URI 判定 / 用户管理自锁与最后管理员保护）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数、飞书门面（事件去重与限流 / 会话映射 / 消息接入 / 流式卡片节流与 sequence / 确认卡片回调 / SDK endpoint 与请求体）
+mvn test    # 527 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、凭证加密与轮换重加密（含用户令牌/刷新令牌）、来源连接与身份模式（代表用户头 / 共享服务账号 / 每用户令牌）、契约拉取认证（none / reuse / dedicated）、表单登录换令牌策略（登录缓存 / 刷新接口 / 并发单飞 / 事件失效 / 失败 fail-closed）、401 刷新重试一次与 403 不刷新、每用户令牌（绑定校验 / 一次性绑定码摘要与过期 / 令牌加密与失效 / 401 标记失效 / 403 不标记 / 不回退连接凭证 / 管理端不可见令牌 / 飞书 /bind 指令 / OAuth2 授权码回调与一次性 state / 令牌端点表单与脱敏失败）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、工具治理策略（新工具默认禁用、管理员覆盖与契约建议、同步不覆盖治理状态）、RBAC（身份加载 / 权限映射 / /admin URI 判定 / 用户管理自锁与最后管理员保护）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数、飞书门面（事件去重与限流 / 会话映射 / 消息接入 / 流式卡片节流与 sequence / 确认卡片回调 / SDK endpoint 与请求体）
 
 cd ../agent-platform-admin-ui && npm ci && npm run build    # 管理后台生产构建（独立前端仓库，仅验证编译与打包）
 ```

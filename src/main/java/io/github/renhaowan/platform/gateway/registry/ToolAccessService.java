@@ -3,6 +3,8 @@ package io.github.renhaowan.platform.gateway.registry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.forward.GenericHttpForwarder;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
@@ -34,6 +36,7 @@ public class ToolAccessService {
     private final ToolRegistryService registryService;
     private final GenericHttpForwarder forwarder;
     private final UserMappingService userMappingService;
+    private final SourceConnectionService connectionService;
 
     /** 闸门 1：下发该网关全部启用工具。权限要求不在此处裁剪，改由工具描述向模型披露。 */
     public List<ToolDefinition> listForModel(String gatewayId) {
@@ -94,17 +97,39 @@ public class ToolAccessService {
         }
 
         String sourceKey = tool.get().getSourceKey();
-        if (user == null || sourceKey == null || sourceKey.isBlank()) {
+        if (sourceKey == null || sourceKey.isBlank()) {
             return new ToolCallResult(true, "未配置该业务系统账号映射，请联系管理员");
         }
-        Optional<String> externalUserId = userMappingService.findExternalUserId(sourceKey, user.uid());
-        if (externalUserId.isEmpty() || externalUserId.get().isBlank()) {
-            return new ToolCallResult(true,
-                    "未配置业务系统「" + sourceKey + "」的账号映射，请联系管理员");
+        Optional<SourceConnection> connection = connectionService.findConnection(sourceKey);
+        if (connection.isEmpty()) {
+            return new ToolCallResult(true, "系统 " + sourceKey + " 未配置连接信息，请联系管理员");
+        }
+        String identityMode = connection.get().getIdentityMode();
+        String onBehalfOfUserId = null;
+        if (SourceConnectionService.IDENTITY_DELEGATION_HEADER.equals(identityMode)) {
+            if (user == null) {
+                return new ToolCallResult(true,
+                        "未配置业务系统「" + sourceKey + "」的账号映射，请联系管理员");
+            }
+            Optional<String> externalUserId = userMappingService.findExternalUserId(sourceKey, user.uid());
+            if (externalUserId.isEmpty() || externalUserId.get().isBlank()) {
+                return new ToolCallResult(true,
+                        "未配置业务系统「" + sourceKey + "」的账号映射，请联系管理员");
+            }
+            onBehalfOfUserId = externalUserId.get();
+        } else if (SourceConnectionService.IDENTITY_SHARED_SERVICE_ACCOUNT.equals(identityMode)) {
+            // 共享服务账号：后台只有单一身份，不查映射也不附代表用户头；平台侧授权与审计仍按平台用户
+            onBehalfOfUserId = null;
+        } else if (SourceConnectionService.IDENTITY_PER_USER_TOKEN.equals(identityMode)) {
+            // 每用户令牌：不查映射、不附代表用户头；转发器按当前平台用户取个人令牌（缺失/失效 fail-closed）
+            onBehalfOfUserId = null;
+        } else {
+            return new ToolCallResult(true, "系统 " + sourceKey + " 的身份模式未配置，请联系管理员");
         }
 
+        Long userId = user == null ? null : user.uid();
         GenericHttpForwarder.ForwardResult result =
-                forwarder.forward(tool.get(), arguments, externalUserId.get());
+                forwarder.forward(tool.get(), arguments, onBehalfOfUserId, userId);
         if (result.success()) {
             return new ToolCallResult(false, result.body());
         }
