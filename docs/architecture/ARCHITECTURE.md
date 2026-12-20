@@ -181,7 +181,7 @@ AI（提议者）："我想调 admin_delete_user"
 - 闸门 3：`ConfirmManager` 挂起 + `POST /api/v1/confirm` 恢复（同意、拒绝、超时三态均已实测）。挂起状态与同会话串行化（`SessionLockRegistry`）都是单实例内存实现：多实例部署时确认可能落到 A、批准落到 B，只能等超时；需要多实例时换成共享存储加幂等键。
 - 权限要求从哪来：契约里的 `x-required-permission` / `x-require-confirm` 作为可选建议默认值；管理员可在工具目录用治理策略显式设置（可覆盖契约、也可恢复跟随契约）。生效规则是管理员设置优先，否则取契约声明；新导入工具默认不启用。平台不猜测接口语义——契约没写、管理员也没配时就是未声明，但平台不会自行推断业务含义。
 - 角色权限从哪来：`app_role_permission`，管理端 `GET/PUT /admin/rbac/**` 维护；登录响应与每次鉴权都按当前映射解析。
-- 业务调用身份（决策 16）：来源连接配置存 `source_connection`（身份模式、代表用户头名、契约拉取认证），连接凭证与契约拉取凭证存 `source_credential`（按来源 + 用途唯一，敏感值 AES-256-GCM 加密，密钥 `CREDENTIAL_ENCRYPTION_KEY` 必填；模型 API Key 同机制加密）。工具定义只保留归属来源，不再存鉴权字段。调用时按来源身份模式准备出站身份：
+- 业务调用身份（来源连接、凭证与出站身份，详见 [连接凭证与出站身份](CREDENTIALS-AND-IDENTITY.md)）：来源连接配置存 `source_connection`（身份模式、代表用户头名、契约拉取认证），连接凭证与契约拉取凭证存 `source_credential`（按来源 + 用途唯一，敏感值 AES-256-GCM 加密，密钥 `CREDENTIAL_ENCRYPTION_KEY` 必填；模型 API Key 同机制加密）。工具定义只保留归属来源，不再存鉴权字段。调用时按来源身份模式准备出站身份：
   - `delegation-header`（代表用户头）：按来源查 `user_mapping` 得业务系统用户号填入可配置的代表用户头（默认 `X-On-Behalf-Of-User`），缺映射 fail-closed；
   - `shared-service-account`（共享服务账号）：不查映射、不附代表用户头，业务后台只认连接凭证自带的共享身份，管理端标注"该后台不区分用户"；
   - `per-user-token`（每用户令牌）：不查映射、不附代表用户头；按来源 + 当前平台用户取 `user_token` 中有效令牌，未绑定返回「你还没有绑定系统 X 的个人令牌，请先在飞书发送 /bind X 获取绑定链接」，已失效返回「你的 X 个人令牌已失效，请重新绑定」，绝不回退连接凭证或共享账号。用户在飞书私聊发送 `/bind`（或 `/bind 来源标识`）获得限时一次性链接，在受保护页面 `/bind-token` 粘贴个人令牌，或在来源配置了 OAuth 客户端时点击授权跳转业务系统完成 OAuth2 授权码绑定（一次性 state 防重放，回调换取并校验令牌后加密保存 access/refresh token，失败安全跳回绑定页）；平台按来源配置的校验地址 GET 校验并读取后台用户名，加密存储。管理员在「个人令牌绑定」页只能查看状态/后台用户名和撤销，不能查看原文或代录。调用返回 401 标记令牌失效并清空密文，403 不标记失效、按权限不足返回。
@@ -247,7 +247,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 | 可观测性落地（决策 12） | traceId 走 MDC 不引入 OTel；指标沿用 Micrometer 并开启直方图桶；告警转发器独立于平台进程；Loki + Promtail 保留 7 天；监控组件走 `monitoring` profile 且只绑回环，见 [OBSERVABILITY.md](OBSERVABILITY.md) |
 | 飞书门面（决策 13） | 同进程 `feishu/` + 官方 `oapi-sdk-java` 长连接；抽 `AgentEventListener` + `ChatTurnService` 让管理后台对话调试与飞书复用同一套循环；事件幂等去重 + 私聊会话映射；CardKit 节流合并 + sequence 严格递增 + 独立确认卡片（3 秒内内存应答、校验发起人），见 [决策 13](../decisions/13-飞书门面.md) |
 | 管理后台与 nginx 入口（决策 14） | 只保留管理后台（管理员/运维/对话调试），用户侧走飞书；前端独立仓库 `agent-platform-admin-ui`（Vue 3 + Element Plus，静态镜像），部署编排与入口网关在独立部署仓库 `agent-platform-deploy`（nginx 网关管 TLS/Basic Auth、反代 `/api/`、`/admin/` 与 SSE 不缓冲）；删除 Caddy 与后端静态页，补齐 `/admin/users`，见 [决策 14](../decisions/14-管理后台与入口.md) |
-| 连接凭证与出站身份分离（决策 16） | 凭证独立成表加密存储（密钥必填、支持轮换多密钥重加密，覆盖来源凭证/模型 API Key/用户令牌），工具定义不再存鉴权字段；来源显式声明身份模式（代表用户头 / 共享服务账号 / 每用户令牌），代表用户头名可配置；契约拉取认证与调用认证分开（none/reuse/dedicated）；认证策略 `none` / `static-header` / `form-login-token` / `per-user-token`（内存令牌缓存、按来源单飞、401 刷新后重发一次、403 不刷新；每用户令牌一次性绑定链接、可选 OAuth2 授权码绑定、401 失效/403 权限不足）；`none` 显式匿名、缺凭证/解密失败/缺映射/缺令牌/登录刷新失败一律 fail-closed，见 [决策 16](../decisions/16-连接凭证与出站身份.md) |
+| 连接凭证与出站身份分离 | 凭证独立成表加密存储（密钥必填、支持轮换多密钥重加密，覆盖来源凭证/模型 API Key/用户令牌），工具定义不再存鉴权字段；来源显式声明身份模式（代表用户头 / 共享服务账号 / 每用户令牌），代表用户头名可配置；契约拉取认证与调用认证分开（none/reuse/dedicated）；认证策略 `none` / `static-header` / `form-login-token` / `per-user-token`（内存令牌缓存、按来源单飞、401 刷新后重发一次、403 不刷新；每用户令牌一次性绑定链接、可选 OAuth2 授权码绑定、401 失效/403 权限不足）；`none` 显式匿名、缺凭证/解密失败/缺映射/缺令牌/登录刷新失败一律 fail-closed，详见 [连接凭证与出站身份](CREDENTIALS-AND-IDENTITY.md) |
 
 ## 7. 实测数据
 
