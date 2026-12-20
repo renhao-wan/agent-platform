@@ -1,8 +1,14 @@
 name: deploy
 
 # 手动触发（Actions → Run workflow）。启用自动发布时再加 push: branches: [main]。
+# 管理后台在独立仓库 agent-platform-admin-ui 构建推送；这里默认拉 :latest，推荐在输入框填写前端仓库的 commit sha 固定版本。
 on:
   workflow_dispatch:
+    inputs:
+      admin_ui_tag:
+        description: "管理后台镜像 tag（agent-platform-admin-ui 仓库的 commit sha；留空用 latest）"
+        required: false
+        default: "latest"
 
 concurrency:
   group: deploy-production
@@ -19,16 +25,6 @@ jobs:
           java-version: "17"
           cache: maven
       - run: mvn -B test
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: admin-ui/package-lock.json
-      - name: Build admin-ui
-        working-directory: admin-ui
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
 
   build-push:
     needs: test
@@ -54,16 +50,6 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/agent-platform:latest
           cache-from: type=gha,scope=platform
           cache-to: type=gha,mode=max,scope=platform
-      - name: Build and push admin-ui
-        uses: docker/build-push-action@v6
-        with:
-          context: ./admin-ui
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/agent-platform-admin-ui:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/agent-platform-admin-ui:latest
-          cache-from: type=gha,scope=admin-ui
-          cache-to: type=gha,mode=max,scope=admin-ui
 
   deploy:
     needs: build-push
@@ -77,7 +63,7 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
           APP_IMAGE: ghcr.io/${{ github.repository_owner }}/agent-platform:${{ github.sha }}
-          ADMIN_UI_IMAGE: ghcr.io/${{ github.repository_owner }}/agent-platform-admin-ui:${{ github.sha }}
+          ADMIN_UI_IMAGE: ghcr.io/${{ github.repository_owner }}/agent-platform-admin-ui:${{ inputs.admin_ui_tag || 'latest' }}
         run: |
           install -d -m 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
