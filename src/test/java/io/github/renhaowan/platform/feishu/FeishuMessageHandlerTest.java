@@ -83,6 +83,19 @@ class FeishuMessageHandlerTest {
     }
 
     @Test
+    void cardIsFinishedWhenSubmittingTurnFails() {
+        bindStaff();
+        when(conversationService.findOrCreate(2L, "ou_user", "oc_chat")).thenReturn(conversation());
+        when(cardService.openStreamingSession(eq("oc_chat"), eq("ou_user"), anyString())).thenReturn(cardSession);
+        when(chatTurnService.submit(any(), any(), any(), any(), any())).thenThrow(new RuntimeException("boom"));
+
+        handler.handle(event("text", "{\"text\":\"你好\"}"));
+
+        verify(cardSession).finish();
+        assertThat(TraceContext.currentTraceId()).isNull();
+    }
+
+    @Test
     void duplicateEventDoesNotStartSecondConversation() {
         bindStaff();
         when(conversationService.findOrCreate(2L, "ou_user", "oc_chat")).thenReturn(conversation());

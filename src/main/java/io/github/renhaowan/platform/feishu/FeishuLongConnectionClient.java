@@ -119,8 +119,9 @@ public class FeishuLongConnectionClient implements SmartLifecycle {
 
     private void runWsLoop() {
         while (!closed) {
+            com.lark.oapi.ws.Client client = null;
             try {
-                com.lark.oapi.ws.Client client = new com.lark.oapi.ws.Client.Builder(
+                client = new com.lark.oapi.ws.Client.Builder(
                         properties.getAppId(), properties.getAppSecret())
                         .eventHandler(eventDispatcher)
                         .domain(stripTrailingSlash(properties.getOpenBaseUrl()))
@@ -135,6 +136,12 @@ public class FeishuLongConnectionClient implements SmartLifecycle {
             } catch (Exception e) {
                 if (closed) {
                     return;
+                }
+                // 超时/失败后必须关掉本轮客户端：SDK 的 autoReconnect 会让它在后台继续重连，
+                // 网络恢复后会与下一轮新客户端同时在线、重复收事件
+                closeQuietly(client);
+                if (wsClient == client) {
+                    wsClient = null;
                 }
                 log.warn("飞书长连接启动失败，{} ms 后重试：{}", properties.getReconnectDelayMs(), e.getMessage());
                 try {
@@ -152,13 +159,8 @@ public class FeishuLongConnectionClient implements SmartLifecycle {
         closed = true;
         running = false;
         com.lark.oapi.ws.Client client = wsClient;
-        if (client != null) {
-            try {
-                client.close();
-            } catch (Exception e) {
-                log.debug("关闭飞书长连接异常：{}", e.getMessage());
-            }
-        }
+        wsClient = null;
+        closeQuietly(client);
         wsExecutor.shutdownNow();
         inboundExecutor.shutdownNow();
     }
@@ -171,6 +173,17 @@ public class FeishuLongConnectionClient implements SmartLifecycle {
     @Override
     public boolean isAutoStartup() {
         return true;
+    }
+
+    private static void closeQuietly(com.lark.oapi.ws.Client client) {
+        if (client == null) {
+            return;
+        }
+        try {
+            client.close();
+        } catch (Exception e) {
+            log.debug("关闭飞书长连接异常：{}", e.getMessage());
+        }
     }
 
     private static String stripTrailingSlash(String url) {

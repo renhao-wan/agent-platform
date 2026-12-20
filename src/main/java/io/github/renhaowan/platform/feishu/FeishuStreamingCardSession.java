@@ -286,15 +286,24 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             if (streamingClosed) {
                 return;
             }
+            // 三步各自兜底：某一步失败不能阻断后续最终态同步与关闭流式
+            updateElementBestEffort(cid, FeishuCardTemplates.STATUS_ELEMENT_ID, statusText);
+            updateElementBestEffort(cid, FeishuCardTemplates.ANSWER_ELEMENT_ID, answerText);
             try {
-                // 结束后强制同步最终态，再关闭流式模式；sequence 与同卡其它操作严格连续递增
-                api.updateCardElement(cid, FeishuCardTemplates.STATUS_ELEMENT_ID, statusText, ++sequence);
-                api.updateCardElement(cid, FeishuCardTemplates.ANSWER_ELEMENT_ID, answerText, ++sequence);
                 api.closeCardStreaming(cid, ++sequence);
                 streamingClosed = true;
             } catch (Exception e) {
-                log.warn("收尾飞书卡片失败 traceId={}：{}", traceId, e.getMessage());
+                log.warn("关闭飞书卡片流式失败 traceId={}：{}", traceId, e.getMessage());
             }
+        }
+    }
+
+    /** 收尾阶段的元素更新：失败只记日志；sequence 照常递增，后续调用仍严格递增。 */
+    private void updateElementBestEffort(String cardId, String elementId, String content) {
+        try {
+            api.updateCardElement(cardId, elementId, content, ++sequence);
+        } catch (Exception e) {
+            log.warn("收尾更新飞书卡片元素 {} 失败 traceId={}：{}", elementId, traceId, e.getMessage());
         }
     }
 

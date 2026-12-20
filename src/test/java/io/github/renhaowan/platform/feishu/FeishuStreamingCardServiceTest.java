@@ -30,6 +30,7 @@ class FeishuStreamingCardServiceTest {
         final List<Integer> allSequences = new CopyOnWriteArrayList<>();
         final AtomicInteger cardSeq = new AtomicInteger();
         volatile boolean failCreate;
+        volatile String failElementId;
 
         record Update(String cardId, String elementId, String content, int sequence) {
         }
@@ -57,6 +58,9 @@ class FeishuStreamingCardServiceTest {
 
         @Override
         public void updateCardElement(String cardId, String elementId, String content, int sequence) {
+            if (elementId.equals(failElementId)) {
+                throw new FeishuApiException("update failed: " + elementId);
+            }
             updates.add(new Update(cardId, elementId, content, sequence));
             allSequences.add(sequence);
         }
@@ -146,6 +150,24 @@ class FeishuStreamingCardServiceTest {
         }
         assertThat(api.closeSequences.get(0))
                 .isEqualTo(api.allSequences.get(api.allSequences.size() - 1));
+    }
+
+    @Test
+    void finalSyncStillClosesStreamingWhenOneElementUpdateFails() throws Exception {
+        createService(new ConfirmManagerImpl(), fastProperties());
+        api.failElementId = FeishuCardTemplates.ANSWER_ELEMENT_ID;
+        FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-7");
+
+        session.answer("最终答案");
+        session.done(1, 200, 10, 5);
+
+        await(() -> !api.closeSequences.isEmpty(), 3000);
+        assertThat(api.closeSequences).hasSize(1);
+        assertThat(api.updates.stream().anyMatch(u ->
+                FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId())
+                        && u.content().contains("完成"))).isTrue();
+        assertThat(api.updates.stream().noneMatch(u ->
+                FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()))).isTrue();
     }
 
     @Test

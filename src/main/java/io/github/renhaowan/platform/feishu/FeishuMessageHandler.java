@@ -71,6 +71,7 @@ public class FeishuMessageHandler {
 
         String traceId = TraceContext.newTraceId();
         TraceContext.set(traceId);
+        FeishuCardSession card = null;
         try {
             if (event.chatType() != null && !"p2p".equals(event.chatType())) {
                 sendTextSafe(event.chatId(), "目前只支持与机器人私聊使用，请在私聊窗口发送消息。");
@@ -99,10 +100,18 @@ public class FeishuMessageHandler {
             }
             var conversation = conversationService.findOrCreate(
                     principal.uid(), event.openId(), event.chatId());
-            FeishuCardSession card = cardService.openStreamingSession(event.chatId(), event.openId(), traceId);
+            card = cardService.openStreamingSession(event.chatId(), event.openId(), traceId);
             chatTurnService.submit(principal, conversation.getSessionKey(), text, card, card::finish);
         } catch (Exception e) {
             log.error("处理飞书消息失败 traceId={}：{}", traceId, e.getMessage(), e);
+            if (card != null) {
+                // 卡片已发出但没有进入对话循环：收尾卡片，避免永远停在「正在思考…」
+                try {
+                    card.finish();
+                } catch (Exception finishError) {
+                    log.warn("异常路径收尾飞书卡片失败 traceId={}：{}", traceId, finishError.getMessage());
+                }
+            }
         } finally {
             TraceContext.clear();
         }
