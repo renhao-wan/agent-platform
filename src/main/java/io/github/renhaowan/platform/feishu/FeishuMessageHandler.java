@@ -1,0 +1,137 @@
+package io.github.renhaowan.platform.feishu;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.renhaowan.platform.agent.auth.RbacService;
+import io.github.renhaowan.platform.agent.auth.UserIdentityService;
+import io.github.renhaowan.platform.agent.auth.UserPrincipal;
+import io.github.renhaowan.platform.agent.chat.ChatTurnService;
+import io.github.renhaowan.platform.common.TraceContext;
+import java.util.Optional;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Conditional;
+import org.springframework.stereotype.Component;
+
+/**
+ * 飞书私聊消息接入：幂等去重 → 入站身份查 user_identity → 复用平台会话（client=feishu）
+ * → 创建流式卡片 → 交给统一对话调度 {@link ChatTurnService}（与 SSE 共用主循环与闸门）。
+ */
+@Slf4j
+@Component
+@Conditional(FeishuConfiguredCondition.class)
+public class FeishuMessageHandler {
+
+    private final FeishuApi api;
+    private final UserIdentityService userIdentityService;
+    private final RbacService rbacService;
+    private final FeishuConversationService conversationService;
+    private final FeishuCardService cardService;
+    private final ChatTurnService chatTurnService;
+    private final ObjectMapper mapper;
+    private final FeishuEventDeduplicator deduplicator;
+    private final FeishuUserRateLimiter rateLimiter;
+
+    public FeishuMessageHandler(FeishuApi api,
+                                FeishuProperties properties,
+                                UserIdentityService userIdentityService,
+                                RbacService rbacService,
+                                FeishuConversationService conversationService,
+                                FeishuCardService cardService,
+                                ChatTurnService chatTurnService,
+                                ObjectMapper mapper) {
+        this.api = api;
+        this.userIdentityService = userIdentityService;
+        this.rbacService = rbacService;
+        this.conversationService = conversationService;
+        this.cardService = cardService;
+        this.chatTurnService = chatTurnService;
+        this.mapper = mapper;
+        this.deduplicator = new FeishuEventDeduplicator(
+                properties.getEventDedupTtlSeconds() * 1000L,
+                properties.getEventDedupMaxEntries());
+        this.rateLimiter = new FeishuUserRateLimiter(properties.getInboundMaxMessagesPerSecondPerUser());
+    }
+
+    public void handle(FeishuMessageEvent event) {
+        if (event == null || isBlank(event.openId()) || isBlank(event.chatId())) {
+            return;
+        }
+        // 机器人自己发的消息不处理，避免自回复循环
+        if (event.senderType() != null && !"user".equals(event.senderType())) {
+            return;
+        }
+        if (!deduplicator.firstSeen(event.eventId(), event.messageId())) {
+            log.debug("飞书事件重复投递，已忽略 eventId={} messageId={}", event.eventId(), event.messageId());
+            return;
+        }
+        if (!rateLimiter.allow(event.openId(), System.currentTimeMillis())) {
+            log.warn("飞书用户消息超出限流，已丢弃 messageId={}", event.messageId());
+            return;
+        }
+
+        String traceId = TraceContext.newTraceId();
+        TraceContext.set(traceId);
+        try {
+            if (event.chatType() != null && !"p2p".equals(event.chatType())) {
+                sendTextSafe(event.chatId(), "目前只支持与机器人私聊使用，请在私聊窗口发送消息。");
+                return;
+            }
+            Optional<Long> boundUid = userIdentityService.findUserId(FeishuConstants.PROVIDER, event.openId());
+            if (boundUid.isEmpty()) {
+                sendTextSafe(event.chatId(), "你的飞书账号尚未绑定平台用户，请联系管理员绑定后再试。");
+                return;
+            }
+            UserPrincipal principal = rbacService.loadPrincipal(boundUid.get())
+                    .map(loaded -> loaded.withClientId(FeishuConstants.CLIENT_ID))
+                    .orElse(null);
+            if (principal == null) {
+                sendTextSafe(event.chatId(), "你的平台账号已停用或不存在，请联系管理员。");
+                return;
+            }
+            String text = extractText(event);
+            if (text == null) {
+                sendTextSafe(event.chatId(), "目前只支持文本消息，请直接发送文字。");
+                return;
+            }
+            if (text.isBlank()) {
+                sendTextSafe(event.chatId(), "消息不能为空。");
+                return;
+            }
+            var conversation = conversationService.findOrCreate(
+                    principal.uid(), event.openId(), event.chatId());
+            FeishuCardSession card = cardService.openStreamingSession(event.chatId(), event.openId(), traceId);
+            chatTurnService.submit(principal, conversation.getSessionKey(), text, card, card::finish);
+        } catch (Exception e) {
+            log.error("处理飞书消息失败 traceId={}：{}", traceId, e.getMessage(), e);
+        } finally {
+            TraceContext.clear();
+        }
+    }
+
+    /** 仅支持 text 消息，返回去掉首尾空白后的文本；非文本返回 null。 */
+    private String extractText(FeishuMessageEvent event) {
+        if (!"text".equals(event.messageType())) {
+            return null;
+        }
+        try {
+            JsonNode node = mapper.readTree(event.contentJson() == null ? "" : event.contentJson());
+            String text = node.path("text").asText("");
+            return text.strip();
+        } catch (Exception e) {
+            log.warn("解析飞书文本消息失败 messageId={}：{}", event.messageId(), e.getMessage());
+            return null;
+        }
+    }
+
+    private void sendTextSafe(String chatId, String text) {
+        try {
+            api.sendText(chatId, text);
+        } catch (Exception e) {
+            log.warn("发送飞书提示消息失败 chatId={}：{}", chatId, e.getMessage());
+        }
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+}

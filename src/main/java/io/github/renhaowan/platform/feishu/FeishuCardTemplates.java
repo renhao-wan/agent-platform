@@ -1,0 +1,105 @@
+package io.github.renhaowan.platform.feishu;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 飞书卡片 JSON 2.0 模板。 */
+public final class FeishuCardTemplates {
+
+    public static final String STATUS_ELEMENT_ID = "status_1";
+    public static final String ANSWER_ELEMENT_ID = "answer_1";
+    public static final String INITIAL_STATUS = "⏳ 正在思考…";
+    public static final String INITIAL_ANSWER = "正在处理，请稍候…";
+    public static final String EMPTY_ANSWER = "（本轮没有文本回复）";
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private FeishuCardTemplates() {
+    }
+
+    /** 流式正文卡片：状态区 + 正文区两个 markdown 元素，开启 streaming_mode。 */
+    public static String streamingCard() {
+        Map<String, Object> card = new LinkedHashMap<>();
+        card.put("schema", "2.0");
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("streaming_mode", true);
+        config.put("update_multi", true);
+        config.put("summary", Map.of("content", "AI 助手正在回复"));
+        Map<String, Object> freq = new LinkedHashMap<>();
+        freq.put("default", 70);
+        freq.put("android", 70);
+        freq.put("ios", 70);
+        freq.put("pc", 70);
+        Map<String, Object> step = new LinkedHashMap<>();
+        step.put("default", 1);
+        step.put("android", 1);
+        step.put("ios", 1);
+        step.put("pc", 1);
+        Map<String, Object> streamingConfig = new LinkedHashMap<>();
+        streamingConfig.put("print_frequency_ms", freq);
+        streamingConfig.put("print_step", step);
+        streamingConfig.put("print_strategy", "fast");
+        config.put("streaming_config", streamingConfig);
+        card.put("config", config);
+        card.put("body", Map.of("elements", List.of(
+                markdownElement(STATUS_ELEMENT_ID, INITIAL_STATUS),
+                markdownElement(ANSWER_ELEMENT_ID, INITIAL_ANSWER))));
+        return toJson(card);
+    }
+
+    /**
+     * 敏感操作确认卡片：独立于流式正文卡（流式模式开启期间点击回调后卡片无法立即更新）。
+     * 按钮通过 behaviors[].type=callback 回传 token 与批准/拒绝意图。
+     */
+    public static String confirmCard(String token, String message) {
+        String text = message == null || message.isBlank() ? "即将执行敏感操作，请确认" : message;
+        Map<String, Object> card = new LinkedHashMap<>();
+        card.put("schema", "2.0");
+        Map<String, Object> header = new LinkedHashMap<>();
+        header.put("template", "orange");
+        header.put("title", Map.of("tag", "plain_text", "content", "敏感操作确认"));
+        card.put("header", header);
+        card.put("body", Map.of("elements", List.of(
+                Map.of("tag", "markdown", "content", text),
+                button("confirm_approve", "确认执行", "primary", token, true),
+                button("confirm_reject", "取消", "default", token, false))));
+        return toJson(card);
+    }
+
+    private static Map<String, Object> markdownElement(String elementId, String content) {
+        Map<String, Object> element = new LinkedHashMap<>();
+        element.put("tag", "markdown");
+        element.put("element_id", elementId);
+        element.put("content", content);
+        return element;
+    }
+
+    private static Map<String, Object> button(String elementId, String label, String type,
+                                               String token, boolean approved) {
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("action", "feishu_confirm");
+        value.put("token", token);
+        value.put("approved", approved);
+        Map<String, Object> behavior = new LinkedHashMap<>();
+        behavior.put("type", "callback");
+        behavior.put("value", value);
+        Map<String, Object> button = new LinkedHashMap<>();
+        button.put("tag", "button");
+        button.put("element_id", elementId);
+        button.put("text", Map.of("tag", "plain_text", "content", label));
+        button.put("type", type);
+        button.put("behaviors", List.of(behavior));
+        return button;
+    }
+
+    private static String toJson(Object value) {
+        try {
+            return MAPPER.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("构建飞书卡片 JSON 失败", e);
+        }
+    }
+}

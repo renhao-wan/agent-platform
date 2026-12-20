@@ -92,6 +92,26 @@ platform:
       base-url: ${FEISHU_OPEN_API_BASE_URL:https://open.feishu.cn}
       app-id: ${FEISHU_APP_ID:}
       app-secret: ${FEISHU_APP_SECRET:}
+  # 飞书机器人门面（阶段 4，决策 13）：与主应用同进程，长连接订阅 im.message.receive_v1 与 card.action.trigger。
+  # 未配置 FEISHU_APP_ID / FEISHU_APP_SECRET 时整个 feishu/ 装配不生效，平台其余功能照常（与身份交换共用同一份凭证）。
+  feishu:
+    enabled: ${FEISHU_BOT_ENABLED:true}
+    app-id: ${FEISHU_APP_ID:}
+    app-secret: ${FEISHU_APP_SECRET:}
+    open-base-url: ${FEISHU_OPEN_API_BASE_URL:https://open.feishu.cn}
+    long-connection-enabled: ${FEISHU_LONG_CONNECTION_ENABLED:true}
+    reconnect-delay-ms: 30000
+    # 事件幂等去重（event_id / message_id），单实例内存实现
+    event-dedup-ttl-seconds: 600
+    event-dedup-max-entries: 4096
+    # CardKit 流式刷新合并间隔（单卡操作上限 10 次/秒）；元素文本按 UTF-8 字节截断，避开卡片 30KB 上限
+    card-flush-interval-ms: 500
+    status-max-bytes: 3000
+    answer-max-bytes: 16000
+    inbound-workers: 2
+    inbound-queue-capacity: 64
+    # 同用户入站消息限流（条/秒）：飞书同用户发消息 5 QPS
+    inbound-max-messages-per-second-per-user: 5
   agent:
     gateway-id: ${AGENT_GATEWAY_ID:gw1}
     max-steps: 8

@@ -1,0 +1,40 @@
+package io.github.renhaowan.platform.feishu;
+
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * 飞书机器人门面配置（application.yml 的 platform.feishu.*）。
+ * 未配置 appId / appSecret 时整个飞书门面不装配，平台照常启动（与身份交换 provider 同一份凭证）。
+ */
+@Data
+@ConfigurationProperties(prefix = "platform.feishu")
+public class FeishuProperties {
+
+    /** 总开关；关闭后不装配飞书门面（即使填了 appId/appSecret）。 */
+    private boolean enabled = true;
+    private String appId = "";
+    private String appSecret = "";
+    /** 飞书 Open API 域名；测试可指向 WireMock。 */
+    private String openBaseUrl = "https://open.feishu.cn";
+    /** 是否启动长连接客户端（关闭时只保留 API 组件，便于本地联调或只走回调的其他部署形态）。 */
+    private boolean longConnectionEnabled = true;
+    /** 长连接启动失败后的重试间隔。 */
+    private long reconnectDelayMs = 30_000;
+
+    /** 事件幂等去重：event_id / message_id 在 TTL 内只处理一次（单实例内存实现）。 */
+    private long eventDedupTtlSeconds = 600;
+    private int eventDedupMaxEntries = 4096;
+
+    /** CardKit 流式刷新合并间隔：高频事件合并为一次全量文本更新（单卡操作上限 10 次/秒）。 */
+    private long cardFlushIntervalMs = 500;
+    /** 卡片单元素文本上限（UTF-8 字节）：整张卡上限 30KB，留出卡片结构余量。 */
+    private int statusMaxBytes = 3000;
+    private int answerMaxBytes = 16_000;
+
+    /** 入站事件处理线程池：与对话循环线程池分开，避免发卡片等网络 IO 占用 agent-loop 线程。 */
+    private int inboundWorkers = 2;
+    private int inboundQueueCapacity = 64;
+    /** 同一用户入站消息限流（条/秒）：飞书对同用户发消息 5 QPS，超速直接丢弃并记日志。 */
+    private int inboundMaxMessagesPerSecondPerUser = 5;
+}

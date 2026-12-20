@@ -69,9 +69,12 @@ services:
       # 业务系统跑在隔壁 business-systems 栈里，与本栈不在一个 docker 网络，故经宿主机发布端口访问
       GATEWAY_BACKEND_HOST: host.docker.internal
       TZ: Asia/Shanghai
-      # 身份交换飞书 OAuth（可选）：未配置时 feishu provider 验签失败（不放行）
+      # 飞书机器人门面与身份交换（可选）：未配置 app-id/secret 时门面不装配
       FEISHU_APP_ID: ${FEISHU_APP_ID:-}
       FEISHU_APP_SECRET: ${FEISHU_APP_SECRET:-}
+      FEISHU_BOT_ENABLED: ${FEISHU_BOT_ENABLED:-true}
+      FEISHU_LONG_CONNECTION_ENABLED: ${FEISHU_LONG_CONNECTION_ENABLED:-true}
+      FEISHU_OPEN_API_BASE_URL: ${FEISHU_OPEN_API_BASE_URL:-https://open.feishu.cn}
     depends_on:
       pgvector:
         condition: service_healthy

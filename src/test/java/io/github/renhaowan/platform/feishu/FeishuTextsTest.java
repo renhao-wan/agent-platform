@@ -1,0 +1,37 @@
+package io.github.renhaowan.platform.feishu;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+import org.junit.jupiter.api.Test;
+
+class FeishuTextsTest {
+
+    @Test
+    void truncatesByUtf8BytesWithoutBreakingChineseCharacters() {
+        String text = "你好世界你好世界";
+        String truncated = FeishuTexts.truncateUtf8(text, 20);
+        assertThat(truncated.getBytes(StandardCharsets.UTF_8).length).isLessThanOrEqualTo(20);
+        assertThat(truncated).startsWith("你好世界");
+    }
+
+    @Test
+    void appendsMarkerWhenTruncated() {
+        String text = "a".repeat(200);
+        String truncated = FeishuTexts.truncateUtf8(text, 80);
+        assertThat(truncated.getBytes(StandardCharsets.UTF_8).length).isLessThanOrEqualTo(80);
+        assertThat(truncated).endsWith("已截断）");
+    }
+
+    @Test
+    void shortTextIsUnchanged() {
+        assertThat(FeishuTexts.truncateUtf8("短文本", 80)).isEqualTo("短文本");
+        assertThat(FeishuTexts.truncateUtf8(null, 80)).isEmpty();
+    }
+
+    @Test
+    void oneLineCollapsesWhitespaceAndTruncates() {
+        assertThat(FeishuTexts.oneLine("a\n b   c", 20)).isEqualTo("a b c");
+        assertThat(FeishuTexts.oneLine("abcdef", 3)).isEqualTo("abc…");
+    }
+}

@@ -1,0 +1,56 @@
+package io.github.renhaowan.platform.feishu;
+
+import java.nio.charset.StandardCharsets;
+
+/** 飞书卡片/消息文本工具。 */
+public final class FeishuTexts {
+
+    private static final String TRUNCATED_MARKER = "\n…（内容过长，已截断）";
+
+    private FeishuTexts() {
+    }
+
+    /** 按 UTF-8 字节截断，避免中文 3 字节字符导致卡片体积超过 30KB 上限。 */
+    public static String truncateUtf8(String text, int maxBytes) {
+        if (text == null || text.isEmpty() || maxBytes <= 0) {
+            return "";
+        }
+        if (text.getBytes(StandardCharsets.UTF_8).length <= maxBytes) {
+            return text;
+        }
+        int markerBytes = TRUNCATED_MARKER.getBytes(StandardCharsets.UTF_8).length;
+        if (maxBytes <= markerBytes) {
+            return truncateRaw(text, maxBytes);
+        }
+        return truncateRaw(text, maxBytes - markerBytes) + TRUNCATED_MARKER;
+    }
+
+    private static String truncateRaw(String text, int maxBytes) {
+        StringBuilder out = new StringBuilder();
+        int used = 0;
+        for (int i = 0; i < text.length(); ) {
+            int codePoint = text.codePointAt(i);
+            String chars = new String(Character.toChars(codePoint));
+            int bytes = chars.getBytes(StandardCharsets.UTF_8).length;
+            if (used + bytes > maxBytes) {
+                break;
+            }
+            out.append(chars);
+            used += bytes;
+            i += Character.charCount(codePoint);
+        }
+        return out.toString();
+    }
+
+    /** 把文本压成单行摘要（卡片状态区用）。 */
+    public static String oneLine(String text, int maxChars) {
+        if (text == null) {
+            return "";
+        }
+        String flat = text.replaceAll("\\s+", " ").trim();
+        if (maxChars <= 0 || flat.length() <= maxChars) {
+            return flat;
+        }
+        return flat.substring(0, maxChars) + "…";
+    }
+}
