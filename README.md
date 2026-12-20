@@ -4,7 +4,7 @@
 
 当前形态是自带管理后台与飞书机器人门面的单企业入口：管理后台（Vue 3 + Element Plus）只服务管理员、运维与对话调试，终端用户侧走飞书机器人；业务系统不做 AI 改造，面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。当前只覆盖静态服务凭证与全量契约导入，其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。
 
-管理后台工程在 `admin-ui/`（Vue 3 + Vite + Element Plus），与平台同仓库、独立构建为 nginx 镜像：nginx 作为唯一公网入口（80/443）托管 SPA 并把 `/api/`、`/admin/` 反代到 `agent-platform:8000`，`/api/v1/chat` 关闭缓冲保证 SSE 逐条到达。后端不再托管静态页面，见 [决策 14](docs/decisions/14-管理后台与入口.md)。
+管理后台工程在独立仓库 `agent-platform-admin-ui`（Vue 3 + Vite + Element Plus），单独构建为 nginx 镜像：nginx 作为唯一公网入口（80/443）托管 SPA 并把 `/api/`、`/admin/` 反代到 `agent-platform:8000`，`/api/v1/chat` 关闭缓冲保证 SSE 逐条到达。后端不再托管静态页面；本仓库只保留部署编排（compose、部署文档、监控与证书目录约定），不构建前端，见 [决策 14](docs/decisions/14-管理后台与入口.md)。
 
 ## 架构
 
@@ -51,15 +51,18 @@ cp .env.example .env
 #    需要飞书机器人门面/身份交换时填 FEISHU_APP_ID / FEISHU_APP_SECRET；留空则飞书门面不装配
 #    GRAFANA_ADMIN_PASSWORD 必填（compose 会校验全部服务，即使暂不启用监控）：用作 Grafana 管理员 admin 的密码
 
-# 2. 起 PostgreSQL(5433，业务库 + 知识库同实例两库) + 应用(8000，仅回环) + 管理后台 nginx(80/443)
+# 2. 准备管理后台镜像（源码在独立仓库 agent-platform-admin-ui；二选一）
+#    a) 拉取已发布镜像：export ADMIN_UI_IMAGE=ghcr.io/<owner>/agent-platform-admin-ui:latest
+#    b) 或克隆独立前端仓库后在同级目录自行构建：cd ../agent-platform-admin-ui && docker build -t agent-platform-admin-ui:local .
+# 3. 起 PostgreSQL(5433，业务库 + 知识库同实例两库) + 应用(8000，仅回环) + 管理后台 nginx(80/443，使用上一步镜像)
 docker compose up -d --build
 
-# 3. 浏览器打开 http://localhost/ 登录管理后台（对话调试 + 用户/RBAC/映射/身份/调用方/来源/工具/知识管理）
+# 4. 浏览器打开 http://localhost/ 登录管理后台（对话调试 + 用户/RBAC/映射/身份/调用方/来源/工具/知识管理）
 
-# 3.1 可选：前端本地开发（Vite dev server，/api 与 /admin 代理到 localhost:8000）
-# cd admin-ui && npm install && npm run dev   # http://localhost:5173
+# 4.1 可选：前端本地开发（在独立前端仓库 agent-platform-admin-ui 中执行，Vite dev server 把 /api 与 /admin 代理到 localhost:8000）
+# cd ../agent-platform-admin-ui && npm ci && npm run dev   # http://localhost:5173
 
-# 4. 可选：同时起可观测性组件（Prometheus / Alertmanager / 飞书转发器 / Loki / Promtail / Grafana）
+# 5. 可选：同时起可观测性组件（Prometheus / Alertmanager / 飞书转发器 / Loki / Promtail / Grafana）
 #    使用 .env 中已设置的 GRAFANA_ADMIN_PASSWORD 作为 Grafana 管理员密码
 docker compose --profile monitoring up -d --build
 # Grafana: http://127.0.0.1:3000（账号 admin / 你设置的密码，仅本机回环）
@@ -68,7 +71,7 @@ docker compose --profile monitoring up -d --build
 
 种子账号：`admin/admin123`（ADMIN）、`staff01/staff123`（STAFF）。
 
-平台镜像由本目录 `Dockerfile` 多阶段构建、自带 jar；管理后台镜像由 `admin-ui/Dockerfile`（node:22-alpine 构建 dist → nginx:1.27-alpine）构建，无需宿主机先 `mvn package` 或 `npm run build`（改了代码要 `--build` 重建）。nginx 配置在 `admin-ui/nginx/` 随镜像发布；`docker compose up -d --build` 本地一次起全。TLS 与 Basic Auth 配置见 [deploy/README.md](deploy/README.md)。
+平台镜像由本目录 `Dockerfile` 多阶段构建、自带 jar，无需宿主机先 `mvn package`；管理后台镜像由独立前端仓库 `agent-platform-admin-ui` 的 `Dockerfile`（node:22-alpine 构建 dist → nginx:1.27-alpine）构建，本仓库不构建前端。`docker compose up -d --build` 会启动 PostgreSQL、平台与 nginx 入口（前端镜像需预先构建或拉取）；nginx 配置在前端仓库 `nginx/` 随其镜像发布。TLS 与 Basic Auth 配置见 [deploy/README.md](deploy/README.md)。
 
 可选：起三个业务系统（会议室预订 :8090，报销 :8091 与报修 :8092 是两个 WireMock 模拟后端），用于演示跨系统聚合和不同系统之间的权限差异：
 
@@ -120,5 +123,5 @@ Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-P
 ```bash
 mvn test    # 398 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、RBAC（身份加载 / 权限映射 / /admin URI 判定 / 用户管理自锁与最后管理员保护）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁与知识检索、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数、飞书门面（事件去重与限流 / 会话映射 / 消息接入 / 流式卡片节流与 sequence / 确认卡片回调 / SDK endpoint 与请求体）
 
-cd admin-ui && npm ci && npm run build    # 管理后台生产构建（仅验证编译与打包）
+cd ../agent-platform-admin-ui && npm ci && npm run build    # 管理后台生产构建（独立前端仓库，仅验证编译与打包）
 ```

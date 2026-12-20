@@ -26,7 +26,7 @@
 外部调用方 → /api/v1/auth/exchange（调用方凭证 + 已验签外部身份）→ 平台 JWT
 ```
 
-- 平台用自己的 `app_user` 签发 JWT；管理后台（`admin-ui/`，Vue 3 + Element Plus）是管理员、运维与对话调试入口，不再维护面向终端用户的网页客户端——用户侧由飞书机器人承担。
+- 平台用自己的 `app_user` 签发 JWT；管理后台（独立仓库 `agent-platform-admin-ui`，Vue 3 + Element Plus）是管理员、运维与对话调试入口，不再维护面向终端用户的网页客户端——用户侧由飞书机器人承担。
 - 业务系统自己的前端不受影响，继续服务不使用 AI 的场景；平台不代理、不嵌入这些前端。
 - 业务系统只需暴露 OpenAPI。平台转发时附服务凭证与最终用户声明，业务系统对 AI 零感知。
 
@@ -246,7 +246,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 | 知识库 RAG 与会话记忆分治（KNOWLEDGE-RAG.md） | 对话历史短碎、上下文依赖强，语义检索收益低；制度文档长且有结构，适合按标题切块加向量检索 |
 | 可观测性落地（决策 12） | traceId 走 MDC 不引入 OTel；指标沿用 Micrometer 并开启直方图桶；告警转发器独立于平台进程；Loki + Promtail 保留 7 天；监控组件走 `monitoring` profile 且只绑回环，见 [OBSERVABILITY.md](OBSERVABILITY.md) |
 | 飞书门面（决策 13） | 同进程 `feishu/` + 官方 `oapi-sdk-java` 长连接；抽 `AgentEventListener` + `ChatTurnService` 让管理后台对话调试与飞书复用同一套循环；事件幂等去重 + 私聊会话映射；CardKit 节流合并 + sequence 严格递增 + 独立确认卡片（3 秒内内存应答、校验发起人），见 [决策 13](../decisions/13-飞书门面.md) |
-| 管理后台与 nginx 入口（决策 14） | 只保留管理后台（管理员/运维/对话调试），用户侧走飞书；`admin-ui/` Vue 3 + Element Plus 独立构建为 nginx 镜像，作为唯一公网入口托管 SPA 并反代 `/api/`、`/admin/`，`/api/v1/chat` 关闭缓冲保 SSE；删除 Caddy 与后端静态页，补齐 `/admin/users`，见 [决策 14](../decisions/14-管理后台与入口.md) |
+| 管理后台与 nginx 入口（决策 14） | 只保留管理后台（管理员/运维/对话调试），用户侧走飞书；`agent-platform-admin-ui` Vue 3 + Element Plus 独立构建为 nginx 镜像，作为唯一公网入口托管 SPA 并反代 `/api/`、`/admin/`，`/api/v1/chat` 关闭缓冲保 SSE；删除 Caddy 与后端静态页，补齐 `/admin/users`，见 [决策 14](../decisions/14-管理后台与入口.md) |
 
 ## 7. 实测数据
 

@@ -6,9 +6,10 @@
 一台云服务器（大陆）跑两套 compose，公网只暴露 80/443：**admin-ui（nginx）是唯一公网入口**，托管管理后台 SPA 并把 `/api/`、`/admin/` 反代到 `agent-platform:8000`（平台端口只绑回环）；Basic Auth 可选，只作用于管理后台页面。有域名后可用 certbot / acme.sh 申请证书，把证书放进 `deploy/certs` 并重启 `admin-ui` 即自动切 HTTPS；暂时没有域名时用 `http://服务器IP/`。飞书机器人门面采用长连接，阶段 0.2 已用 `oapi-sdk-java` 2.8.7 实测长连接 + 卡片回调通过，因此只需平台**出站**访问 `open.feishu.cn:443`，不需要公网回调；若未来改用不支持的 SDK 或形态，再按 ROADMAP 备选方案在 nginx 放行回调路径与 443 入站。
 
 ```
-GitHub Actions（两个仓库各一份，流程相同）
-  ├─ mvn test + admin-ui 构建检查（平台仓库）
-  └─ 构建镜像 ──▶ ghcr.io/<owner>/…（平台仓库推 agent-platform 与 agent-platform-admin-ui 两个镜像）
+GitHub Actions
+  ├─ agent-platform-admin-ui 仓库：前端路径变更或手动触发 → npm ci + npm run build → 推送管理后台 nginx 镜像
+  ├─ agent-platform 仓库：mvn test → 推送平台镜像；手动触发 deploy workflow（输入 admin_ui_tag）→ 同步 compose/运行配置 → 拉取两个镜像启动
+  └─ business-systems 仓库：mvn test → 推送 meeting-booking 镜像；同步 stub 与 compose
 
 服务器只保留运行文件，不 clone 任何仓库：
   /opt/idtp/agent-platform/   docker-compose.yml  knowledge/  monitoring/  docker/postgres-init/
@@ -16,7 +17,7 @@ GitHub Actions（两个仓库各一份，流程相同）
   /opt/idtp/business-systems/ docker-compose.yml  expense/  repair/
 ```
 
-平台镜像、管理后台 nginx 镜像（前端 dist + nginx 配置都打进镜像）与 `meeting-booking` 镜像都由 Runner 构建、推 GHCR，服务器只 `pull`；两个 WireMock stub 没有业务代码，直接把 `expense/`、`repair/` 目录同步过去。
+平台镜像、管理后台 nginx 镜像（前端 dist + nginx 配置由其独立仓库构建并打进镜像）与 `meeting-booking` 镜像都由 Runner 构建、推 GHCR，服务器只 `pull`；两个 WireMock stub 没有业务代码，直接把 `expense/`、`repair/` 目录同步过去。部署编排（compose、监控、证书目录约定、部署文档）统一留在 `agent-platform` 仓库，App 仓库不各自维护一份服务器配置。
 
 ## 1. 服务器初始化
 
@@ -123,7 +124,7 @@ acme.sh 安装后证书是平铺的 `deploy/certs/fullchain.pem` / `privkey.pem`
 
 ## 3. GHCR 可见性
 
-两个仓库首次推送镜像后，到 GitHub → Packages 把三个包设为 public：
+三个仓库首次推送镜像后，到 GitHub → Packages 把三个包设为 public：
 
 - `agent-platform`
 - `agent-platform-admin-ui`
@@ -131,7 +132,7 @@ acme.sh 安装后证书是平铺的 `deploy/certs/fullchain.pem` / `privkey.pem`
 
 否则服务器 `docker pull` 会 401。镜像里只有代码、jar / 前端静态产物与 nginx 配置，不含 `.env`。
 
-> 大陆服务器拉 `ghcr.io` 可能较慢；实测经常超时的话，把两个 workflow 里的镜像地址换成阿里云 ACR 并加登录步骤。
+> 大陆服务器拉 `ghcr.io` 可能较慢；实测经常超时的话，把各仓库 workflow 里的镜像地址换成阿里云 ACR 并加登录步骤。
 
 ## 4. GitHub Secret
 
@@ -152,13 +153,15 @@ ssh-keygen -t ed25519 -C "github-actions-idtp" -f ~/.ssh/idtp_deploy -N ""
 先部署业务系统，再部署平台（平台启动时拉三个系统的契约，业务系统不在会等到下一轮对账）：
 
 1. `business-systems` 推 `main`：测试 → 构建 booking 镜像 → 同步 stub 目录与 compose → 拉镜像启动。
-2. `agent-platform` 推 `main`：测试（含 `admin-ui` 构建检查）→ 构建平台与管理后台两个镜像 → 同步 compose/knowledge/postgres-init/monitoring → 拉两个镜像启动 → 探活（平台 `/ping` 与 nginx `/healthz`）。
+2. `agent-platform-admin-ui` 推 `main`（或 Actions 手动触发）：`npm ci && npm run build` → 构建并推送 `agent-platform-admin-ui` 镜像；记下本次 commit sha（或使用 `latest`）。
+3. `agent-platform` Actions → Run workflow：填写 `admin_ui_tag`（推荐填第 2 步的 commit sha）→ 测试 → 构建平台镜像 → 同步 compose/knowledge/postgres-init/monitoring → 拉取 `agent-platform` 与对应 tag 的 `agent-platform-admin-ui` 镜像启动 → 探活（平台 `/ping` 与 nginx `/healthz`）。
 
 打开 `http://服务器IP/`（或配置证书后的 `https://域名/`）：若启用 Basic Auth 会先弹出认证框；登录后进入管理后台，发送一句话，SSE 事件应逐条出现，而不是等回答结束一次性刷出。入口有问题时看 `docker compose logs admin-ui`，平台问题看 `docker compose logs agent-platform`。
 
 ## 6. 更新与回滚
 
-- 平台：手动触发 workflow，服务器按新的 sha tag 拉 `agent-platform` 与 `agent-platform-admin-ui` 两个镜像；nginx 配置随镜像发布，不需要在服务器上改配置文件。
+- 平台：在 `agent-platform` 仓库手动触发 workflow，服务器按新的 sha tag 拉 `agent-platform` 与 `admin_ui_tag` 指定的 `agent-platform-admin-ui` 镜像；nginx 配置随前端镜像发布，不需要在服务器上改配置文件。
+- 管理后台：在 `agent-platform-admin-ui` 仓库推送 `main`（仅前端路径变更时自动构建）或手动触发 Actions，只构建并推送镜像；随后在平台仓库触发发布并在 `admin_ui_tag` 填入前端 commit sha。
 - 业务系统：同样推 `main`。stub 目录和 compose 由 rsync 同步（`--delete`，仓库里删掉的文件不会残留）。
 - 回滚：用上一个 commit 的 sha 作为 tag 启动对应服务。
 
@@ -207,13 +210,14 @@ docker exec -i agent-platform-pgvector psql -U postgres -d agent_platform \
 
 | 选择 | 原因 |
 |---|---|
-| Runner 构建镜像 → GHCR，服务器只 `pull` | 生产机不装 JDK/Maven/Node；管理后台的 dist 与 nginx 配置都打进镜像，同一 commit 产出同一镜像；回滚切 sha tag，不重新编译；构建失败不占线上资源 |
+| Runner 构建镜像 → GHCR，服务器只 `pull` | 生产机不装 JDK/Maven/Node；管理后台的 dist 与 nginx 配置都在其独立仓库里打进镜像，同一 commit 产出同一镜像；回滚切 sha tag，不重新编译；构建失败不占线上资源 |
+| 前后端分仓库，部署编排留在平台仓库 | 前端仓库只负责构建镜像（含其 nginx 入口配置），平台仓库统一持有 compose、监控、证书目录约定与发布流程；发布时用 `admin_ui_tag` 固定前端版本。避免"后端目录里放整套前端"，也避免每个应用各维护一份服务器配置。以后服务变多可再抽独立 deploy/GitOps 仓库 |
 | 服务器不 clone，改用 rsync | compose / knowledge / monitoring / postgres-init 是运行时文件；`--delete` 保证仓库里删掉的文档和监控配置不残留。TLS 证书、ACME webroot、`.env` 留在服务器由人工维护，不参与 rsync |
 | 业务系统也走同一套 | 避免"平台拉镜像、业务系统在服务器编译"两套心智；booking 的 Maven 构建也移出生产机 |
 | 单一 nginx 入口（选型 A） | 80/443 只暴露一个容器：托管 SPA、反代 `/api/` 与 `/admin/`，`/api/v1/chat` 关闭缓冲保证 SSE；Caddy 退场，Basic Auth 与 TLS 都收归 nginx |
 | 手动触发 | 演示环境不需要每次 push 都发布；启用自动发布时加回 `push: branches: [main]` |
 
-代价：依赖 GHCR（大陆拉取可能慢，可换 ACR）；三个镜像包要设为 public；两个仓库各配一次 SSH Secret。
+代价：依赖 GHCR（大陆拉取可能慢，可换 ACR）；三个镜像包要设为 public；`agent-platform` 与 `business-systems` 两个仓库各配一次 SSH Secret（前端仓库只推镜像，不需要服务器密钥）。
 
 ## 10. 可观测性（可选，monitoring profile）
 
