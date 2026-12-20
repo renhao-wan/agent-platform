@@ -1,7 +1,8 @@
 # 平台自带的运行编排：PostgreSQL（业务库 + 知识向量，同实例两库）+ agent-platform + admin-ui（nginx 入口）
 # 用法：docker compose up -d --build
 #   本地 IDE 跑应用时只需中间件：docker compose up -d pgvector
-# 应用镜像由本目录 Dockerfile 多阶段构建（自带 jar），管理后台镜像由 admin-ui/Dockerfile 构建，无需宿主机预构建
+# 应用镜像由本目录 Dockerfile 多阶段构建（自带 jar）；管理后台源码在独立仓库 agent-platform-admin-ui，
+# 其镜像需先在该仓库构建（docker build -t agent-platform-admin-ui:local .）或从 GHCR pull，本 compose 不构建前端
 services:
   # PostgreSQL（pgvector 镜像）：business 库 agent_platform + 知识库 knowledge。
   # 第二个库由 docker/postgres-init 在空数据卷首次启动时创建（docker-entrypoint-initdb.d）。
@@ -82,13 +83,12 @@ services:
 
   # 唯一公网入口：nginx 托管管理后台 SPA，反代 ^~ /api/ 与 ^~ /admin/ 到平台；
   # /api/v1/chat 关闭缓冲保证 SSE 逐条到达。TLS 证书放进 ./deploy/certs 后重启本容器自动切 HTTPS。
+  # 管理后台源码在独立仓库 agent-platform-admin-ui，本仓库不构建它：
+  # 本地先在前端仓库执行 docker build -t agent-platform-admin-ui:local .；生产由前端仓库 CI 推镜像，这里只 pull。
   admin-ui:
     container_name: agent-platform-admin-ui
     restart: unless-stopped
-    # 本地默认 build；生产由 CI 推送的镜像覆盖，服务器只 pull 不构建
     image: ${ADMIN_UI_IMAGE:-agent-platform-admin-ui:local}
-    build:
-      context: ./admin-ui
     ports:
       - "${HTTP_PORT_BINDING:-80:80}"
       - "${HTTPS_PORT_BINDING:-443:443}"
