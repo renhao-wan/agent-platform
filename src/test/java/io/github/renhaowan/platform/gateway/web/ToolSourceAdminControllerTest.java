@@ -14,6 +14,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.github.renhaowan.platform.agent.auth.PlatformPermission;
+import io.github.renhaowan.platform.agent.auth.RequiresPermission;
 import io.github.renhaowan.platform.common.GlobalExceptionHandler;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
@@ -23,12 +25,14 @@ import io.github.renhaowan.platform.gateway.registry.ContractSyncService;
 import io.github.renhaowan.platform.gateway.registry.SourceConflictException;
 import io.github.renhaowan.platform.gateway.registry.SourceRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -45,6 +49,26 @@ class ToolSourceAdminControllerTest {
         mvc = MockMvcBuilders.standaloneSetup(new ToolSourceAdminController(registry, sync))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
+    }
+
+    @Test
+    void sourceListIsReadableBySourceMappingAndToolAdminsWhileWritesStaySourceAdminOnly() throws Exception {
+        Method list = ToolSourceAdminController.class.getMethod(
+                "sources", Integer.class, Integer.class, String.class, String.class, Boolean.class);
+        RequiresPermission onList = AnnotatedElementUtils.findMergedAnnotation(list, RequiresPermission.class);
+        assertThat(onList).isNotNull();
+        assertThat(onList.value()).contains("admin:sources", "admin:mappings", "admin:tools");
+        assertThat(PlatformPermission.codes()).contains("admin:sources", "admin:mappings", "admin:tools");
+
+        Method create = ToolSourceAdminController.class.getMethod(
+                "create", ToolSourceAdminController.CreateSourceRequest.class);
+        assertThat(AnnotatedElementUtils.findMergedAnnotation(create, RequiresPermission.class)).isNull();
+        Method syncAll = ToolSourceAdminController.class.getMethod("syncAll");
+        assertThat(AnnotatedElementUtils.findMergedAnnotation(syncAll, RequiresPermission.class)).isNull();
+        RequiresPermission onClass = AnnotatedElementUtils.findMergedAnnotation(
+                ToolSourceAdminController.class, RequiresPermission.class);
+        assertThat(onClass).isNotNull();
+        assertThat(onClass.value()).containsExactly("admin:sources");
     }
 
     @Test

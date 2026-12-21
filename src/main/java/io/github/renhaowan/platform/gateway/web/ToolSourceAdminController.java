@@ -97,7 +97,9 @@ public class ToolSourceAdminController {
     private final SourceRegistryService sourceRegistryService;
     private final ContractSyncService contractSyncService;
 
+    /** 来源列表同时供业务系统映射页与工具目录页加载来源候选项，满足任一权限即可读取。 */
     @GetMapping
+    @RequiresPermission({"admin:sources", "admin:mappings", "admin:tools"})
     public ApiResponse<PageResult<ContractSyncService.SourceView>> sources(
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,

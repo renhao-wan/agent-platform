@@ -10,12 +10,14 @@ import static org.mockito.Mockito.when;
 import io.github.renhaowan.platform.common.ApiResponse;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
+import java.lang.reflect.Method;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.ResponseEntity;
 
 class UserAdminControllerTest {
@@ -48,6 +50,24 @@ class UserAdminControllerTest {
                 "newbie", "password123", Set.of("STAFF", "reviewer"))).data()).isEqualTo(v);
         verify(service).create(new AppUserAdminService.CreateCommand(
                 "newbie", "password123", Set.of("STAFF", "reviewer")));
+    }
+
+    @Test
+    void listIsReadableByUserAndIdentityAdminsWhileMutationsStayUserAdminOnly() throws Exception {
+        Method list = UserAdminController.class.getMethod(
+                "list", Integer.class, Integer.class, String.class, String.class, Boolean.class);
+        RequiresPermission onList = AnnotatedElementUtils.findMergedAnnotation(list, RequiresPermission.class);
+        assertThat(onList).isNotNull();
+        assertThat(onList.value()).contains("admin:users", "admin:identities");
+        assertThat(PlatformPermission.codes()).contains("admin:users", "admin:identities");
+
+        Method create = UserAdminController.class.getMethod(
+                "create", UserAdminController.CreateUserRequest.class);
+        assertThat(AnnotatedElementUtils.findMergedAnnotation(create, RequiresPermission.class)).isNull();
+        RequiresPermission onClass = AnnotatedElementUtils.findMergedAnnotation(
+                UserAdminController.class, RequiresPermission.class);
+        assertThat(onClass).isNotNull();
+        assertThat(onClass.value()).containsExactly("admin:users");
     }
 
     @Test

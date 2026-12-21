@@ -315,6 +315,43 @@ class ToolRegistryServiceTest {
     }
 
     @Test
+    void updatePolicyRejectsWildcardOrMalformedManualPermissionWithoutPersisting() {
+        for (String invalid : List.of("*", "booking:*", "Bad Code")) {
+            ToolDefinition old = tool("cancel_booking");
+            old.setId(42L);
+            when(mapper.selectById(42L)).thenReturn(old);
+
+            assertThatThrownBy(() -> service.updatePolicy(42L,
+                    new ToolRegistryService.ToolPolicyCommand(
+                            true, "manual", invalid, "manual", true)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("权限码格式不合法");
+        }
+        verify(mapper, never()).updateById(any(ToolDefinition.class));
+    }
+
+    @Test
+    void updatePolicyManualPermissionAcceptsConcreteCodeAndBlank() {
+        ToolDefinition old = tool("cancel_booking");
+        old.setId(42L);
+        when(mapper.selectById(42L)).thenReturn(old);
+
+        var updated = service.updatePolicy(42L,
+                new ToolRegistryService.ToolPolicyCommand(
+                        null, "manual", " booking:cancel ", null, null));
+        assertThat(updated).isPresent();
+        assertThat(updated.get().getPermissionOverridden()).isEqualTo(1);
+        assertThat(updated.get().getRequiredPermission()).isEqualTo("booking:cancel");
+
+        var cleared = service.updatePolicy(42L,
+                new ToolRegistryService.ToolPolicyCommand(null, "manual", "   ", null, null));
+        assertThat(cleared).isPresent();
+        assertThat(cleared.get().getPermissionOverridden()).isEqualTo(1);
+        assertThat(cleared.get().getRequiredPermission()).isNull();
+        verify(mapper, org.mockito.Mockito.times(2)).updateById(any(ToolDefinition.class));
+    }
+
+    @Test
     void updatePolicyRejectsInvalidModeAndMissingManualConfirm() {
         ToolDefinition old = tool("cancel_booking");
         old.setId(42L);

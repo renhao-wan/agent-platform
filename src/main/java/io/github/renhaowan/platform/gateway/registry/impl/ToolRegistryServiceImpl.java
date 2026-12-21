@@ -1,6 +1,7 @@
 package io.github.renhaowan.platform.gateway.registry.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import io.github.renhaowan.platform.agent.auth.PermissionCodes;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.common.PlatformToolNames;
@@ -214,8 +215,13 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             tool.setPermissionOverridden(0);
             tool.setRequiredPermission(null);
         } else if ("manual".equals(permissionMode)) {
+            String requiredPermission = blankToNull(command.requiredPermission());
+            if (requiredPermission != null && !PermissionCodes.isValidRequiredPermission(requiredPermission)) {
+                throw new IllegalArgumentException(
+                        "权限码格式不合法：需要具体权限码（如 booking:cancel），不支持通配：" + requiredPermission);
+            }
             tool.setPermissionOverridden(1);
-            tool.setRequiredPermission(blankToNull(command.requiredPermission()));
+            tool.setRequiredPermission(requiredPermission);
         }
         String confirmMode = normalizeMode(command.confirmMode(), "confirmMode");
         if ("contract".equals(confirmMode)) {

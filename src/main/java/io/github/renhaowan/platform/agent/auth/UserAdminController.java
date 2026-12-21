@@ -40,7 +40,9 @@ public class UserAdminController {
 
     private final AppUserAdminService userAdminService;
 
+    /** 用户列表同时供身份绑定页加载用户下拉（admin:identities），满足任一权限即可读取。 */
     @GetMapping
+    @RequiresPermission({"admin:users", "admin:identities"})
     public ApiResponse<PageResult<AppUserAdminService.UserView>> list(
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
