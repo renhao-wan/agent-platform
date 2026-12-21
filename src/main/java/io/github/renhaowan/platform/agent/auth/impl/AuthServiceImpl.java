@@ -53,9 +53,10 @@ public class AuthServiceImpl implements AuthService {
         }
         loginThrottle.onSuccess(username);
         upgradeLegacyHash(user, password);
-        Set<String> permissions = rbacService.permissionsOfRole(user.getRole());
+        Set<String> roles = rbacService.rolesOfUser(user.getId());
+        Set<String> permissions = rbacService.permissionsOfRoles(roles);
         return new LoginResult(jwtService.issue(user.getId(), ApiClientService.CONSOLE_CLIENT_ID),
-                user.getRole(), permissions);
+                roles, permissions);
     }
 
     @Override
@@ -75,7 +76,7 @@ public class AuthServiceImpl implements AuthService {
         UserPrincipal principal = rbacService.loadPrincipal(uid)
                 .orElseThrow(() -> new InvalidCredentialsException("账号已停用"));
         String token = jwtService.issue(uid, request.clientId());
-        return new ExchangeResult(token, principal.role(), principal.permissions(),
+        return new ExchangeResult(token, principal.roles(), principal.permissions(),
                 request.clientId(), provider.provider());
     }
 

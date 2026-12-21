@@ -59,21 +59,23 @@ class AuthControllerTest {
 
     @Test
     void loginSuccessReturnsTokenRoleAndPermissions() throws Exception {
-        when(appUserMapper.selectOne(any())).thenReturn(user("admin", ADMIN_HASH, "ADMIN"));
-        when(rbacService.permissionsOfRole("ADMIN")).thenReturn(Set.of("*"));
+        when(appUserMapper.selectOne(any())).thenReturn(user("admin", ADMIN_HASH));
+        when(rbacService.rolesOfUser(2L)).thenReturn(Set.of("ADMIN"));
+        when(rbacService.permissionsOfRoles(Set.of("ADMIN"))).thenReturn(Set.of("*"));
 
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"admin\",\"password\":\"admin123\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isNotEmpty())
-                .andExpect(jsonPath("$.role").value("ADMIN"))
-                .andExpect(jsonPath("$.permissions[0]").value("*"));
+                .andExpect(jsonPath("$.roles[0]").value("ADMIN"))
+                .andExpect(jsonPath("$.permissions[0]").value("*"))
+                .andExpect(jsonPath("$.role").doesNotExist());
     }
 
     @Test
     void loginTokenCarriesOnlyUid() throws Exception {
-        when(appUserMapper.selectOne(any())).thenReturn(user("staff01", STAFF_HASH, "STAFF"));
+        when(appUserMapper.selectOne(any())).thenReturn(user("staff01", STAFF_HASH));
 
         String body = mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -81,13 +83,14 @@ class AuthControllerTest {
                 .andReturn().getResponse().getContentAsString();
 
         JsonNode json = MAPPER.readTree(body);
-        assertThat(json.path("role").asText()).isEqualTo("STAFF");
+        assertThat(json.path("roles").isArray()).isTrue();
+        assertThat(json.has("role")).isFalse();
         assertThat(jwtService.parseUid(json.path("token").asText())).isEqualTo(2L);
     }
 
     @Test
     void loginWrongPasswordRejectedWith401() throws Exception {
-        when(appUserMapper.selectOne(any())).thenReturn(user("admin", ADMIN_HASH, "ADMIN"));
+        when(appUserMapper.selectOne(any())).thenReturn(user("admin", ADMIN_HASH));
 
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -109,8 +112,7 @@ class AuthControllerTest {
 
     @Test
     void legacySha256DigestIsUpgradedOnSuccessfulLogin() throws Exception {
-        when(appUserMapper.selectOne(any())).thenReturn(user("admin", LEGACY_ADMIN_HASH, "ADMIN"));
-        when(rbacService.permissionsOfRole("ADMIN")).thenReturn(Set.of("*"));
+        when(appUserMapper.selectOne(any())).thenReturn(user("admin", LEGACY_ADMIN_HASH));
 
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -125,7 +127,7 @@ class AuthControllerTest {
 
     @Test
     void repeatedFailuresAreThrottled() throws Exception {
-        when(appUserMapper.selectOne(any())).thenReturn(user("throttle-user", ADMIN_HASH, "STAFF"));
+        when(appUserMapper.selectOne(any())).thenReturn(user("throttle-user", ADMIN_HASH));
 
         for (int i = 0; i < 5; i++) {
             mockMvc.perform(post("/api/v1/auth/login")
@@ -139,12 +141,11 @@ class AuthControllerTest {
                 .andExpect(status().isTooManyRequests());
     }
 
-    private AppUser user(String username, String hash, String role) {
+    private AppUser user(String username, String hash) {
         AppUser user = new AppUser();
         user.setId(2L);
         user.setUsername(username);
         user.setPasswordHash(hash);
-        user.setRole(role);
         user.setStatus(AppUser.STATUS_ENABLED);
         return user;
     }

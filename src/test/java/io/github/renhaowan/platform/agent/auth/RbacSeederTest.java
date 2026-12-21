@@ -8,7 +8,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.agent.auth.entity.AppRole;
+import io.github.renhaowan.platform.agent.auth.entity.AppUser;
+import io.github.renhaowan.platform.agent.auth.entity.AppUserRole;
 import io.github.renhaowan.platform.agent.auth.mapper.AppRoleMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.AppUserRoleMapper;
 import java.util.LinkedHashSet;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -25,13 +29,17 @@ class RbacSeederTest {
     private AppRoleMapper roleMapper;
     @Mock
     private RbacService rbacService;
+    @Mock
+    private AppUserMapper userMapper;
+    @Mock
+    private AppUserRoleMapper userRoleMapper;
 
     @Test
     void missingRolesAreCreatedWithDefaultsAndMarkedSeeded() {
         when(roleMapper.selectById("ADMIN")).thenReturn(null);
         when(roleMapper.selectById("STAFF")).thenReturn(null);
 
-        new RbacSeeder(roleMapper, rbacService).run(null);
+        new RbacSeeder(roleMapper, rbacService, userMapper, userRoleMapper).run(null);
 
         ArgumentCaptor<AppRole> inserted = ArgumentCaptor.forClass(AppRole.class);
         verify(roleMapper, org.mockito.Mockito.times(2)).insert(inserted.capture());
@@ -49,7 +57,7 @@ class RbacSeederTest {
         when(roleMapper.selectById("ADMIN")).thenReturn(role("ADMIN", 1));
         when(roleMapper.selectById("STAFF")).thenReturn(role("STAFF", 1));
 
-        new RbacSeeder(roleMapper, rbacService).run(null);
+        new RbacSeeder(roleMapper, rbacService, userMapper, userRoleMapper).run(null);
 
         verify(roleMapper, never()).insert(any(AppRole.class));
         verify(roleMapper, never()).updateById(any(AppRole.class));
@@ -61,11 +69,26 @@ class RbacSeederTest {
         when(roleMapper.selectById("ADMIN")).thenReturn(role("ADMIN", 0));
         when(roleMapper.selectById("STAFF")).thenReturn(role("STAFF", 1));
 
-        new RbacSeeder(roleMapper, rbacService).run(null);
+        new RbacSeeder(roleMapper, rbacService, userMapper, userRoleMapper).run(null);
 
         verify(rbacService).replacePermissions(eq("ADMIN"), any());
         verify(roleMapper).updateById(any(AppRole.class));
         verify(rbacService, never()).replacePermissions(eq("STAFF"), any());
+    }
+
+    @Test
+    void bindsInitialRoleOnlyWhenUserHasNoRole() {
+        when(roleMapper.selectById("ADMIN")).thenReturn(role("ADMIN", 1));
+        when(roleMapper.selectById("STAFF")).thenReturn(role("STAFF", 1));
+        AppUser admin = new AppUser();
+        admin.setId(1L);
+        admin.setUsername("admin");
+        when(userMapper.selectOne(any())).thenReturn(admin);
+        when(userRoleMapper.selectCount(any())).thenReturn(0L, 1L);
+
+        new RbacSeeder(roleMapper, rbacService, userMapper, userRoleMapper).run(null);
+
+        verify(userRoleMapper, org.mockito.Mockito.times(1)).insert(any(AppUserRole.class));
     }
 
     private static AppRole role(String code, int seeded) {

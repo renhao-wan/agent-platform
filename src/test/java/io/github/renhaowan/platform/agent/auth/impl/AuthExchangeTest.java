@@ -117,7 +117,7 @@ class AuthExchangeTest {
         JwtService.TokenClaims claims = jwtService.parse(result.token());
         assertThat(claims.uid()).isEqualTo(7L);
         assertThat(claims.clientId()).isEqualTo("feishu-app");
-        assertThat(result.role()).isEqualTo("STAFF");
+        assertThat(result.roles()).containsExactly("STAFF");
         assertThat(result.permissions()).containsExactly("booking:list");
         assertThat(result.provider()).isEqualTo("feishu");
     }

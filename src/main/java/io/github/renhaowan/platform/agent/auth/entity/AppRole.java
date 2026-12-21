@@ -7,8 +7,8 @@ import java.time.LocalDateTime;
 import lombok.Data;
 
 /**
- * RBAC 角色。当前是单角色模型：{@code app_user.role} 直接指向本表 code。
- * <p>{@code seeded} 只用于"首次初始化默认权限"，人工编辑角色权限后不会被重启覆盖。
+ * RBAC 角色。用户与角色多对多（app_user_role）；builtin=1 为内置角色（不可删除、编码不可改）；
+ * seeded 只用于初始化默认权限，人工编辑后重启不覆盖。
  */
 @Data
 @TableName("app_role")

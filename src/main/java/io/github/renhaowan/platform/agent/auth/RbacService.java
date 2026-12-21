@@ -5,7 +5,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 轻量 RBAC：用户单角色（app_user.role）+ 角色-权限映射（app_role_permission）。
+ * 轻量 RBAC：用户多角色（app_user_role）+ 角色-权限映射（app_role_permission）。
  * <p>JWT 只证明身份（uid），角色与权限每次请求从库加载——停用、降权在下一个请求生效。
  * 权限码由平台内置（{@code admin:*}）、业务契约声明与管理员工具治理配置共同构成，
  * 平台只存储与比对，不解释业务语义。{@code *} 为通配权限。
@@ -26,6 +26,12 @@ public interface RbacService {
      * 按用户 id 加载当前身份与权限。用户不存在或已停用返回 empty（调用方翻译为 401）。
      */
     Optional<UserPrincipal> loadPrincipal(long uid);
+
+    /** 用户绑定的全部角色码。 */
+    Set<String> rolesOfUser(long uid);
+
+    /** 多个角色的权限并集。 */
+    Set<String> permissionsOfRoles(Set<String> roles);
 
     /** 角色当前拥有的权限码；角色不存在时为空集合。 */
     Set<String> permissionsOfRole(String role);

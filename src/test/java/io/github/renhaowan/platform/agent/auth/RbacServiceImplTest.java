@@ -3,17 +3,18 @@ package io.github.renhaowan.platform.agent.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.agent.auth.entity.AppRole;
 import io.github.renhaowan.platform.agent.auth.entity.AppRolePermission;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
+import io.github.renhaowan.platform.agent.auth.entity.AppUserRole;
 import io.github.renhaowan.platform.agent.auth.impl.RbacServiceImpl;
 import io.github.renhaowan.platform.agent.auth.mapper.AppRoleMapper;
 import io.github.renhaowan.platform.agent.auth.mapper.AppRolePermissionMapper;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.AppUserRoleMapper;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import io.github.renhaowan.platform.gateway.registry.mapper.ToolDefinitionMapper;
 import java.util.LinkedHashSet;
@@ -38,18 +39,22 @@ class RbacServiceImplTest {
     @Mock
     private AppRolePermissionMapper rolePermissionMapper;
     @Mock
+    private AppUserRoleMapper userRoleMapper;
+    @Mock
     private ToolDefinitionMapper toolDefinitionMapper;
 
     private RbacServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new RbacServiceImpl(userMapper, roleMapper, rolePermissionMapper, toolDefinitionMapper);
+        service = new RbacServiceImpl(userMapper, roleMapper, rolePermissionMapper,
+                userRoleMapper, toolDefinitionMapper);
     }
 
     @Test
-    void loadPrincipalCarriesRoleAndItsPermissions() {
-        when(userMapper.selectById(7L)).thenReturn(user("STAFF", AppUser.STATUS_ENABLED));
+    void loadPrincipalCarriesRolesAndTheirPermissions() {
+        when(userMapper.selectById(7L)).thenReturn(user(AppUser.STATUS_ENABLED));
+        when(userRoleMapper.selectList(any())).thenReturn(List.of(binding(7L, "STAFF")));
         when(rolePermissionMapper.selectList(any()))
                 .thenReturn(List.of(permission("booking:cancel"), permission("expense:approve")));
 
@@ -57,19 +62,46 @@ class RbacServiceImplTest {
 
         assertThat(principal).isPresent();
         assertThat(principal.get().uid()).isEqualTo(7L);
-        assertThat(principal.get().role()).isEqualTo("STAFF");
+        assertThat(principal.get().roles()).containsExactly("STAFF");
         assertThat(principal.get().permissions()).containsExactlyInAnyOrder("booking:cancel", "expense:approve");
     }
 
     @Test
-    void disabledOrRemovedOrRolelessAccountsLoadNothing() {
-        when(userMapper.selectById(1L)).thenReturn(user("ADMIN", 0));
+    void disabledOrRemovedAccountsLoadNothing() {
+        when(userMapper.selectById(1L)).thenReturn(user(0));
         when(userMapper.selectById(2L)).thenReturn(null);
-        when(userMapper.selectById(3L)).thenReturn(user("  ", AppUser.STATUS_ENABLED));
 
         assertThat(service.loadPrincipal(1L)).isEmpty();
         assertThat(service.loadPrincipal(2L)).isEmpty();
-        assertThat(service.loadPrincipal(3L)).isEmpty();
+    }
+
+    @Test
+    void rolelessAccountLoadsWithEmptyRolesAndPermissions() {
+        when(userMapper.selectById(3L)).thenReturn(user(AppUser.STATUS_ENABLED));
+        when(userRoleMapper.selectList(any())).thenReturn(List.of());
+
+        Optional<UserPrincipal> principal = service.loadPrincipal(3L);
+
+        assertThat(principal).isPresent();
+        assertThat(principal.get().roles()).isEmpty();
+        assertThat(principal.get().permissions()).isEmpty();
+    }
+
+    @Test
+    void permissionsOfRolesMergesMultipleRoles() {
+        when(rolePermissionMapper.selectList(any())).thenReturn(List.of(
+                permission("booking:cancel"), permission("expense:approve"), permission("booking:cancel")));
+
+        assertThat(service.permissionsOfRoles(Set.of("STAFF", "reviewer")))
+                .containsExactlyInAnyOrder("booking:cancel", "expense:approve");
+    }
+
+    @Test
+    void rolesOfUserSkipsBlankRows() {
+        when(userRoleMapper.selectList(any())).thenReturn(List.of(
+                binding(7L, "STAFF"), binding(7L, "  "), binding(7L, null), binding(7L, "reviewer")));
+
+        assertThat(service.rolesOfUser(7L)).containsExactly("STAFF", "reviewer");
     }
 
     @Test
@@ -135,12 +167,19 @@ class RbacServiceImplTest {
         assertThat(roles).allSatisfy(view -> assertThat(view.permissions()).containsExactly("*"));
     }
 
-    private static AppUser user(String role, int status) {
+    private static AppUser user(int status) {
         AppUser user = new AppUser();
         user.setId(7L);
-        user.setRole(role);
+        user.setUsername("user-7");
         user.setStatus(status);
         return user;
+    }
+
+    private static AppUserRole binding(long userId, String roleCode) {
+        AppUserRole row = new AppUserRole();
+        row.setUserId(userId);
+        row.setRoleCode(roleCode);
+        return row;
     }
 
     private static AppRole role(String code, int seeded) {

@@ -5,13 +5,16 @@ import io.github.renhaowan.platform.agent.auth.AppUserAdminService;
 import io.github.renhaowan.platform.agent.auth.AppUserAdminService.UserView;
 import io.github.renhaowan.platform.agent.auth.entity.AppRole;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
+import io.github.renhaowan.platform.agent.auth.entity.AppUserRole;
 import io.github.renhaowan.platform.agent.auth.mapper.AppRoleMapper;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.AppUserRoleMapper;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.common.QueryKeywords;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -30,6 +33,7 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
 
     private final AppUserMapper userMapper;
     private final AppRoleMapper roleMapper;
+    private final AppUserRoleMapper userRoleMapper;
 
     @Override
     public PageResult<UserView> page(PageQuery page, String keyword, String role, Boolean enabled) {
@@ -46,7 +50,13 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
             });
         }
         if (role != null && !role.isBlank()) {
-            query.eq("role", role.strip());
+            List<AppUserRole> bindings = userRoleMapper.selectList(
+                    new QueryWrapper<AppUserRole>().eq("role_code", role.strip()));
+            List<Long> ids = bindings.stream().map(AppUserRole::getUserId).distinct().toList();
+            if (ids.isEmpty()) {
+                return PageResult.of(List.of(), 0, page);
+            }
+            query.in("id", ids);
         }
         if (enabled != null) {
             query.eq("status", enabled ? AppUser.STATUS_ENABLED : 0);
@@ -56,9 +66,12 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
             return PageResult.of(List.of(), 0, page);
         }
         query.orderByAsc("id").last(page.limitClause());
+        List<AppUser> users = userMapper.selectList(query);
+        Map<Long, String> rolesByUser = rolesOf(users.stream().map(AppUser::getId).toList());
         Map<String, String> roleNames = roleNames();
-        List<UserView> items = userMapper.selectList(query).stream()
-                .map(user -> AppUserAdminService.view(user, roleNames.get(user.getRole())))
+        List<UserView> items = users.stream()
+                .map(user -> AppUserAdminService.view(user, rolesByUser.get(user.getId()),
+                        roleNames.get(rolesByUser.get(user.getId()))))
                 .toList();
         return PageResult.of(items, total, page);
     }
@@ -84,7 +97,6 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         AppUser user = new AppUser();
         user.setUsername(username);
         user.setPasswordHash(PasswordHasher.hash(password));
-        user.setRole(role.getCode());
         user.setStatus(AppUser.STATUS_ENABLED);
         user.setCreatedAt(LocalDateTime.now());
         try {
@@ -92,7 +104,11 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         } catch (DuplicateKeyException e) {
             throw new IllegalArgumentException("用户名已存在：" + username);
         }
-        return AppUserAdminService.view(user, role.getName());
+        AppUserRole row = new AppUserRole();
+        row.setUserId(user.getId());
+        row.setRoleCode(role.getCode());
+        userRoleMapper.insert(row);
+        return AppUserAdminService.view(user, role.getCode(), role.getName());
     }
 
     @Override
@@ -112,7 +128,8 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
             user.setStatus(AppUser.STATUS_ENABLED);
             userMapper.updateById(user);
         }
-        return Optional.of(AppUserAdminService.view(user, roleNames().get(user.getRole())));
+        String role = firstRoleOf(userId);
+        return Optional.of(AppUserAdminService.view(user, role, roleNames().get(role)));
     }
 
     @Override
@@ -122,31 +139,70 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
             return Optional.empty();
         }
         AppRole role = requireRole(roleCode);
-        if (role.getCode().equals(user.getRole())) {
-            return Optional.of(AppUserAdminService.view(user, role.getName()));
+        String current = firstRoleOf(userId);
+        if (role.getCode().equals(current)) {
+            return Optional.of(AppUserAdminService.view(user, role.getCode(), role.getName()));
         }
         if (userId == actorUid) {
             throw new IllegalArgumentException("不能修改当前登录账号的角色");
         }
         guardLastEnabledAdmin(user, "变更角色");
-        user.setRole(role.getCode());
-        userMapper.updateById(user);
-        return Optional.of(AppUserAdminService.view(user, role.getName()));
+        userRoleMapper.delete(new QueryWrapper<AppUserRole>().eq("user_id", userId));
+        AppUserRole row = new AppUserRole();
+        row.setUserId(userId);
+        row.setRoleCode(role.getCode());
+        userRoleMapper.insert(row);
+        return Optional.of(AppUserAdminService.view(user, role.getCode(), role.getName()));
     }
 
     private void guardLastEnabledAdmin(AppUser target, String action) {
-        boolean isEnabledAdmin = AppUser.ROLE_ADMIN.equals(target.getRole())
+        boolean isEnabledAdmin = hasRole(target.getId(), AppUser.ROLE_ADMIN)
                 && target.getStatus() != null && target.getStatus() == AppUser.STATUS_ENABLED;
         if (!isEnabledAdmin) {
             return;
         }
-        Long otherEnabledAdmins = userMapper.selectCount(new QueryWrapper<AppUser>()
-                .eq("role", AppUser.ROLE_ADMIN)
-                .eq("status", AppUser.STATUS_ENABLED)
-                .ne("id", target.getId()));
+        List<Long> otherAdminIds = userRoleMapper.selectList(new QueryWrapper<AppUserRole>()
+                        .eq("role_code", AppUser.ROLE_ADMIN)).stream()
+                .map(AppUserRole::getUserId)
+                .filter(id -> id != null && !id.equals(target.getId()))
+                .distinct()
+                .toList();
+        Long otherEnabledAdmins = otherAdminIds.isEmpty() ? 0L : userMapper.selectCount(
+                new QueryWrapper<AppUser>().in("id", otherAdminIds).eq("status", AppUser.STATUS_ENABLED));
         if (otherEnabledAdmins == null || otherEnabledAdmins == 0) {
             throw new IllegalArgumentException("至少保留一个启用的管理员账号，不能" + action + "最后一个管理员");
         }
+    }
+
+    private boolean hasRole(long userId, String roleCode) {
+        Long count = userRoleMapper.selectCount(new QueryWrapper<AppUserRole>()
+                .eq("user_id", userId).eq("role_code", roleCode));
+        return count != null && count > 0;
+    }
+
+    private String firstRoleOf(long userId) {
+        for (AppUserRole row : userRoleMapper.selectList(
+                new QueryWrapper<AppUserRole>().eq("user_id", userId))) {
+            if (row.getRoleCode() != null && !row.getRoleCode().isBlank()) {
+                return row.getRoleCode();
+            }
+        }
+        return null;
+    }
+
+    private Map<Long, String> rolesOf(List<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> roles = new LinkedHashMap<>();
+        for (AppUserRole row : userRoleMapper.selectList(
+                new QueryWrapper<AppUserRole>().in("user_id", userIds))) {
+            if (row.getUserId() != null && row.getRoleCode() != null
+                    && !row.getRoleCode().isBlank()) {
+                roles.putIfAbsent(row.getUserId(), row.getRoleCode());
+            }
+        }
+        return roles;
     }
 
     private AppRole requireRole(String roleCode) {
