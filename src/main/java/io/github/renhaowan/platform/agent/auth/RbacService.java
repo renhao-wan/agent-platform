@@ -5,50 +5,58 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 轻量 RBAC：用户多角色（app_user_role）+ 角色-权限映射（app_role_permission）。
+ * RBAC：用户多角色（app_user_role）+ 角色-权限映射（app_role_permission）。
  * <p>JWT 只证明身份（uid），角色与权限每次请求从库加载——停用、降权在下一个请求生效。
- * 权限码由平台内置（{@code admin:*}）、业务契约声明与管理员工具治理配置共同构成，
- * 平台只存储与比对，不解释业务语义。{@code *} 为通配权限。
+ * 权限码由平台内置（{@link PlatformPermission}）与业务契约/工具治理声明共同构成，
+ * 平台只存储与比对，不解释业务语义。
  */
 public interface RbacService {
 
     String WILDCARD = "*";
 
-    String ADMIN_CONSOLE = "admin:console";
-    String ADMIN_SOURCE = "admin:source";
-    String ADMIN_TOOL = "admin:tool";
-    String ADMIN_RBAC = "admin:rbac";
-
-    /** 平台内置权限码（契约声明与管理员治理配置的权限从工具表动态汇总）。 */
-    List<String> BUILTIN_PERMISSIONS = List.of(ADMIN_CONSOLE, ADMIN_SOURCE, ADMIN_TOOL, ADMIN_RBAC);
-
-    /**
-     * 按用户 id 加载当前身份与权限。用户不存在或已停用返回 empty（调用方翻译为 401）。
-     */
     Optional<UserPrincipal> loadPrincipal(long uid);
 
-    /** 用户绑定的全部角色码。 */
     Set<String> rolesOfUser(long uid);
 
-    /** 多个角色的权限并集。 */
-    Set<String> permissionsOfRoles(Set<String> roles);
-
-    /** 角色当前拥有的权限码；角色不存在时为空集合。 */
     Set<String> permissionsOfRole(String role);
 
-    /** 全部角色及其权限（管理端矩阵）。 */
+    Set<String> permissionsOfRoles(Set<String> roles);
+
     List<RoleView> listRoles();
 
-    /** 可分配的权限码全集：内置 + 契约声明的权限码。 */
-    List<String> knownPermissions();
+    RoleView createRole(RoleCommand command);
+
+    RoleView updateRole(String code, RoleUpdateCommand command);
+
+    void deleteRole(String code);
 
     /**
-     * 覆盖式更新某角色的权限集合。旧映射先删后插，整体在一个事务内。
+     * 覆盖式更新某角色的权限集合；权限码须符合 {@link PermissionCodes} 格式。
      *
-     * @throws IllegalArgumentException 角色不存在
+     * @throws IllegalArgumentException 角色不存在或权限码非法
      */
     void replacePermissions(String roleCode, Set<String> permissions);
 
-    record RoleView(String code, String name, String description, boolean builtin, Set<String> permissions) {
+    /** 权限目录：平台管理 / 各业务来源 / 已失效 三组只读聚合。 */
+    PermissionCatalogView permissionCatalog();
+
+    record RoleCommand(String code, String name, String description) {
+    }
+
+    record RoleUpdateCommand(String name, String description) {
+    }
+
+    record RoleView(String code, String name, String description, boolean builtin,
+                    Set<String> permissions, long userCount) {
+    }
+
+    record PermissionItem(String code, String name, String description, String source,
+                          int referencedByTools, boolean stale) {
+    }
+
+    record PermissionGroup(String key, String title, String sourceKey, List<PermissionItem> permissions) {
+    }
+
+    record PermissionCatalogView(List<PermissionGroup> groups) {
     }
 }
