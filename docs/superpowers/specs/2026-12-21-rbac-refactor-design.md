@@ -173,7 +173,7 @@ CREATE INDEX IF NOT EXISTS idx_rbac_audit_created_at ON rbac_audit_log (created_
 
 - `UserView` 角色由单值改为 `roles: Set<String>`（含角色名）。
 - 用户创建/角色变更请求体 `role` → `roles`（数组），直接改接口，不保留旧字段；角色必须存在。
-- 保护规则重写为 `guardLastRbacAdmin`：在变更后的状态上统计"启用且拥有 `admin:rbac`（或 `*`、`admin:*`）权限的用户数"，为 0 则拒绝。覆盖停用、改角色、删除角色（`deleteRole` 同样校验）三条路径。保留"不能停用自己 / 不能改自己的角色"的保护。
+- 保护规则重写为 `RbacGuard`：在变更后的状态上统计"启用且拥有 `admin:rbac`（或 `*`、`admin:*`）权限的用户数"，为 0 则拒绝。覆盖停用用户、变更用户角色两条路径（删除角色仅限未被任何用户绑定的角色，不会移除任何人的权限，无需额外校验）。保留"不能停用自己 / 不能改自己的角色"的保护。
 - 用户创建、停用、启用、角色变更写审计（`action`：`user.create` / `user.enable` / `user.disable` / `user.roles.update`）。
 
 ### 6.3 管理端接口与权限标注
