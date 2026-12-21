@@ -236,6 +236,33 @@ class RbacServiceImplTest {
                 });
     }
 
+    @Test
+    void permissionCatalogDoesNotMarkValidWildcardGrantsAsStale() {
+        when(toolDefinitionMapper.selectList(any())).thenReturn(List.of(tool("booking", "booking:cancel")));
+        when(rolePermissionMapper.selectList(isNull())).thenReturn(List.of(
+                permission("ADMIN", "*"), permission("STAFF", "booking:*")));
+
+        RbacService.PermissionCatalogView catalog = service.permissionCatalog();
+
+        assertThat(catalog.groups()).extracting(RbacService.PermissionGroup::key)
+                .containsExactly("platform", "source:booking");
+    }
+
+    @Test
+    void permissionCatalogMarksUnmatchedPrefixWildcardAsStale() {
+        when(toolDefinitionMapper.selectList(any())).thenReturn(List.of(tool("booking", "booking:cancel")));
+        when(rolePermissionMapper.selectList(isNull())).thenReturn(List.of(
+                permission("STAFF", "expense:*"), permission("STAFF", "booking:*")));
+
+        RbacService.PermissionCatalogView catalog = service.permissionCatalog();
+
+        assertThat(catalog.groups()).extracting(RbacService.PermissionGroup::key)
+                .containsExactly("platform", "source:booking", "stale");
+        RbacService.PermissionGroup stale = catalog.groups().get(2);
+        assertThat(stale.permissions()).extracting(RbacService.PermissionItem::code)
+                .containsExactly("expense:*");
+    }
+
     private static AppUser user(String username, int status) {
         AppUser user = new AppUser();
         user.setId(7L);

@@ -237,7 +237,14 @@ public class RbacServiceImpl implements RbacService {
         Set<String> stale = new TreeSet<>();
         for (AppRolePermission row : rolePermissionMapper.selectList(null)) {
             String code = row.getPermissionCode();
-            if (code != null && !code.isBlank() && !known.contains(code)) {
+            if (code == null || code.isBlank() || PermissionCodes.WILDCARD.equals(code)) {
+                continue;
+            }
+            // 前缀通配（如 booking:*）只要仍能匹配任一在场权限码就是合法授权，否则才算失效
+            boolean staleCode = code.endsWith(":*")
+                    ? known.stream().noneMatch(knownCode -> PermissionCodes.matches(code, knownCode))
+                    : !known.contains(code);
+            if (staleCode) {
                 stale.add(code);
             }
         }
