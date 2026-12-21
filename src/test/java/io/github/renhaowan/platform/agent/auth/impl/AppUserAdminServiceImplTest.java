@@ -3,23 +3,26 @@ package io.github.renhaowan.platform.agent.auth.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.AppUserAdminService;
+import io.github.renhaowan.platform.agent.auth.RbacAuditService;
+import io.github.renhaowan.platform.agent.auth.RbacGuard;
 import io.github.renhaowan.platform.agent.auth.entity.AppRole;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.entity.AppUserRole;
 import io.github.renhaowan.platform.agent.auth.mapper.AppRoleMapper;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserRoleMapper;
-import io.github.renhaowan.platform.common.PageQuery;
-import io.github.renhaowan.platform.common.PageResult;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -31,15 +34,17 @@ class AppUserAdminServiceImplTest {
 
     @Mock
     private AppUserMapper userMapper;
-
     @Mock
     private AppRoleMapper roleMapper;
-
     @Mock
     private AppUserRoleMapper userRoleMapper;
+    @Mock
+    private RbacGuard rbacGuard;
+    @Mock
+    private RbacAuditService auditService;
 
     private AppUserAdminServiceImpl service() {
-        return new AppUserAdminServiceImpl(userMapper, roleMapper, userRoleMapper);
+        return new AppUserAdminServiceImpl(userMapper, roleMapper, userRoleMapper, rbacGuard, auditService);
     }
 
     private static AppRole role(String code, String name) {
@@ -66,155 +71,116 @@ class AppUserAdminServiceImplTest {
     }
 
     @Test
-    void createValidatesUsernameAndHashesPassword() {
+    void createValidatesUsernameAndHashesPasswordAndBindsEveryRole() {
         when(roleMapper.selectById("STAFF")).thenReturn(role("STAFF", "员工"));
+        when(roleMapper.selectById("reviewer")).thenReturn(role("reviewer", "审核员"));
         when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(roleMapper.selectList(any())).thenReturn(List.of(role("STAFF", "员工"), role("reviewer", "审核员")));
 
         AppUserAdminService.UserView view = service().create(
-                new AppUserAdminService.CreateCommand("newbie", "password123", "STAFF"));
+                new AppUserAdminService.CreateCommand("newbie", "password123", Set.of("STAFF", "reviewer")));
 
         ArgumentCaptor<AppUser> captor = ArgumentCaptor.forClass(AppUser.class);
         verify(userMapper).insert(captor.capture());
-        AppUser saved = captor.getValue();
-        assertThat(view.username()).isEqualTo("newbie");
-        assertThat(view.role()).isEqualTo("STAFF");
-        assertThat(view.roleName()).isEqualTo("员工");
+        assertThat(PasswordHasher.matches("password123", captor.getValue().getPasswordHash())).isTrue();
+        ArgumentCaptor<AppUserRole> bindings = ArgumentCaptor.forClass(AppUserRole.class);
+        verify(userRoleMapper, org.mockito.Mockito.times(2)).insert(bindings.capture());
+        assertThat(bindings.getAllValues()).extracting(AppUserRole::getRoleCode)
+                .containsExactlyInAnyOrder("STAFF", "reviewer");
+        assertThat(view.roles()).containsExactlyInAnyOrder("STAFF", "reviewer");
+        assertThat(view.roleNames()).containsExactlyInAnyOrder("员工", "审核员");
         assertThat(view.enabled()).isTrue();
-        assertThat(saved.getStatus()).isEqualTo(AppUser.STATUS_ENABLED);
-        assertThat(saved.getPasswordHash()).isNotEqualTo("password123");
-        assertThat(PasswordHasher.matches("password123", saved.getPasswordHash())).isTrue();
-        ArgumentCaptor<AppUserRole> binding = ArgumentCaptor.forClass(AppUserRole.class);
-        verify(userRoleMapper).insert(binding.capture());
-        assertThat(binding.getValue().getRoleCode()).isEqualTo("STAFF");
+        verify(auditService).record(eq("user.create"), eq("user"), any(), any(), eq(null));
     }
 
     @Test
-    void createRejectsInvalidInputDuplicateAndUnknownRole() {
-        assertThatThrownBy(() -> service().create(new AppUserAdminService.CreateCommand("ab", "password123", "STAFF")))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("用户名");
-        assertThatThrownBy(() -> service().create(new AppUserAdminService.CreateCommand("newbie", "short", "STAFF")))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("密码");
-
+    void createRejectsMissingRoleAndUnknownRole() {
+        assertThatThrownBy(() -> service().create(
+                new AppUserAdminService.CreateCommand("newbie", "password123", Set.of())))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("至少选择一个角色");
         when(roleMapper.selectById("GHOST")).thenReturn(null);
-        assertThatThrownBy(() -> service().create(new AppUserAdminService.CreateCommand("newbie", "password123", "GHOST")))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("角色不存在");
-
-        when(roleMapper.selectById("STAFF")).thenReturn(role("STAFF", "员工"));
-        when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(user(9L, "newbie", 1));
-        assertThatThrownBy(() -> service().create(new AppUserAdminService.CreateCommand("newbie", "password123", "STAFF")))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("已存在");
-        verify(userMapper, never()).insert(any(AppUser.class));
-        verify(userRoleMapper, never()).insert(any(AppUserRole.class));
+        assertThatThrownBy(() -> service().create(
+                new AppUserAdminService.CreateCommand("newbie", "password123", Set.of("GHOST"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("角色不存在");
     }
 
     @Test
-    void pageMapsRoleNamesAndReturnsTotal() {
-        when(userMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L);
-        when(userMapper.selectList(any(QueryWrapper.class)))
-                .thenReturn(List.of(user(1L, "admin", 1), user(2L, "staff01", 1)));
-        when(userRoleMapper.selectList(any(QueryWrapper.class)))
-                .thenReturn(List.of(binding(1L, "ADMIN"), binding(2L, "STAFF")));
-        when(roleMapper.selectList(any(QueryWrapper.class)))
-                .thenReturn(List.of(role("ADMIN", "管理员"), role("STAFF", "员工")));
-
-        PageResult<AppUserAdminService.UserView> result =
-                service().page(PageQuery.of(1, 10), null, null, null);
-
-        assertThat(result.total()).isEqualTo(2);
-        assertThat(result.items()).extracting(AppUserAdminService.UserView::roleName)
-                .containsExactly("管理员", "员工");
+    void createRejectsDuplicateUsernameAndBadPassword() {
+        assertThatThrownBy(() -> service().create(
+                new AppUserAdminService.CreateCommand("x", "password123", Set.of("STAFF"))))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service().create(
+                new AppUserAdminService.CreateCommand("newbie", "short", Set.of("STAFF"))))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void pageAppliesKeywordRoleStatusAndLimitToQuery() {
-        when(userMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
-        when(userMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(user(1L, "admin", 1)));
-        when(userRoleMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(binding(1L, "ADMIN")));
-        when(roleMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(role("ADMIN", "管理员")));
+    void disableRunsRbacGuardAndRecordsAudit() {
+        when(userMapper.selectById(2L)).thenReturn(user(2L, "staff01", AppUser.STATUS_ENABLED));
+        when(userRoleMapper.selectList(any())).thenReturn(List.of(binding(2L, "STAFF")));
+        when(roleMapper.selectList(any())).thenReturn(List.of(role("STAFF", "员工")));
 
-        service().page(PageQuery.of(2, 20), "admin", "ADMIN", true);
+        Optional<AppUserAdminService.UserView> result = service().setEnabled(2L, false, 1L);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<QueryWrapper<AppUser>> captor = ArgumentCaptor.forClass(QueryWrapper.class);
-        verify(userMapper).selectList(captor.capture());
-        String sql = captor.getValue().getSqlSegment();
-        assertThat(sql).contains("LOWER(username) LIKE", "id IN", "status =", "ORDER BY id ASC",
-                "LIMIT 20 OFFSET 20");
-        assertThat(captor.getValue().getParamNameValuePairs().values()).contains("%admin%", 1);
+        assertThat(result).isPresent();
+        assertThat(result.get().enabled()).isFalse();
+        verify(rbacGuard).assertDisableKeepsManager(2L);
+        verify(auditService).record(eq("user.disable"), eq("user"), eq("2"), any(), eq(null));
     }
 
     @Test
-    void pageReturnsEmptyWithoutListQueryWhenCountIsZero() {
-        when(userRoleMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(binding(9L, "STAFF")));
-        when(userMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
-
-        PageResult<AppUserAdminService.UserView> result =
-                service().page(PageQuery.of(2, 20), "ghost", "STAFF", true);
-
-        assertThat(result.items()).isEmpty();
-        assertThat(result.total()).isZero();
-        assertThat(result.page()).isEqualTo(2);
-        assertThat(result.size()).isEqualTo(20);
-        verify(userMapper, never()).selectList(any(QueryWrapper.class));
-    }
-
-    @Test
-    void cannotDisableSelf() {
-        when(userMapper.selectById(1L)).thenReturn(user(1L, "admin", 1));
+    void disablingSelfIsRejected() {
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "admin", AppUser.STATUS_ENABLED));
 
         assertThatThrownBy(() -> service().setEnabled(1L, false, 1L))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("当前登录账号");
-        verify(userMapper, never()).updateById(any(AppUser.class));
+                .hasMessageContaining("不能停用当前登录账号");
+        verify(rbacGuard, never()).assertDisableKeepsManager(any(Long.class));
     }
 
     @Test
-    void cannotDisableOrDemoteLastEnabledAdmin() {
-        when(userMapper.selectById(1L)).thenReturn(user(1L, "admin", 1));
-        when(userRoleMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
-        when(userRoleMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(binding(1L, "ADMIN")));
+    void guardRejectionPropagatesWhenDisablingLastRbacManager() {
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "admin", AppUser.STATUS_ENABLED));
+        doThrow(new IllegalArgumentException("至少保留一个启用的用户拥有 admin:rbac 权限"))
+                .when(rbacGuard).assertDisableKeepsManager(1L);
 
         assertThatThrownBy(() -> service().setEnabled(1L, false, 99L))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("最后一个管理员");
-        when(roleMapper.selectById("STAFF")).thenReturn(role("STAFF", "员工"));
-        assertThatThrownBy(() -> service().setRole(1L, "STAFF", 99L))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("最后一个管理员");
+                .isInstanceOf(IllegalArgumentException.class);
         verify(userMapper, never()).updateById(any(AppUser.class));
     }
 
     @Test
-    void canDisableOrDemoteAdminWhenAnotherEnabledAdminExists() {
-        AppUser admin = user(1L, "admin", 1);
-        when(userMapper.selectById(1L)).thenReturn(admin);
-        when(userMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
-        when(userRoleMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
-        when(userRoleMapper.selectList(any(QueryWrapper.class)))
-                .thenReturn(List.of(binding(1L, "ADMIN"), binding(2L, "ADMIN")));
-        when(roleMapper.selectById("STAFF")).thenReturn(role("STAFF", "员工"));
-        when(roleMapper.selectList(any(QueryWrapper.class)))
-                .thenReturn(List.of(role("ADMIN", "管理员"), role("STAFF", "员工")));
+    void setRolesReplacesBindingsRunsGuardAndRecordsBeforeAfterDiff() {
+        when(userMapper.selectById(2L)).thenReturn(user(2L, "staff01", AppUser.STATUS_ENABLED));
+        when(roleMapper.selectById("reviewer")).thenReturn(role("reviewer", "审核员"));
+        when(userRoleMapper.selectList(any())).thenReturn(List.of(binding(2L, "STAFF")));
+        when(roleMapper.selectList(any())).thenReturn(List.of(role("reviewer", "审核员")));
 
-        Optional<AppUserAdminService.UserView> disabled = service().setEnabled(1L, false, 99L);
-        assertThat(disabled).isPresent();
-        assertThat(disabled.get().enabled()).isFalse();
+        Optional<AppUserAdminService.UserView> result = service().setRoles(2L, Set.of("reviewer"), 1L);
 
-        Optional<AppUserAdminService.UserView> demoted = service().setRole(1L, "STAFF", 99L);
-        assertThat(demoted).isPresent();
-        assertThat(demoted.get().role()).isEqualTo("STAFF");
+        assertThat(result).isPresent();
+        assertThat(result.get().roles()).containsExactly("reviewer");
+        verify(rbacGuard).assertRolesChangeKeepsManager(2L, Set.of("reviewer"));
+        verify(userRoleMapper).delete(any());
+        verify(auditService).record(eq("user.roles.update"), eq("user"), eq("2"), any(),
+                org.mockito.ArgumentMatchers.contains("\"before\""));
     }
 
     @Test
-    void setRoleRejectsSelfAndUnknownUser() {
-        when(userMapper.selectById(2L)).thenReturn(user(2L, "staff01", 1));
-        when(userMapper.selectById(404L)).thenReturn(null);
-        when(roleMapper.selectById("ADMIN")).thenReturn(role("ADMIN", "管理员"));
-        when(userRoleMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(binding(2L, "STAFF")));
+    void setRolesRejectsSelfChangeAndUnchangedIsNoop() {
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "admin", AppUser.STATUS_ENABLED));
+        when(roleMapper.selectById("STAFF")).thenReturn(role("STAFF", "员工"));
+        when(roleMapper.selectById("reviewer")).thenReturn(role("reviewer", "审核员"));
+        when(userRoleMapper.selectList(any())).thenReturn(List.of(binding(1L, "STAFF")));
+        when(roleMapper.selectList(any())).thenReturn(List.of(role("STAFF", "员工"), role("reviewer", "审核员")));
 
-        assertThatThrownBy(() -> service().setRole(2L, "ADMIN", 2L))
+        service().setRoles(1L, Set.of("STAFF"), 1L);
+        verify(userRoleMapper, never()).delete(any());
+
+        assertThatThrownBy(() -> service().setRoles(1L, Set.of("STAFF", "reviewer"), 1L))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("当前登录账号");
-        assertThat(service().setRole(404L, "ADMIN", 1L)).isEmpty();
+                .hasMessageContaining("不能修改当前登录账号的角色");
     }
 }

@@ -2,7 +2,8 @@ package io.github.renhaowan.platform.agent.auth.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.AppUserAdminService;
-import io.github.renhaowan.platform.agent.auth.AppUserAdminService.UserView;
+import io.github.renhaowan.platform.agent.auth.RbacAuditService;
+import io.github.renhaowan.platform.agent.auth.RbacGuard;
 import io.github.renhaowan.platform.agent.auth.entity.AppRole;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.entity.AppUserRole;
@@ -13,15 +14,19 @@ import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.common.QueryKeywords;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -34,6 +39,8 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
     private final AppUserMapper userMapper;
     private final AppRoleMapper roleMapper;
     private final AppUserRoleMapper userRoleMapper;
+    private final RbacGuard rbacGuard;
+    private final RbacAuditService auditService;
 
     @Override
     public PageResult<UserView> page(PageQuery page, String keyword, String role, Boolean enabled) {
@@ -52,10 +59,10 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         if (role != null && !role.isBlank()) {
             List<AppUserRole> bindings = userRoleMapper.selectList(
                     new QueryWrapper<AppUserRole>().eq("role_code", role.strip()));
-            List<Long> ids = bindings.stream().map(AppUserRole::getUserId).distinct().toList();
-            if (ids.isEmpty()) {
+            if (bindings.isEmpty()) {
                 return PageResult.of(List.of(), 0, page);
             }
+            List<Long> ids = bindings.stream().map(AppUserRole::getUserId).distinct().toList();
             query.in("id", ids);
         }
         if (enabled != null) {
@@ -67,16 +74,17 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         }
         query.orderByAsc("id").last(page.limitClause());
         List<AppUser> users = userMapper.selectList(query);
-        Map<Long, String> rolesByUser = rolesOf(users.stream().map(AppUser::getId).toList());
+        Map<Long, Set<String>> rolesByUser = rolesOf(users.stream().map(AppUser::getId).toList());
         Map<String, String> roleNames = roleNames();
         List<UserView> items = users.stream()
-                .map(user -> AppUserAdminService.view(user, rolesByUser.get(user.getId()),
-                        roleNames.get(rolesByUser.get(user.getId()))))
+                .map(user -> AppUserAdminService.view(user,
+                        rolesByUser.getOrDefault(user.getId(), Set.of()), roleNames))
                 .toList();
         return PageResult.of(items, total, page);
     }
 
     @Override
+    @Transactional
     public UserView create(CreateCommand command) {
         if (command == null) {
             throw new IllegalArgumentException("请求不能为空");
@@ -89,7 +97,7 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         if (password == null || password.length() < MIN_PASSWORD_LENGTH || password.length() > MAX_PASSWORD_LENGTH) {
             throw new IllegalArgumentException("密码长度需在 8-128 字符之间");
         }
-        AppRole role = requireRole(command.role());
+        Set<String> roles = requireRoles(command.roles());
         AppUser existing = userMapper.selectOne(new QueryWrapper<AppUser>().eq("username", username));
         if (existing != null) {
             throw new IllegalArgumentException("用户名已存在：" + username);
@@ -104,14 +112,19 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         } catch (DuplicateKeyException e) {
             throw new IllegalArgumentException("用户名已存在：" + username);
         }
-        AppUserRole row = new AppUserRole();
-        row.setUserId(user.getId());
-        row.setRoleCode(role.getCode());
-        userRoleMapper.insert(row);
-        return AppUserAdminService.view(user, role.getCode(), role.getName());
+        for (String roleCode : roles) {
+            AppUserRole row = new AppUserRole();
+            row.setUserId(user.getId());
+            row.setRoleCode(roleCode);
+            userRoleMapper.insert(row);
+        }
+        auditService.record("user.create", "user", String.valueOf(user.getId()),
+                "创建用户 " + username + "，角色 " + roles, null);
+        return AppUserAdminService.view(user, roles, roleNames());
     }
 
     @Override
+    @Transactional
     public Optional<UserView> setEnabled(long userId, boolean enabled, long actorUid) {
         AppUser user = userMapper.selectById(userId);
         if (user == null) {
@@ -121,100 +134,84 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
             if (userId == actorUid) {
                 throw new IllegalArgumentException("不能停用当前登录账号");
             }
-            guardLastEnabledAdmin(user, "停用");
+            rbacGuard.assertDisableKeepsManager(userId);
             user.setStatus(0);
             userMapper.updateById(user);
+            auditService.record("user.disable", "user", String.valueOf(userId),
+                    "停用用户 " + user.getUsername(), null);
         } else {
             user.setStatus(AppUser.STATUS_ENABLED);
             userMapper.updateById(user);
+            auditService.record("user.enable", "user", String.valueOf(userId),
+                    "启用用户 " + user.getUsername(), null);
         }
-        String role = firstRoleOf(userId);
-        return Optional.of(AppUserAdminService.view(user, role, roleNames().get(role)));
+        Set<String> roles = rolesOf(List.of(userId)).getOrDefault(userId, Set.of());
+        return Optional.of(AppUserAdminService.view(user, roles, roleNames()));
     }
 
     @Override
-    public Optional<UserView> setRole(long userId, String roleCode, long actorUid) {
+    @Transactional
+    public Optional<UserView> setRoles(long userId, Set<String> roles, long actorUid) {
         AppUser user = userMapper.selectById(userId);
         if (user == null) {
             return Optional.empty();
         }
-        AppRole role = requireRole(roleCode);
-        String current = firstRoleOf(userId);
-        if (role.getCode().equals(current)) {
-            return Optional.of(AppUserAdminService.view(user, role.getCode(), role.getName()));
+        Set<String> normalized = requireRoles(roles);
+        Set<String> before = rolesOf(List.of(userId)).getOrDefault(userId, Set.of());
+        if (before.equals(normalized)) {
+            return Optional.of(AppUserAdminService.view(user, before, roleNames()));
         }
         if (userId == actorUid) {
             throw new IllegalArgumentException("不能修改当前登录账号的角色");
         }
-        guardLastEnabledAdmin(user, "变更角色");
+        rbacGuard.assertRolesChangeKeepsManager(userId, normalized);
         userRoleMapper.delete(new QueryWrapper<AppUserRole>().eq("user_id", userId));
-        AppUserRole row = new AppUserRole();
-        row.setUserId(userId);
-        row.setRoleCode(role.getCode());
-        userRoleMapper.insert(row);
-        return Optional.of(AppUserAdminService.view(user, role.getCode(), role.getName()));
-    }
-
-    private void guardLastEnabledAdmin(AppUser target, String action) {
-        boolean isEnabledAdmin = hasRole(target.getId(), AppUser.ROLE_ADMIN)
-                && target.getStatus() != null && target.getStatus() == AppUser.STATUS_ENABLED;
-        if (!isEnabledAdmin) {
-            return;
+        for (String roleCode : normalized) {
+            AppUserRole row = new AppUserRole();
+            row.setUserId(userId);
+            row.setRoleCode(roleCode);
+            userRoleMapper.insert(row);
         }
-        List<Long> otherAdminIds = userRoleMapper.selectList(new QueryWrapper<AppUserRole>()
-                        .eq("role_code", AppUser.ROLE_ADMIN)).stream()
-                .map(AppUserRole::getUserId)
-                .filter(id -> id != null && !id.equals(target.getId()))
-                .distinct()
-                .toList();
-        Long otherEnabledAdmins = otherAdminIds.isEmpty() ? 0L : userMapper.selectCount(
-                new QueryWrapper<AppUser>().in("id", otherAdminIds).eq("status", AppUser.STATUS_ENABLED));
-        if (otherEnabledAdmins == null || otherEnabledAdmins == 0) {
-            throw new IllegalArgumentException("至少保留一个启用的管理员账号，不能" + action + "最后一个管理员");
+        auditService.record("user.roles.update", "user", String.valueOf(userId),
+                "修改用户 " + user.getUsername() + " 的角色",
+                RbacAuditService.diff(before, normalized));
+        return Optional.of(AppUserAdminService.view(user, normalized, roleNames()));
+    }
+
+    private Set<String> requireRoles(Set<String> roleCodes) {
+        if (roleCodes == null || roleCodes.isEmpty()) {
+            throw new IllegalArgumentException("至少选择一个角色");
         }
-    }
-
-    private boolean hasRole(long userId, String roleCode) {
-        Long count = userRoleMapper.selectCount(new QueryWrapper<AppUserRole>()
-                .eq("user_id", userId).eq("role_code", roleCode));
-        return count != null && count > 0;
-    }
-
-    private String firstRoleOf(long userId) {
-        for (AppUserRole row : userRoleMapper.selectList(
-                new QueryWrapper<AppUserRole>().eq("user_id", userId))) {
-            if (row.getRoleCode() != null && !row.getRoleCode().isBlank()) {
-                return row.getRoleCode();
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String roleCode : roleCodes) {
+            if (roleCode == null || roleCode.isBlank()) {
+                continue;
             }
+            String code = roleCode.strip();
+            AppRole role = roleMapper.selectById(code);
+            if (role == null) {
+                throw new IllegalArgumentException("角色不存在：" + code);
+            }
+            normalized.add(code);
         }
-        return null;
+        if (normalized.isEmpty()) {
+            throw new IllegalArgumentException("至少选择一个角色");
+        }
+        return normalized;
     }
 
-    private Map<Long, String> rolesOf(List<Long> userIds) {
+    private Map<Long, Set<String>> rolesOf(Collection<Long> userIds) {
         if (userIds == null || userIds.isEmpty()) {
             return Map.of();
         }
-        Map<Long, String> roles = new LinkedHashMap<>();
+        Map<Long, Set<String>> result = new LinkedHashMap<>();
         for (AppUserRole row : userRoleMapper.selectList(
                 new QueryWrapper<AppUserRole>().in("user_id", userIds))) {
-            if (row.getUserId() != null && row.getRoleCode() != null
-                    && !row.getRoleCode().isBlank()) {
-                roles.putIfAbsent(row.getUserId(), row.getRoleCode());
+            if (row.getUserId() != null && row.getRoleCode() != null) {
+                result.computeIfAbsent(row.getUserId(), k -> new LinkedHashSet<>()).add(row.getRoleCode());
             }
         }
-        return roles;
-    }
-
-    private AppRole requireRole(String roleCode) {
-        String code = roleCode == null ? "" : roleCode.strip();
-        if (code.isEmpty()) {
-            throw new IllegalArgumentException("角色不能为空");
-        }
-        AppRole role = roleMapper.selectById(code);
-        if (role == null) {
-            throw new IllegalArgumentException("角色不存在：" + code);
-        }
-        return role;
+        return result;
     }
 
     private Map<String, String> roleNames() {

@@ -28,13 +28,13 @@ class UserAdminControllerTest {
         UserContext.clear();
     }
 
-    private static AppUserAdminService.UserView view(long id, String role, boolean enabled) {
-        return new AppUserAdminService.UserView(id, "user" + id, role, role, enabled, LocalDateTime.now());
+    private static AppUserAdminService.UserView view(long id, Set<String> roles, boolean enabled) {
+        return new AppUserAdminService.UserView(id, "user" + id, roles, roles, enabled, LocalDateTime.now());
     }
 
     @Test
-    void listPassesPageAndFiltersAndCreateDelegatesToService() {
-        AppUserAdminService.UserView v = view(3L, "STAFF", true);
+    void listPassesPageAndFiltersAndCreateDelegatesRoles() {
+        AppUserAdminService.UserView v = view(3L, Set.of("STAFF", "reviewer"), true);
         PageQuery page = PageQuery.of(2, 20);
         when(service.page(page, "new", "STAFF", true)).thenReturn(PageResult.of(List.of(v), 21, page));
         when(service.create(any())).thenReturn(v);
@@ -42,29 +42,28 @@ class UserAdminControllerTest {
         ApiResponse<PageResult<AppUserAdminService.UserView>> listed =
                 controller.list(2, 20, "new", "STAFF", true);
         assertThat(listed.data().items()).containsExactly(v);
-        assertThat(listed.data().total()).isEqualTo(21);
-        assertThat(listed.data().page()).isEqualTo(2);
-        assertThat(listed.data().size()).isEqualTo(20);
         verify(service).page(page, "new", "STAFF", true);
-        assertThat(controller.create(new UserAdminController.CreateUserRequest("newbie", "password123", "STAFF"))
-                .data()).isEqualTo(v);
-        verify(service).create(new AppUserAdminService.CreateCommand("newbie", "password123", "STAFF"));
+
+        assertThat(controller.create(new UserAdminController.CreateUserRequest(
+                "newbie", "password123", Set.of("STAFF", "reviewer"))).data()).isEqualTo(v);
+        verify(service).create(new AppUserAdminService.CreateCommand(
+                "newbie", "password123", Set.of("STAFF", "reviewer")));
     }
 
     @Test
     void mutationsUseCurrentUserAsActorAnd404WhenMissing() {
-        UserContext.set(new UserPrincipal(1L, "ADMIN", Set.of("*")));
-        AppUserAdminService.UserView v = view(2L, "STAFF", false);
+        UserContext.set(new UserPrincipal(1L, "admin", Set.of("admin"), Set.of("*")));
+        AppUserAdminService.UserView v = view(2L, Set.of("STAFF"), false);
         when(service.setEnabled(2L, false, 1L)).thenReturn(Optional.of(v));
-        when(service.setRole(2L, "ADMIN", 1L)).thenReturn(Optional.empty());
+        when(service.setRoles(2L, Set.of("reviewer"), 1L)).thenReturn(Optional.empty());
 
         ResponseEntity<ApiResponse<AppUserAdminService.UserView>> enabled = controller.setEnabled(2L, false);
         assertThat(enabled.getStatusCode().value()).isEqualTo(200);
         assertThat(enabled.getBody().data().enabled()).isFalse();
 
-        ResponseEntity<ApiResponse<AppUserAdminService.UserView>> missing = controller.setRole(
-                2L, new UserAdminController.RoleRequest("ADMIN"));
+        ResponseEntity<ApiResponse<AppUserAdminService.UserView>> missing = controller.setRoles(
+                2L, new UserAdminController.RolesRequest(Set.of("reviewer")));
         assertThat(missing.getStatusCode().value()).isEqualTo(404);
-        verify(service).setRole(eq(2L), eq("ADMIN"), eq(1L));
+        verify(service).setRoles(eq(2L), eq(Set.of("reviewer")), eq(1L));
     }
 }

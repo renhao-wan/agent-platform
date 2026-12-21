@@ -5,7 +5,9 @@ import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,8 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 平台用户管理（管理后台，admin:console）：列表、创建、启停、改角色。
- * 对应待补项 A「新员工入职/离职」的人工维护入口；密码只在创建时设置，库内仅存 PBKDF2 摘要。
+ * 平台用户管理（管理后台，admin:users）：列表、创建、启停、分配多角色。
  */
 @RequiredArgsConstructor
 @RestController
@@ -31,10 +32,10 @@ public class UserAdminController {
             @NotBlank(message = "用户名不能为空") String username,
             @NotBlank(message = "密码不能为空")
             @Size(min = 8, max = 128, message = "密码长度需在 8-128 字符之间") String password,
-            @NotBlank(message = "角色不能为空") String role) {
+            @NotEmpty(message = "角色不能为空") Set<String> roles) {
     }
 
-    public record RoleRequest(@NotBlank(message = "角色不能为空") String role) {
+    public record RolesRequest(@NotEmpty(message = "角色不能为空") Set<String> roles) {
     }
 
     private final AppUserAdminService userAdminService;
@@ -52,7 +53,7 @@ public class UserAdminController {
     @PostMapping
     public ApiResponse<AppUserAdminService.UserView> create(@RequestBody @Valid CreateUserRequest request) {
         return ApiResponse.ok(userAdminService.create(
-                new AppUserAdminService.CreateCommand(request.username(), request.password(), request.role())));
+                new AppUserAdminService.CreateCommand(request.username(), request.password(), request.roles())));
     }
 
     @PutMapping("/{id}/enabled")
@@ -64,11 +65,11 @@ public class UserAdminController {
                 .orElseGet(() -> ResponseEntity.status(404).body(ApiResponse.error(404, "用户不存在：" + id)));
     }
 
-    @PutMapping("/{id}/role")
-    public ResponseEntity<ApiResponse<AppUserAdminService.UserView>> setRole(
-            @PathVariable long id, @RequestBody @Valid RoleRequest request) {
+    @PutMapping("/{id}/roles")
+    public ResponseEntity<ApiResponse<AppUserAdminService.UserView>> setRoles(
+            @PathVariable long id, @RequestBody @Valid RolesRequest request) {
         long actorUid = currentUid();
-        return userAdminService.setRole(id, request.role(), actorUid)
+        return userAdminService.setRoles(id, request.roles(), actorUid)
                 .map(view -> ResponseEntity.ok(ApiResponse.ok(view)))
                 .orElseGet(() -> ResponseEntity.status(404).body(ApiResponse.error(404, "用户不存在：" + id)));
     }
