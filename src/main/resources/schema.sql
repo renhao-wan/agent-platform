@@ -213,7 +213,7 @@ CREATE TABLE IF NOT EXISTS app_role_permission (
 );
 CREATE INDEX IF NOT EXISTS idx_role_permission_code ON app_role_permission (permission_code);
 
--- 用户-角色多对多（取代 app_user.role 单列）
+-- 用户-角色多对多（取代早期单角色列）
 CREATE TABLE IF NOT EXISTS app_user_role (
     user_id   BIGINT      NOT NULL,
     role_code VARCHAR(32) NOT NULL,

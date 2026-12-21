@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 出站映射管理（admin:console）：维护平台用户 → 业务系统用户号。
+ * 出站映射管理（admin:mappings）：维护平台用户 → 业务系统用户号。
  * <p>
  * 单条增删改用 PUT/DELETE；真实后台用户量大时用 CSV 批量导入。
  */

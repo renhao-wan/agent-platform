@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 管理端个人令牌绑定查看与撤销（/admin/user-tokens，走 admin:console）。
+ * 管理端个人令牌绑定查看与撤销（/admin/user-tokens，权限 admin:user-tokens）。
  * 管理员只可查看绑定状态/后台用户名并撤销，不能代录或查看令牌原文（不做管理员代录）。
  */
 @RequiredArgsConstructor

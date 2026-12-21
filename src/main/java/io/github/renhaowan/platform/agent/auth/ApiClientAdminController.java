@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 调用方管理（admin:console）：查看/创建 API 客户端、启停，以及按调用方查会话与用量。
+ * 调用方管理（admin:clients）：查看/创建 API 客户端、启停，以及按调用方查会话与用量。
  * <p>
  * 客户端密钥只在创建响应里返回一次明文，库内只存摘要。
  */

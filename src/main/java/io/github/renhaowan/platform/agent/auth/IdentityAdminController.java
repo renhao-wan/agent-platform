@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 入站身份绑定管理（admin:console）：外部身份 ↔ 平台用户。
+ * 入站身份绑定管理（admin:identities）：外部身份 ↔ 平台用户。
  * <p>
  * 未绑定的外部用户在交换接口会被拒绝并提示「请联系管理员绑定」，由管理员在这里完成绑定。
  */
