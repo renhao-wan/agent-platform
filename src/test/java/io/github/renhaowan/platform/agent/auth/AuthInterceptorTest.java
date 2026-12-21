@@ -67,6 +67,12 @@ class AuthInterceptorTest {
         }
     }
 
+    @Anonymous
+    static class AnonymousTypeHandler {
+        void open() {
+        }
+    }
+
     private static HandlerMethod handler(Object bean, String methodName) throws NoSuchMethodException {
         for (java.lang.reflect.Method method : bean.getClass().getDeclaredMethods()) {
             if (method.getName().equals(methodName)) {
@@ -93,6 +99,28 @@ class AuthInterceptorTest {
 
         assertThat(allowed).isTrue();
         verify(rbacService, never()).loadPrincipal(anyLong());
+    }
+
+    @Test
+    void classLevelAnonymousSkipsTokenAndRbacLookup() throws Exception {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        boolean allowed = interceptor.preHandle(request("/api/v1/user-tokens/bind/abc", null), response,
+                handler(new AnonymousTypeHandler(), "open"));
+
+        assertThat(allowed).isTrue();
+        verify(rbacService, never()).loadPrincipal(anyLong());
+    }
+
+    @Test
+    void afterConcurrentHandlingStartedClearsContext() throws Exception {
+        UserContext.set(new UserPrincipal(7L, "zhang", Set.of("STAFF"), Set.of()));
+        assertThat(UserContext.get()).isNotNull();
+
+        interceptor.afterConcurrentHandlingStarted(request("/api/v1/chat", null),
+                new MockHttpServletResponse(), handler(new SampleHandler(), "plain"));
+
+        assertThat(UserContext.get()).isNull();
     }
 
     @Test

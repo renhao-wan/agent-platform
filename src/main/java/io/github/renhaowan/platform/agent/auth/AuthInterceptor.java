@@ -12,16 +12,19 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.method.HandlerMethod;
-import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 
 /**
  * 统一的认证与授权拦截器（注册在 /api/** 与 /admin/**）。
  * <p>默认拒绝：未标 {@link Anonymous} 的接口一律要求有效 Bearer JWT 并回库加载身份与权限；
  * 带 {@link RequiresPermission} 的接口校验权限码（满足任意一个即可，通配匹配）；路径以 /admin
  * 开头但未声明权限的接口直接 403（启动时另有 {@link AdminPermissionGuard} 拦截）。
+ * <p>同步请求在 {@link #afterCompletion} 清理 {@link UserContext}；SSE 等异步请求
+ * Spring 跳过 afterCompletion，由 {@link #afterConcurrentHandlingStarted} 清理，
+ * 避免身份残留在处理首跳的容器线程上。
  */
 @RequiredArgsConstructor
-public class AuthInterceptor implements HandlerInterceptor {
+public class AuthInterceptor implements AsyncHandlerInterceptor {
 
     public static final String HEADER_AUTHORIZATION = "Authorization";
     public static final String BEARER_PREFIX = "Bearer ";
@@ -80,6 +83,12 @@ public class AuthInterceptor implements HandlerInterceptor {
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response,
                                 Object handler, Exception ex) {
+        UserContext.clear();
+    }
+
+    @Override
+    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response,
+                                               Object handler) {
         UserContext.clear();
     }
 
