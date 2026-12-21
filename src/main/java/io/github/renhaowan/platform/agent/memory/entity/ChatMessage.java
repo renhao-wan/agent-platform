@@ -28,17 +28,4 @@ public class ChatMessage {
     /** 产生这条消息的那次请求的 traceId，便于按日志/前端报障号回查对话内容。 */
     private String traceId;
     private LocalDateTime createdAt;
-
-    /** 追加一条对话消息时使用，避免逐字段赋值。 */
-    public static ChatMessage of(String sessionKey, String role, String content, String toolName,
-                                 String toolArguments, String traceId) {
-        ChatMessage message = new ChatMessage();
-        message.sessionKey = sessionKey;
-        message.role = role;
-        message.content = content;
-        message.toolName = toolName;
-        message.toolArguments = toolArguments;
-        message.traceId = traceId;
-        return message;
-    }
 }

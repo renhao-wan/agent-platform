@@ -43,8 +43,13 @@ public class AgentSessionServiceImpl implements AgentSessionService {
     @Override
     public void appendMessage(String sessionKey, String role, String content, String toolName,
                               String toolArguments) {
-        ChatMessage message = ChatMessage.of(sessionKey, role, content, toolName, toolArguments,
-                io.github.renhaowan.platform.common.TraceContext.currentTraceId());
+        ChatMessage message = new ChatMessage();
+        message.setSessionKey(sessionKey);
+        message.setRole(role);
+        message.setContent(content);
+        message.setToolName(toolName);
+        message.setToolArguments(toolArguments);
+        message.setTraceId(io.github.renhaowan.platform.common.TraceContext.currentTraceId());
         messageMapper.insert(message);
     }
 
