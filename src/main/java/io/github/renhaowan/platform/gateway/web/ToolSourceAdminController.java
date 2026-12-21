@@ -1,5 +1,7 @@
 package io.github.renhaowan.platform.gateway.web;
 
+import io.github.renhaowan.platform.agent.auth.AuthInterceptor;
+import io.github.renhaowan.platform.agent.auth.RequiresPermission;
 import io.github.renhaowan.platform.common.ApiResponse;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
@@ -24,7 +26,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 契约来源的注册、启停、对账与可观测性入口。整个 /admin/** 由 JwtAuthFilter 按 URI 映射权限码校验。
+ * 契约来源的注册、启停、对账与可观测性入口。整个 /admin/** 由 {@link AuthInterceptor} 按 {@link RequiresPermission} 校验。
  * <p>
  * 这里能编辑的只有"来源"：契约地址、调用基地址、服务凭证、鉴权类型、启停。工具定义永远由拉到的
  * 契约推导；启用、权限要求与人工确认在工具目录（/admin/tools）维护。
@@ -34,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/admin/sources")
+@RequiresPermission("admin:sources")
 public class ToolSourceAdminController {
 
     public record CredentialRequest(String strategyType, Map<String, String> publicConfig,

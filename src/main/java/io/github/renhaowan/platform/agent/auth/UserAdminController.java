@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/admin/users")
+@RequiresPermission("admin:users")
 public class UserAdminController {
 
     public record CreateUserRequest(

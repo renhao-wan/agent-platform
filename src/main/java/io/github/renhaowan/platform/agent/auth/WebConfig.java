@@ -1,21 +1,24 @@
 package io.github.renhaowan.platform.agent.auth;
 
-import org.springframework.boot.web.servlet.FilterRegistrationBean;
-import org.springframework.context.annotation.Bean;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Servlet 过滤器装配：唯一的鉴权入口是 JwtAuthFilter（JWT 身份 + 请求时加载的 RBAC 权限）。
+ * 拦截器装配：{@link AuthInterceptor} 覆盖 /api/** 与 /admin/**，
+ * 未标 {@link Anonymous} 的接口默认要求登录；/admin 接口按 {@link RequiresPermission} 校验权限。
  */
 @Configuration
-public class WebConfig {
+@RequiredArgsConstructor
+public class WebConfig implements WebMvcConfigurer {
 
-    @Bean
-    public FilterRegistrationBean<JwtAuthFilter> jwtAuthFilter(JwtService jwtService, RbacService rbacService) {
-        FilterRegistrationBean<JwtAuthFilter> registration =
-                new FilterRegistrationBean<>(new JwtAuthFilter(jwtService, rbacService));
-        registration.addUrlPatterns("/*");
-        registration.setOrder(1);
-        return registration;
+    private final JwtService jwtService;
+    private final RbacService rbacService;
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(new AuthInterceptor(jwtService, rbacService))
+                .addPathPatterns("/api/**", "/admin/**");
     }
 }

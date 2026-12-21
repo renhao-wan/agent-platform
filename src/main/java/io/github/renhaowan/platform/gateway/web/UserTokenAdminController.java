@@ -1,5 +1,6 @@
 package io.github.renhaowan.platform.gateway.web;
 
+import io.github.renhaowan.platform.agent.auth.RequiresPermission;
 import io.github.renhaowan.platform.common.ApiResponse;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/admin/user-tokens")
+@RequiresPermission("admin:user-tokens")
 public class UserTokenAdminController {
 
     private final UserTokenService userTokenService;

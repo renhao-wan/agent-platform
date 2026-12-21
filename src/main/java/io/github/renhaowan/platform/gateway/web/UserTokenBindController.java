@@ -1,5 +1,6 @@
 package io.github.renhaowan.platform.gateway.web;
 
+import io.github.renhaowan.platform.agent.auth.Anonymous;
 import io.github.renhaowan.platform.common.ApiResponse;
 import io.github.renhaowan.platform.gateway.usertoken.UserTokenProperties;
 import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/api/v1/user-tokens")
+@Anonymous
 public class UserTokenBindController {
 
     public record BindTokenRequest(@NotBlank(message = "个人令牌不能为空")

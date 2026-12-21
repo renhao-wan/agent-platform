@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/admin/clients")
+@RequiresPermission("admin:clients")
 public class ApiClientAdminController {
 
     public record CreateClientRequest(

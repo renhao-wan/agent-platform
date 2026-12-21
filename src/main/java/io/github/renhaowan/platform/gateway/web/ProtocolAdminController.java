@@ -1,6 +1,7 @@
 package io.github.renhaowan.platform.gateway.web;
 
 import io.github.renhaowan.platform.agent.AgentProperties;
+import io.github.renhaowan.platform.agent.auth.RequiresPermission;
 import io.github.renhaowan.platform.common.ApiResponse;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/admin")
+@RequiresPermission("admin:tools")
 public class ProtocolAdminController {
 
     public record ToolView(Long id, String name, String description, String httpMethod,

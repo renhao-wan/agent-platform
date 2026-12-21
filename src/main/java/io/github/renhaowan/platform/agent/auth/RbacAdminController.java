@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/admin/rbac")
+@RequiresPermission("admin:rbac")
 @RequiredArgsConstructor
 public class RbacAdminController {
 
@@ -28,6 +29,7 @@ public class RbacAdminController {
     private final RbacService rbacService;
 
     @GetMapping("/roles")
+    @RequiresPermission({"admin:rbac", "admin:users"})
     public ApiResponse<List<RbacService.RoleView>> roles() {
         return ApiResponse.ok(rbacService.listRoles());
     }

@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/admin/identities")
+@RequiresPermission("admin:identities")
 public class IdentityAdminController {
 
     public record BindRequest(@NotNull(message = "userId 不能为空") Long userId) {
