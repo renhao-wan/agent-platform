@@ -1,5 +1,7 @@
 # 决策 10：JWT 只承载身份，角色与权限每次请求回库加载
 
+> 2026-12-21 更新：单角色（`app_user.role`）、不做角色 CRUD、管理端按 URL 前缀映射权限码这几项已被 `docs/superpowers/specs/2026-12-21-rbac-refactor-design.md` 取代；"JWT 只承载身份（uid + cid）、角色与权限每请求回库加载"继续有效，现为多角色（`app_user_role`）+ 前缀通配 + 注解声明式鉴权。
+
 日期：2026-10-20　状态：已采纳
 
 ## 背景

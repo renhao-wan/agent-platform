@@ -86,7 +86,7 @@
 
 | 层 | 职责 | 关键点 |
 |---|---|---|
-| ① 用户接入层 | 认识"你是谁"，把角色与权限带到执行点 | JWT 只带 uid；每请求回库加载 RBAC；`/admin/**` 按 URI 映射权限码；不在这一层裁剪工具 |
+| ① 用户接入层 | 认识"你是谁"，把角色与权限带到执行点 | JWT 只带 uid + cid；每请求回库加载多角色与权限并集；`AuthInterceptor` 默认要求登录（`@Anonymous` 例外），`@RequiresPermission` 按权限码校验（`/admin` 漏标注解启动失败）；不在这一层裁剪工具 |
 | ② Agent 运行时 | 决定"怎么做"：选工具、造参数、看结果、定下一步 | 显式 ReAct 循环，每步可插桩（事件 / 确认 / 上限） |
 | ③ 工具层 | 决定"怎么安全地做"：清单组装、执行点鉴权、转发 | 与 ② 同进程，`ToolGateway` 一次方法调用即达 |
 | 业务系统 | 只提供接口（OpenAPI 文档） | 对 AI 零感知 |
@@ -134,19 +134,19 @@
 
 ## 4. 用户权限：核心原则与三道闸门
 
-### 4.0 权限模型：轻量 RBAC（单角色 + 角色-权限映射）
+### 4.0 权限模型：RBAC（多角色 + 注解声明式鉴权）
 
-JWT 只证明身份，不承载授权。token 只带 `uid` 与调用方标识 `cid`（+ iat/exp），不含角色或权限——两者都是服务端签发时确定的不变身份，角色与权限才是可变的服务端状态。角色是可变的服务端状态，写进 token 就意味着降权要等 token 过期，而常见实现又会退化成不可撤回的字符串。`JwtAuthFilter` 每次请求解析 uid 后调用 `RbacService.loadPrincipal(uid)`，回库读 `app_user.status/role` 与 `app_role_permission`，构造 `UserPrincipal(uid, role, permissions, clientId)` 写入 `UserContext`。停用账号、收回权限都在下一个请求生效，不需要撤销接口、黑名单或 token version。
+JWT 只证明身份，不承载授权。token 只带 `uid` 与调用方标识 `cid`（+ iat/exp），不含角色或权限——两者都是服务端签发时确定的不变身份，角色与权限才是可变的服务端状态。角色是可变的服务端状态，写进 token 就意味着降权要等 token 过期，而常见实现又会退化成不可撤回的字符串。`AuthInterceptor` 每次请求解析 uid 后调用 `RbacService.loadPrincipal(uid)`，回库读 `app_user.status`、`app_user_role` 与 `app_role_permission`，合并用户全部角色的权限构造 `UserPrincipal(uid, username, roles, permissions, clientId)` 写入 `UserContext`。停用账号、收回权限都在下一个请求生效，不需要撤销接口、黑名单或 token version。
 
 登录与凭证：`JWT_SECRET` 至少 32 字节且必须显式注入，缺失或过短直接拒绝启动（不提供默认密钥），签名算法 HS256。凭证加密密钥 `CREDENTIAL_ENCRYPTION_KEY`（32 字节 Base64）同样始终必填，用于加密来源连接凭证与模型 API Key（AES-256-GCM，AAD 绑定来源/用途/模型能力，支持上一把密钥轮换与启动时幂等重加密）。密码用 PBKDF2-HMAC-SHA256 存储（随机盐、恒时比较），旧的 SHA-256 摘要只在登录成功时原地升级；同一用户名连续失败 5 次锁定 5 分钟，超限返回 429。Actuator 走独立管理端口 8081（`MANAGEMENT_PORT`），不与业务 8000 共用，`health` 默认不披露组件细节。
 
-数据模型：`app_user.role`（单角色）→ `app_role`（角色元数据）→ `app_role_permission`（角色-权限映射）。`app_role.seeded` 是"默认权限只种一次"的标记：`RbacSeeder` 只在未种过时写入，管理员在界面改过之后重启不会复活默认值。
+数据模型：`app_user_role`（用户-角色多对多）→ `app_role`（角色元数据）→ `app_role_permission`（角色-权限映射）。内置角色 `admin`（默认权限 `*`）与 `staff`（默认空），管理员可新建/编辑/删除自定义角色（内置角色不可删改、被用户绑定的角色不可删）；用户可绑定多个角色，权限为各角色权限并集。`app_role.seeded` 是"默认权限只种一次"的标记：`RbacSeeder` 只在未种过时写入，管理员在界面改过之后重启不会复活默认值。停用用户或变更用户角色前由 `RbacGuard` 校验变更后仍至少保留一个启用且拥有 `admin:rbac`（或通配权限）的用户，保护按权限判定而非角色名，并禁止停用自己或修改自己的角色。关键变更（角色增删改、角色权限变更、用户角色变更、用户启停）写入 `rbac_audit_log`，管理端按 `admin:audit` 权限分页查看。
 
-权限码：`*` 为通配（ADMIN 默认持有）。平台内置 `admin:console` / `admin:source` / `admin:tool` / `admin:rbac`；业务侧自定义（`booking:cancel`、`expense:approve`、`repair:assign`）。管理端提供角色-权限矩阵（查看、覆盖式保存），不做角色 CRUD 与用户角色分配。
+权限码：平台内置 10 个管理权限登记在 `PlatformPermission`——`admin:users`、`admin:rbac`、`admin:audit`、`admin:sources`、`admin:tools`、`admin:mappings`、`admin:identities`、`admin:user-tokens`、`admin:clients`、`admin:models`（对话调试等用户接口登录即可用，登录后可见页面由拥有的权限码决定）；业务权限来自工具契约声明或管理员治理配置（`booking:cancel`、`expense:approve`、`repair:assign`）。`*` 为全量通配，`前缀:*` 为前缀通配（如 `admin:*`），格式校验与匹配规则集中在 `PermissionCodes`。管理端提供角色 CRUD、角色-权限矩阵（覆盖式保存）与权限目录 `GET /admin/rbac/permissions`（按「平台管理 / 各业务来源 / 已失效」分组；被角色引用但当前无工具声明的权限码标为已失效，不自动删除）。
 
 权限粒度仍在操作上。工具治理采用双层来源：契约 operation 上的 `x-required-permission` / `x-require-confirm` 是可选的建议默认值；管理员在工具目录（`/admin/tools`）配置启用、权限要求与人工确认，管理员显式设置优先于契约声明。两道闸门读取生效值，新导入工具默认禁用。平台依然不编码业务语义："取消要什么权限"由业务契约或管理员治理配置定义，"哪个角色拥有该权限"由管理员配置，删掉一个业务系统后平台逻辑无需改动。见 [决策 15](../decisions/15-工具契约与治理分离.md)。
 
-仍然不做：多角色、角色继承、按来源分角色、强制下线。当前是单角色加全局权限集合。"同一用户在不同系统能做的事不同"仍由各系统对自己的操作声明不同权限码来表达，用户角色没变，变的是每个操作的门槛。按来源分配角色需要 `(user_id, source_key) -> role` 映射表，属于另一个产品形态，本项目明确不做（见 §8）。
+多角色、角色 CRUD、权限目录与审计由 2026-12-21 的完整重构加入（见 `docs/superpowers/specs/2026-12-21-rbac-refactor-design.md`）。仍然不做：角色继承、按来源分角色、强制下线；用户绑定的是全局多角色集合。"同一用户在不同系统能做的事不同"仍由各系统对自己的操作声明不同权限码来表达，用户角色集合没变，变的是每个操作的门槛。按来源分配角色需要 `(user_id, source_key) -> role` 映射表，属于另一个产品形态，本项目明确不做（见 §8）。
 
 ### 4.1 核心原则
 
@@ -176,11 +176,11 @@ AI（提议者）："我想调 admin_delete_user"
 
 ### 4.3 现状：三道闸门均已实现
 
-- 接入鉴权：用户 JWT 一套打天下。`/api/v1/chat`、`/api/v1/confirm`、`/api/v1/tools`、`/api/v1/sessions/**` 校验 Bearer token；`/admin/**` 再按 URI 映射权限码：`/admin/rbac` → `admin:rbac`、`/admin/sources` → `admin:source`、`/admin/tools` → `admin:tool`，其余 → `admin:console`（403 输出"需要 X 权限"）。没有第二套凭证体系。
+- 接入鉴权：用户接口与管理接口统一走 `AuthInterceptor`（注册在 `/api/**`、`/admin/**`）。默认拒绝——未标 `@Anonymous` 的接口一律要求有效 Bearer JWT，缺 token、无效/过期或账号停用返回 401；解析 uid 后每请求回库加载用户的全部角色与权限并集。权限在 handler 上显式声明：`@RequiresPermission` 可标在类或方法上（方法优先），多个权限码满足任意一个即通过（`*` 与 `前缀:*` 通配），不满足返回 403「权限不足：需要 X 权限」；`/admin/**` 接口漏标 `@RequiresPermission` 或声明了未在 `PlatformPermission` 登记的权限码，由 `AdminPermissionGuard` 在启动时直接阻止启动。匿名入口显式标 `@Anonymous`（登录、身份交换、个人令牌绑定页与 OAuth 回调等，绑定页前端请求带 `publicEndpoint` 不触发登录跳转）。没有第二套凭证体系。
 - 闸门 1 与闸门 2：都在 `gateway/registry/ToolAccessService`，被 `InProcessToolGateway` 调用，也就是 `AgentRunner` 调工具时的必经之路。
 - 闸门 3：`ConfirmManager` 挂起 + `POST /api/v1/confirm` 恢复（同意、拒绝、超时三态均已实测）。挂起状态与同会话串行化（`SessionLockRegistry`）都是单实例内存实现：多实例部署时确认可能落到 A、批准落到 B，只能等超时；需要多实例时换成共享存储加幂等键。
 - 权限要求从哪来：契约里的 `x-required-permission` / `x-require-confirm` 作为可选建议默认值；管理员可在工具目录用治理策略显式设置（可覆盖契约、也可恢复跟随契约）。生效规则是管理员设置优先，否则取契约声明；新导入工具默认不启用。平台不猜测接口语义——契约没写、管理员也没配时就是未声明，但平台不会自行推断业务含义。
-- 角色权限从哪来：`app_role_permission`，管理端 `GET/PUT /admin/rbac/**` 维护；登录响应与每次鉴权都按当前映射解析。
+- 角色与权限从哪来：`app_user_role` 与 `app_role_permission`，管理端 `GET/POST/PUT/DELETE /admin/rbac/**` 维护角色 CRUD、权限矩阵与权限目录（`GET /roles` 允许 `admin:rbac` 或 `admin:users`，供用户管理页选择角色）；`/api/v1/me` 返回当前登录用户的角色与权限集合，供前端路由切换时刷新权限快照。每次请求回库解析，管理员改角色或映射后下一个请求生效（进行中的 SSE 连接在下一次请求生效）。变更记录在 `rbac_audit_log`，`GET /admin/rbac/audit` 需要 `admin:audit`。
 - 业务调用身份（来源连接、凭证与出站身份，详见 [连接凭证与出站身份](CREDENTIALS-AND-IDENTITY.md)）：来源连接配置存 `source_connection`（身份模式、代表用户头名、契约拉取认证），连接凭证与契约拉取凭证存 `source_credential`（按来源 + 用途唯一，敏感值 AES-256-GCM 加密，密钥 `CREDENTIAL_ENCRYPTION_KEY` 必填；模型 API Key 同机制加密）。工具定义只保留归属来源，不再存鉴权字段。调用时按来源身份模式准备出站身份：
   - `delegation-header`（代表用户头）：按来源查 `user_mapping` 得业务系统用户号填入可配置的代表用户头（默认 `X-On-Behalf-Of-User`），缺映射 fail-closed；
   - `shared-service-account`（共享服务账号）：不查映射、不附代表用户头，业务后台只认连接凭证自带的共享身份，管理端标注"该后台不区分用户"；
@@ -202,7 +202,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 }
 ```
 
-`UserPrincipal.hasPermission` 命中规则只有一条：`permissions.contains("*") || permissions.contains(required)`。
+`UserPrincipal.hasPermission` 按 `PermissionCodes.matches` 命中：权限集合含 `*`、含与 `required` 相等的权限码，或含 `前缀:*` 且 `required` 属于该前缀。
 
 两道闸门的共同约定是失败永不抛异常，一律返回文本观察（`ToolCallResult.isError`）。这是 ReAct 循环能"看到失败并自己决定下一步"的前提。
 
@@ -260,7 +260,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 - 契约导入策略（tag 过滤、内部接口排除、导入审批）：当前全量登记，但新工具默认禁用，由管理员在工具目录挑选启用并配置治理策略。
 - 异构鉴权（用户 token 透传、Cookie/Session、OAuth2、mTLS）：转发层已留 `AuthStrategy` + `AuthStrategyRegistry` 扩展点（按来源连接凭证的策略类型选择），当前实现 `none` / `static-header` / `form-login-token`（登录换令牌、内存缓存、按来源单飞、401 刷新重试由转发器编排一次）/ `per-user-token`（用户绑定个人令牌，每用户令牌表与一次性绑定页，并支持可选 OAuth2 授权码绑定流程）；Basic、签名等具体策略按真实需要再补，不在平台里预置未使用方案。
 - 多实例运行态（确认项、会话锁、登录限流、对账选主）：当前均为单实例实现。
-- 多角色、按来源角色。
+- 角色继承、按来源角色。
 - OIDC / 企业 SSO 的完整对接：`IdentityProvider` 扩展点与 `user_identity` / exchange 通道已具备，本轮实现 `local` 与 `feishu`，OIDC 只加实现。
 - 工具级审计与限流。
 - 分布式链路追踪与 ELK 日志栈：不上 Jaeger/Tempo/SkyWalking、不上 ELK（4G 服务器带不动）；traceId 只在平台内贯通并透传到出站边界，见 [OBSERVABILITY.md](OBSERVABILITY.md)。
