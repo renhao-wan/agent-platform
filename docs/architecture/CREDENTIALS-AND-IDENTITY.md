@@ -66,7 +66,7 @@
 - 公开配置包含登录地址、请求格式（JSON / 表单）、账号字段名、密码字段名、用户名、令牌 JSON 位置、刷新接口、刷新令牌字段名与 JSON 位置、过期时间、提前刷新秒数、令牌前缀（默认 `Bearer `，空串表示原始令牌）。
 - 登录与刷新响应支持点路径与数组下标（如 `data.accessToken`、`data.items[0].token`）。
 - 令牌只在内存按 `sourceKey:purpose` 缓存，按来源单飞；到期前按 `refreshAheadSeconds` 主动换新：配置了刷新接口且缓存中有刷新令牌时优先调用刷新接口，否则重新登录。
-- 来源凭证更新、来源禁用或删除时缓存立即失效（代数递增，在途旧结果不会回填）。
+- 来源凭证更新、来源禁用或删除时缓存立即失效（代数递增，在途旧结果不会回填）；`SourceCredentialChangedEvent` 由 `DynamicTokenCache` 在 `@TransactionalEventListener(phase = AFTER_COMMIT, fallbackExecution = true)` 中消费：事务内提交后失效，无事务发布路径立即失效。
 - 登录或刷新失败 fail-closed 并丢弃旧令牌；401 刷新与提前换新共用该规则，刷新接口留空表示刷新即重新登录。
 
 ### 401 与刷新重试
@@ -149,7 +149,13 @@ OAuth 回调只用于获取和校验令牌；业务调用仍走 `per-user-token`
 - 业务系统返回 **403**：不标记失效，按“权限不足：业务系统返回 403”返回，表示令牌有效但无权限；
 - 只失效本次实际使用的那份令牌，避免并发重新绑定后旧请求的 401 覆盖新令牌。
 
-### 4.5 每用户令牌来源配置
+### 4.5 用例拆分与事务边界（2026-12-22）
+
+- `UserTokenServiceImpl` 作为门面，内部拆为绑定（`UserTokenBindingService`）、OAuth（`UserTokenOAuthService`）、状态查询/撤销（`UserTokenStateService`）、持久化（`UserTokenStore`）与 OAuth 配置读取（`UserTokenOAuthSupport`）。
+- 绑定码消费与加密令牌保存放在 `UserTokenStore.commitBoundToken` 的同一短事务；粘贴令牌校验、OAuth 换取令牌、业务系统校验令牌都在事务外完成，校验失败不消耗绑定码。
+- 业务系统 401 标记失效与管理员撤销共用 `UserTokenStore.invalidate` 更新路径；绑定/撤销后的刷新、失效原因与密文清理规则只在持久化边界维护。
+
+### 4.6 每用户令牌来源配置
 
 `source_connection` 中每用户令牌相关字段：
 

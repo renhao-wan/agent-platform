@@ -30,11 +30,13 @@
 - 业务系统自己的前端不受影响，继续服务不使用 AI 的场景；平台不代理、不嵌入这些前端。
 - 业务系统只需暴露 OpenAPI。平台转发时附服务凭证与最终用户声明，业务系统对 AI 零感知。
 
+2026-12-22 已完成调用方统一模型、入站身份统一模型与后端四批设计模式收敛：当前组件边界见 §2.1，设计模式与 Spring 装配见 [DESIGN-PATTERNS.md](DESIGN-PATTERNS.md)，决策记录见 [决策 17](../decisions/17-架构收敛与设计模式边界.md)。
+
 要作为接入中间件被其他前端复用，原有三件事现已落地：
 
-1. **身份联邦**：`POST /api/v1/auth/exchange` 用调用方凭证（`api_client`）+ 已验签的外部身份（飞书 OAuth code 换 open_id，或本地账号密码）换取平台 JWT；外部身份与平台用户的绑定存 `user_identity`（入站身份），管理员在 `/admin/identities` 维护。`IdentityProvider` 为扩展点，未来 OIDC 只加实现。
-2. **用户映射**：`user_mapping`（出站映射）按来源维护平台用户 → 业务系统用户号；身份模式为「代表用户头」的来源在转发时把映射值填入代表用户头（默认 `X-On-Behalf-Of-User`，可按来源配置），缺映射 fail-closed，不再靠"两边都从 1 开始"的同 id 假设（决策 11、16）；共享服务账号来源不查映射、不发代表用户头。
-3. **调用方隔离**：JWT 带调用方标识 `cid`（服务端签发的身份，不含授权），`chat_session` / `llm_usage` 落 `client_id`，管理端可按调用方查会话与用量；`api_client` 管理外部调用方。
+1. **身份联邦**：`POST /api/v1/auth/exchange` 用调用方凭证（`api_client`）+ 已验签的外部身份（飞书 OAuth code 换 open_id，或本地账号密码）换取平台 JWT。所有身份提供方（本地、飞书，未来 OIDC）统一按 `user_identity` 查找平台用户：本地身份随平台账号自动创建（只读、不可手工绑定/解绑），飞书等外部身份由管理员在 `/admin/identities` 维护，提供方列表与是否允许手工绑定由 `IdentityProvider` 声明。`IdentityProvider` 为扩展点，未来 OIDC 只加实现。
+2. **用户映射**：`user_mapping`（出站映射）按来源维护平台用户 → 业务系统用户号；身份模式为「代表用户头」的来源在转发时把映射值填入代表用户头（默认 `X-On-Behalf-Of-User`，可按来源配置），缺映射 fail-closed，不再靠"两边都从 1 开始"的同 id 假设（决策 11、16）；共享服务账号来源不查映射、不发代表用户头；管理端保留独立「业务系统映射」页，来源选择只列代表用户头来源，后端拒绝为其他来源写映射。
+3. **调用方隔离**：JWT 带调用方标识 `cid`（服务端签发的身份，不含授权），`chat_session` / `llm_usage` 落 `client_id`，管理端可按调用方查会话与用量；`api_client` 统一管理所有调用方（管理后台、飞书机器人、第三方系统），每个调用方配置认证方式（`account-session` / `feishu-event` / `client-secret`），平台按认证方式走统一认证路径。
 
 边界说明：当前对外入口为管理后台与飞书私聊机器人（飞书门面与主应用同进程、复用同一套循环与闸门，见决策 13；管理后台由 nginx 唯一入口托管并反代 API，见决策 14）；被问到"能否给已有前端做嵌入式 AI"时，回答接口与三前提（身份交换、出站映射、调用方隔离）已就绪，门面入口已按阶段接入。这是当前边界，不是未完成的半成品。
 
@@ -91,6 +93,29 @@
 | ③ 工具层 | 决定"怎么安全地做"：清单组装、执行点鉴权、转发 | 与 ② 同进程，`ToolGateway` 一次方法调用即达 |
 | 业务系统 | 只提供接口（OpenAPI 文档） | 对 AI 零感知 |
 
+### 2.1 当前组件与实现边界（2026-12-22）
+
+```
+接入层：CallerAuthStrategyRegistry / IdentityProviderRegistry
+  → AuthInterceptor（登录校验） + @RequiresPermission（管理权限）
+  → ChatTurnService（会话锁/线程池/统一入口）
+  → AgentRunner（runLoop + executeToolCall + awaitApproval）
+  → ConfirmManager（单 pending 状态对象，连接关闭取消等待）
+  → ToolAccessService（闸门 2 + 出站身份解析）
+  → OutboundIdentityStrategyRegistry（代表用户头 / 共享服务账号 / 每用户令牌）
+  → GenericHttpForwarder（鉴权准备 → 请求构造 → 鉴权上下文 → 响应处理）
+  → 来源连接凭证 / 动态令牌缓存 / 用户个人令牌
+```
+
+- **接入层**：`CallerAuthStrategyRegistry` 统一管理管理后台、飞书、第三方调用方的认证方式；`IdentityProviderRegistry` 统一查找 local / feishu 等身份提供方，登录与身份交换共用一条认证管线；飞书消息与 SSE 共用 `ChatTurnService` 和 `AgentRunner`。
+- **Agent 运行时**：`AgentRunner.runLoop` 只保留显式 ReAct 循环骨架；单个工具调用的确认、内部历史工具执行、网关转发与事件回填收在 `executeToolCall`；`ConfirmManager` 使用单 pending 状态对象，`await` 支持检测连接关闭后立即按拒绝返回。
+- **工具层**：`AuthStrategyRegistry` 按来源连接配置选择认证策略，策略自己负责配置归一与校验；`ToolAccessService` 只做闸门 2 与出站身份解析；`GenericHttpForwarder` 分阶段完成凭证/令牌准备、请求构造、发送与 401/403/传输失败处理。
+- **来源与令牌**：`SourceRegistryServiceImpl` 与 `UserTokenServiceImpl` 作为门面，分别委托配置种子、来源命令、凭证协调、生命周期、视图装配，以及绑定、OAuth、状态查询/撤销、持久化组件；绑定码消费与令牌保存处于同一短事务，外部校验/换取在事务外。
+- **契约对账**：`ContractSyncServiceImpl` 用类型化 `StageResult` 串联抓取、解析、快照收敛、指纹计算与成功记录/广播；契约事实与管理员治理分离、失败保留 last-known-good。
+- **飞书门面**：`FeishuMessageHandler` 分为准入（去重/限流）、准备（身份/文本/绑定指令）与失败收尾；去重器与限流器为条件装配的 Spring Bean；`FeishuStreamingCardSession` 维护单卡刷新、sequence 与收尾状态机；工具目录刷新与令牌缓存失效监听在事务提交后执行。
+
+设计模式的逐项位置、刻意不用的模式与工程约定见 [DESIGN-PATTERNS.md](DESIGN-PATTERNS.md)。
+
 ---
 
 ## 3. 一次完整请求（业务流程）
@@ -129,6 +154,13 @@
 前提是业务系统真的用非 2xx 表达失败：`GenericHttpForwarder` 只以"非 2xx 或异常"判定 `isError`。业务系统若把业务异常也装在 HTTP 200 的响应体里（`{"code":1001,"message":"预订不存在"}`），平台拿到的就是一句正常的观察，模型于是把"该时段已被占用"读成"订好了"。业务码是给人排查用的，状态码才是调用方判断成败的依据，接口文档里要写明失败用哪些状态码。唯一例外是幂等重放：它返回的是既有记录，语义上属于成功，保持 2xx。
 
 传输层再分三态。连接超时、拒绝、DNS 失败发生在请求写出之前，等于"请求未送达"；读超时、连接建立后中断、502/504 无法确认业务系统是否执行，按"结果未知"回喂，只读操作提示可重试，写操作提示先查询确认，平台不自动重试；URL 或方法非法等本地构造失败在请求写出之前就已失败，回"调用未发出"，不能归入未知态（见 `integration/BUSINESS-SYSTEM-INTEGRATION.md §3.10`）。
+
+### 3.1 当前代码中的执行边界
+
+- `ChatTurnService` 负责会话归属、会话锁、线程池与 traceId 跨线程；SSE 与飞书只提供不同的 `AgentEventListener` 和完成回调。
+- `AgentRunner.runLoop` 负责上下文裁剪、模型决策、步数上限与 `ToolResponseMessage` 回填；`executeToolCall` 负责权限预判、敏感确认、`recallHistory` 本地执行和网关调用；`awaitApproval` 在连接关闭时立即按拒绝处理。
+- 工具执行进入 `ToolAccessService`：参数 JSON 与 schema 校验 → 闸门 2 → 按来源配置解析出站身份；出站身份策略只负责得出代表用户头/共享账号/个人令牌身份，不一致时 fail-closed 且不发请求。
+- `GenericHttpForwarder` 再准备来源凭证或用户令牌、构造请求、发送并处理响应：每用户令牌 401 标记失效、403 不标记；来源凭证 401 在策略支持刷新时只重发一次，403 不刷新；传输失败按未送达/结果未知/调用未发出三态回喂。
 
 ---
 
@@ -186,7 +218,7 @@ AI（提议者）："我想调 admin_delete_user"
   - `shared-service-account`（共享服务账号）：不查映射、不附代表用户头，业务后台只认连接凭证自带的共享身份，管理端标注"该后台不区分用户"；
   - `per-user-token`（每用户令牌）：不查映射、不附代表用户头；按来源 + 当前平台用户取 `user_token` 中有效令牌，未绑定返回「你还没有绑定系统 X 的个人令牌，请先在飞书发送 /bind X 获取绑定链接」，已失效返回「你的 X 个人令牌已失效，请重新绑定」，绝不回退连接凭证或共享账号。用户在飞书私聊发送 `/bind`（或 `/bind 来源标识`）获得限时一次性链接，在受保护页面 `/bind-token` 粘贴个人令牌，或在来源配置了 OAuth 客户端时点击授权跳转业务系统完成 OAuth2 授权码绑定（一次性 state 防重放，回调换取并校验令牌后加密保存 access/refresh token，失败安全跳回绑定页）；平台按来源配置的校验地址 GET 校验并读取后台用户名，加密存储。管理员在「个人令牌绑定」页只能查看状态/后台用户名和撤销，不能查看原文或代录。调用返回 401 标记令牌失效并清空密文，403 不标记失效、按权限不足返回。
 - 连接认证：非每用户令牌模式下转发器从 `source_credential` 解析调用凭证，每用户令牌模式改用 `PerUserTokenAuthStrategy` 注入用户个人令牌；所有策略通过 `AuthStrategy` 扩展点生成鉴权材料（当前实现 `none` 显式匿名、`static-header` 静态凭证头、`form-login-token` 表单登录换令牌、`per-user-token` 每用户令牌；`form-login-token` 的令牌只在内存按来源缓存并单飞，凭证更新/来源禁用/删除时立即失效，转发器收到 401 时调用策略刷新并重发原请求一次，403 不刷新，二次 401 或刷新失败 fail-closed；每用户令牌不刷新，401 标记失效）。凭证缺失、无法解密或策略失败一律 fail-closed，返回给模型的文本只到「系统 X 未配置连接凭证 / 连接凭证无法解密 / 连接凭证不可用，请联系管理员」或每用户令牌的绑定/失效提示这一层，不暴露内部地址、策略细节与异常栈。契约拉取认证支持 `none` / `reuse`（复用调用凭证，每用户令牌模式禁用）/ `dedicated`（独立拉取凭证）。OAuth2 / Basic / 签名等具体策略按真实需要再补。
-- 出站映射与调用方：`user_mapping` / `user_identity` / `api_client` 三张表与 `/admin/mappings`、`/admin/identities`、`/admin/clients` 管理接口；`/api/v1/auth/exchange` 的信任边界与调用方隔离见决策 11。
+- 出站映射、入站身份与调用方：`user_mapping` / `user_identity` / `api_client` 三张表与 `/admin/mappings`、`/admin/identities`、`/admin/clients` 管理接口；`api_client` 统一记录所有调用方与认证方式，`user_identity` 统一记录所有身份提供方（本地身份自动创建只读）；`/api/v1/auth/exchange` 的信任边界与调用方隔离见决策 11。
 - 飞书门面：长连接事件由 SDK 验签后得到 `open_id`，按 `user_identity(provider=feishu)` 找平台用户，以 `client=feishu` 进入同一个 `ChatTurnService` / `AgentRunner`；敏感确认发独立卡片，`card.action.trigger` 回调校验点击者 `open_id` 等于发起人后恢复 `ConfirmManager`；飞书会话映射存 `feishu_conversation`（私聊按 `open_id` 维度），见决策 13。
 - "零改造"的准确边界：指业务系统不写任何 AI 代码、对模型零感知，仍只需暴露 OpenAPI；但若它自身有鉴权，平台请求会被对方 401，需要一次性的身份通道适配（服务凭证分支或 SSO / 令牌交换）。权限与确认不再要求业务系统改源码：契约声明可选，管理员在平台工具目录配置治理策略即可对任何后台生效。这是"零 AI 改造"，不是"零改造"。接入要求与验收清单见 [BUSINESS-SYSTEM-INTEGRATION.md](../integration/BUSINESS-SYSTEM-INTEGRATION.md)。
 
@@ -248,6 +280,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 | 飞书门面（决策 13） | 同进程 `feishu/` + 官方 `oapi-sdk-java` 长连接；抽 `AgentEventListener` + `ChatTurnService` 让管理后台对话调试与飞书复用同一套循环；事件幂等去重 + 私聊会话映射；CardKit 节流合并 + sequence 严格递增 + 独立确认卡片（3 秒内内存应答、校验发起人），见 [决策 13](../decisions/13-飞书门面.md) |
 | 管理后台与 nginx 入口（决策 14） | 只保留管理后台（管理员/运维/对话调试），用户侧走飞书；前端独立仓库 `agent-platform-admin-ui`（Vue 3 + Element Plus，静态镜像），部署编排与入口网关在独立部署仓库 `agent-platform-deploy`（nginx 网关管 TLS/Basic Auth、反代 `/api/`、`/admin/` 与 SSE 不缓冲）；删除 Caddy 与后端静态页，补齐 `/admin/users`，见 [决策 14](../decisions/14-管理后台与入口.md) |
 | 连接凭证与出站身份分离 | 凭证独立成表加密存储（密钥必填、支持轮换多密钥重加密，覆盖来源凭证/模型 API Key/用户令牌），工具定义不再存鉴权字段；来源显式声明身份模式（代表用户头 / 共享服务账号 / 每用户令牌），代表用户头名可配置；契约拉取认证与调用认证分开（none/reuse/dedicated）；认证策略 `none` / `static-header` / `form-login-token` / `per-user-token`（内存令牌缓存、按来源单飞、401 刷新后重发一次、403 不刷新；每用户令牌一次性绑定链接、可选 OAuth2 授权码绑定、401 失效/403 权限不足）；`none` 显式匿名、缺凭证/解密失败/缺映射/缺令牌/登录刷新失败一律 fail-closed，详见 [连接凭证与出站身份](CREDENTIALS-AND-IDENTITY.md) |
+| 架构收敛与设计模式边界（决策 17，2026-12-22） | 按变化点收口策略、注册表、工厂、门面、固定对账骨架与执行/持久化边界，不凑齐 23 种模式；Spring 负责集合注入、构造器注入、事务代理、条件装配与提交后事件；四批改动保持安全不变量与失败语义不变，详见 [DESIGN-PATTERNS.md](DESIGN-PATTERNS.md) 与 [决策 17](../decisions/17-架构收敛与设计模式边界.md) |
 
 ## 7. 实测数据
 
