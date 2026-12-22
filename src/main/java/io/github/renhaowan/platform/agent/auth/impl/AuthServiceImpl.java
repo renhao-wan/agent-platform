@@ -3,15 +3,14 @@ package io.github.renhaowan.platform.agent.auth.impl;
 import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.AuthService;
 import io.github.renhaowan.platform.agent.auth.ExchangeRequest;
+import io.github.renhaowan.platform.agent.auth.IdentityCredentials;
 import io.github.renhaowan.platform.agent.auth.IdentityProvider;
+import io.github.renhaowan.platform.agent.auth.IdentityProviderRegistry;
 import io.github.renhaowan.platform.agent.auth.InvalidCredentialsException;
 import io.github.renhaowan.platform.agent.auth.JwtService;
 import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
-import io.github.renhaowan.platform.agent.auth.entity.AppUser;
-import java.util.List;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -26,23 +25,14 @@ public class AuthServiceImpl implements AuthService {
     private final RbacService rbacService;
     private final ApiClientService apiClientService;
     private final UserIdentityService userIdentityService;
-    private final List<IdentityProvider> identityProviders;
-    private final PasswordAuthenticator passwordAuthenticator;
+    private final IdentityProviderRegistry providerRegistry;
 
     @Override
     public LoginResult login(String username, String password) {
-        PasswordAuthenticator.Result auth = passwordAuthenticator.authenticate(username, password);
-        if (auth.outcome() == PasswordAuthenticator.Outcome.INVALID_CREDENTIALS) {
-            throw new InvalidCredentialsException("用户名或密码错误");
-        }
-        if (auth.outcome() == PasswordAuthenticator.Outcome.DISABLED) {
-            throw new InvalidCredentialsException("账号已停用");
-        }
-        AppUser user = auth.user();
-        Set<String> roles = rbacService.rolesOfUser(user.getId());
-        Set<String> permissions = rbacService.permissionsOfRoles(roles);
-        return new LoginResult(jwtService.issue(user.getId(), ApiClientService.CONSOLE_CLIENT_ID),
-                roles, permissions);
+        ResolvedAccount account = authenticate(LocalIdentityProvider.PROVIDER,
+                IdentityCredentials.local(username, password), "用户名或密码错误");
+        String token = jwtService.issue(account.uid(), ApiClientService.CONSOLE_CLIENT_ID);
+        return new LoginResult(token, account.principal().roles(), account.principal().permissions());
     }
 
     @Override
@@ -51,18 +41,25 @@ public class AuthServiceImpl implements AuthService {
             throw new InvalidCredentialsException("客户端凭证无效");
         }
         String providerName = request.provider() == null ? "" : request.provider().strip();
-        IdentityProvider provider = identityProviders.stream()
-                .filter(candidate -> candidate.provider().equals(providerName))
-                .findFirst()
+        ResolvedAccount account = authenticate(providerName, IdentityCredentials.from(request), "外部身份验证失败");
+        String token = jwtService.issue(account.uid(), request.clientId());
+        return new ExchangeResult(token, account.principal().roles(), account.principal().permissions(),
+                request.clientId(), providerName);
+    }
+
+    private ResolvedAccount authenticate(String providerName, IdentityCredentials credentials,
+                                         String verifyFailedMessage) {
+        IdentityProvider provider = providerRegistry.find(providerName)
                 .orElseThrow(() -> new InvalidCredentialsException("不支持的身份提供方：" + providerName));
-        String externalUserId = provider.verify(request)
-                .orElseThrow(() -> new InvalidCredentialsException("外部身份验证失败"));
+        String externalUserId = provider.verify(credentials)
+                .orElseThrow(() -> new InvalidCredentialsException(verifyFailedMessage));
         Long uid = userIdentityService.findUserId(provider.provider(), externalUserId)
-                .orElseThrow(() -> new InvalidCredentialsException("外部账号未绑定平台用户，请联系管理员绑定"));
+                .orElseThrow(() -> new InvalidCredentialsException("账号未绑定平台用户，请联系管理员绑定"));
         UserPrincipal principal = rbacService.loadPrincipal(uid)
                 .orElseThrow(() -> new InvalidCredentialsException("账号已停用"));
-        String token = jwtService.issue(uid, request.clientId());
-        return new ExchangeResult(token, principal.roles(), principal.permissions(),
-                request.clientId(), provider.provider());
+        return new ResolvedAccount(uid, principal);
+    }
+
+    private record ResolvedAccount(long uid, UserPrincipal principal) {
     }
 }

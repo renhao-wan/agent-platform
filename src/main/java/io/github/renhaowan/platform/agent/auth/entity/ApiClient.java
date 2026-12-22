@@ -7,10 +7,10 @@ import java.time.LocalDateTime;
 import lombok.Data;
 
 /**
- * 调用方（API 客户端 / 入口）：标识"哪个入口在调平台"。
+ * 调用方（统一入口）：标识"谁在调平台"。
  * <p>
- * {@code console} 是控制台入口的默认调用方；外部调用方（如飞书适配器）持 clientId + secret
- * 换取平台 JWT。凭证只存 SHA-256 摘要，明文在创建时返回一次。
+ * 管理后台、飞书机器人、第三方系统都是调用方；差异由 {@code authType} 声明的认证方式决定。
+ * 使用调用方密钥的调用方只存 SHA-256 摘要，明文在创建时返回一次。
  */
 @Data
 @TableName("api_client")
@@ -23,7 +23,10 @@ public class ApiClient {
 
     private String name;
 
-    /** 客户端密钥的 SHA-256 十六进制摘要；NULL 表示该调用方不使用凭证（如 console 走账号登录） */
+    /** 认证方式：account-session / feishu-event / client-secret */
+    private String authType;
+
+    /** 调用方密钥的 SHA-256 十六进制摘要；不使用调用方密钥的认证方式为 NULL */
     private String secretHash;
 
     /** 1 启用 0 停用 */

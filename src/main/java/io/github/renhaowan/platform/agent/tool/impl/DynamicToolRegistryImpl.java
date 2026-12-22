@@ -12,6 +12,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 /** DynamicToolRegistry 接口实现：工具清单整份缓存。 */
 @Slf4j
@@ -44,8 +46,8 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
         return bucket.confirmFlags().getOrDefault(toolName, false);
     }
 
-    /** 契约对账完成后立即换清单，不必等 5 分钟缓存过期。 */
-    @org.springframework.context.event.EventListener
+    /** 契约对账/管理端治理变更提交后立即换清单；无事务的发布方（定时对账、配置种子）仍走 fallback。 */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onCatalogChanged(ToolCatalogChangedEvent event) {
         log.info("工具目录已由来源 {} 更新，立即刷新清单", event.sourceKey());
         refresh(true);

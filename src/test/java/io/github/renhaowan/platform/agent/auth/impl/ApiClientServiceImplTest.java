@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.entity.ApiClient;
 import io.github.renhaowan.platform.agent.auth.mapper.ApiClientMapper;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -24,14 +25,17 @@ class ApiClientServiceImplTest {
     private ApiClientMapper clientMapper;
 
     private ApiClientServiceImpl service() {
-        return new ApiClientServiceImpl(clientMapper);
+        return new ApiClientServiceImpl(clientMapper, new CallerAuthStrategyRegistry(List.of(
+                new AccountSessionCallerAuthStrategy(),
+                new FeishuEventCallerAuthStrategy(),
+                new ClientSecretCallerAuthStrategy())));
     }
 
     @Test
     void createReturnsPlaintextSecretOnceAndStoresOnlyItsHash() {
-        when(clientMapper.selectById("feishu")).thenReturn(null);
+        when(clientMapper.selectById("crm-portal")).thenReturn(null);
 
-        ApiClientService.CreatedClient created = service().create("feishu", "飞书适配器");
+        ApiClientService.CreatedClient created = service().create("crm-portal", "CRM 系统");
 
         ArgumentCaptor<ApiClient> captor = ArgumentCaptor.forClass(ApiClient.class);
         verify(clientMapper).insert(captor.capture());
@@ -40,59 +44,76 @@ class ApiClientServiceImplTest {
         assertThat(stored.getSecretHash()).isNotEqualTo(created.secret());
         assertThat(stored.getSecretHash()).hasSize(64);
         assertThat(stored.getEnabled()).isEqualTo(ApiClient.STATUS_ENABLED);
+        assertThat(stored.getAuthType()).isEqualTo(ApiClientService.AUTH_CLIENT_SECRET);
+        assertThat(created.client().authType()).isEqualTo(ApiClientService.AUTH_CLIENT_SECRET);
+        assertThat(created.client().authTypeLabel()).isEqualTo("调用方密钥");
+        assertThat(created.client().secretBased()).isTrue();
+        assertThat(created.client().toggleable()).isTrue();
         assertThat(created.client().secretConfigured()).isTrue();
     }
 
     @Test
     void authenticateAcceptsMatchingSecretAndRejectsWrongOne() {
-        when(clientMapper.selectById("feishu")).thenReturn(null);
-        ApiClientService.CreatedClient created = service().create("feishu", "飞书适配器");
+        when(clientMapper.selectById("crm-portal")).thenReturn(null);
+        ApiClientService.CreatedClient created = service().create("crm-portal", "CRM 系统");
         ArgumentCaptor<ApiClient> captor = ArgumentCaptor.forClass(ApiClient.class);
         verify(clientMapper).insert(captor.capture());
         ApiClient stored = captor.getValue();
-        when(clientMapper.selectById("feishu")).thenReturn(stored);
+        when(clientMapper.selectById("crm-portal")).thenReturn(stored);
 
-        assertThat(service().authenticate("feishu", created.secret())).isTrue();
-        assertThat(service().authenticate("feishu", created.secret() + "x")).isFalse();
-        assertThat(service().authenticate("feishu", "")).isFalse();
+        assertThat(service().authenticate("crm-portal", created.secret())).isTrue();
+        assertThat(service().authenticate("crm-portal", created.secret() + "x")).isFalse();
+        assertThat(service().authenticate("crm-portal", "")).isFalse();
         assertThat(service().authenticate("unknown", created.secret())).isFalse();
     }
 
     @Test
     void disabledOrSecretlessClientCannotAuthenticate() {
         ApiClient disabled = new ApiClient();
-        disabled.setClientId("feishu");
+        disabled.setClientId("crm-portal");
+        disabled.setAuthType(ApiClientService.AUTH_CLIENT_SECRET);
         disabled.setEnabled(0);
-        disabled.setSecretHash(ApiClientServiceImpl.hashSecret("s3cret"));
-        when(clientMapper.selectById("feishu")).thenReturn(disabled);
-        assertThat(service().authenticate("feishu", "s3cret")).isFalse();
+        disabled.setSecretHash(ClientSecretCallerAuthStrategy.hashSecret("s3cret"));
+        when(clientMapper.selectById("crm-portal")).thenReturn(disabled);
+        assertThat(service().authenticate("crm-portal", "s3cret")).isFalse();
 
         ApiClient console = new ApiClient();
         console.setClientId("console");
+        console.setAuthType(ApiClientService.AUTH_ACCOUNT_SESSION);
         console.setEnabled(1);
-        console.setSecretHash(null);
+        console.setSecretHash(ClientSecretCallerAuthStrategy.hashSecret("anything"));
         when(clientMapper.selectById("console")).thenReturn(console);
         assertThat(service().authenticate("console", "anything")).isFalse();
     }
 
     @Test
-    void consoleClientCannotBeDisabled() {
+    void platformManagedAuthTypesCannotBeDisabledButSecretClientsCan() {
         ApiClient console = new ApiClient();
         console.setClientId(ApiClientService.CONSOLE_CLIENT_ID);
+        console.setAuthType(ApiClientService.AUTH_ACCOUNT_SESSION);
         console.setEnabled(ApiClient.STATUS_ENABLED);
         when(clientMapper.selectById("console")).thenReturn(console);
 
         assertThatThrownBy(() -> service().setEnabled("console", false))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("console");
+                .hasMessageContaining("平台维护");
         verify(clientMapper, never()).updateById(any(ApiClient.class));
+
+        ApiClient external = new ApiClient();
+        external.setClientId("crm-portal");
+        external.setAuthType(ApiClientService.AUTH_CLIENT_SECRET);
+        external.setEnabled(ApiClient.STATUS_ENABLED);
+        when(clientMapper.selectById("crm-portal")).thenReturn(external);
+        assertThat(service().setEnabled("crm-portal", false)).isTrue();
+        assertThat(external.getEnabled()).isZero();
+        verify(clientMapper).updateById(external);
     }
 
     @Test
     void duplicateOrInvalidClientIdIsRejected() {
-        when(clientMapper.selectById("feishu")).thenReturn(new ApiClient());
+        when(clientMapper.selectById("crm-portal")).thenReturn(new ApiClient());
 
-        assertThatThrownBy(() -> service().create("feishu", "dup"))
+        assertThatThrownBy(() -> service().create("crm-portal", "dup"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("已存在");
         assertThatThrownBy(() -> service().create("bad id!", "x"))

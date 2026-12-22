@@ -126,7 +126,10 @@ class FeishuFlowTest {
             return null;
         }).when(agentRunner).run(eq("session-feishu-1"), eq("明天下午有哪些会议室"), any(AgentEventListener.class), any());
 
-        FeishuMessageHandler handler = new FeishuMessageHandler(api, properties, identityService, rbacService,
+        FeishuMessageHandler handler = new FeishuMessageHandler(api,
+                new FeishuEventDeduplicator(properties),
+                new FeishuUserRateLimiter(properties),
+                identityService, rbacService,
                 conversationService, cardService, chatTurnService, new ObjectMapper(),
                 mock(io.github.renhaowan.platform.gateway.usertoken.UserTokenService.class));
         handler.handle(new FeishuMessageEvent("evt-1", "msg-1", "user", "ou_user", "oc_chat",

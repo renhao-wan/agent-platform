@@ -7,7 +7,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import io.github.renhaowan.platform.agent.auth.ExchangeRequest;
+import io.github.renhaowan.platform.agent.auth.IdentityCredentials;
 import io.github.renhaowan.platform.agent.auth.TooManyLoginAttemptsException;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
@@ -42,8 +42,8 @@ class LocalIdentityProviderTest {
         provider = new LocalIdentityProvider(new PasswordAuthenticator(userMapper, throttle));
     }
 
-    private static ExchangeRequest request(String username, String password) {
-        return new ExchangeRequest("local", username, password, null, "cli", "secret");
+    private static IdentityCredentials request(String username, String password) {
+        return IdentityCredentials.local(username, password);
     }
 
     private static AppUser user(String username, String hash, int status) {
@@ -97,10 +97,10 @@ class LocalIdentityProviderTest {
     }
 
     @Test
-    void disabledAccountIsRejectedWithoutUpgradingHash() {
+    void disabledAccountStillReturnsVerifiedIdentityWithoutUpgradingHash() {
         when(userMapper.selectOne(any())).thenReturn(user("admin", LEGACY_ADMIN_HASH, 0));
 
-        assertThat(provider.verify(request("admin", "admin123"))).isEmpty();
+        assertThat(provider.verify(request("admin", "admin123"))).contains("admin");
         verify(userMapper, never()).updateById(any(AppUser.class));
     }
 

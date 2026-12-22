@@ -1,8 +1,11 @@
 package io.github.renhaowan.platform.gateway.forward.auth;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -35,7 +38,24 @@ public class AuthStrategyRegistry {
                 }
             }
         }
-        this.strategies = Map.copyOf(byType);
+        this.strategies = Collections.unmodifiableMap(byType);
+    }
+
+    /** 按策略类型精确查找；空白类型返回 empty，不做默认策略回落。 */
+    public Optional<AuthStrategy> find(String strategyType) {
+        if (strategyType == null || strategyType.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(strategies.get(strategyType.trim().toLowerCase(Locale.ROOT)));
+    }
+
+    /** 可作为来源连接/契约拉取凭证配置的策略类型列表，供错误提示与配置校验使用。 */
+    public List<String> configurableTypes() {
+        return strategies.values().stream()
+                .filter(AuthStrategy::supportsSourceCredential)
+                .map(strategy -> strategy.type().trim().toLowerCase(Locale.ROOT))
+                .sorted()
+                .toList();
     }
 
     public AuthResult authenticate(AuthContext context) {

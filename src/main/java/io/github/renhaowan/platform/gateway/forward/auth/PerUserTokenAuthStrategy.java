@@ -23,6 +23,11 @@ public class PerUserTokenAuthStrategy implements AuthStrategy {
     }
 
     @Override
+    public boolean supportsSourceCredential() {
+        return false;
+    }
+
+    @Override
     public AuthResult apply(AuthContext context) {
         String token = context.secretConfig().get(CONFIG_TOKEN);
         if (token == null || token.isBlank()) {

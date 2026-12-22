@@ -2,18 +2,13 @@ package io.github.renhaowan.platform.agent.auth.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.ApiClientService;
+import io.github.renhaowan.platform.agent.auth.CallerAuthStrategy;
 import io.github.renhaowan.platform.agent.auth.entity.ApiClient;
 import io.github.renhaowan.platform.agent.auth.mapper.ApiClientMapper;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.common.QueryKeywords;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.LocalDateTime;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -25,9 +20,9 @@ import org.springframework.stereotype.Service;
 public class ApiClientServiceImpl implements ApiClientService {
 
     private static final Pattern CLIENT_ID_PATTERN = Pattern.compile("[A-Za-z0-9._-]{1,64}");
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final ApiClientMapper clientMapper;
+    private final CallerAuthStrategyRegistry strategyRegistry;
 
     @Override
     public Optional<ApiClient> findEnabled(String clientId) {
@@ -50,10 +45,11 @@ public class ApiClientServiceImpl implements ApiClientService {
         if (client == null || client.getEnabled() == null || client.getEnabled() != ApiClient.STATUS_ENABLED) {
             return false;
         }
-        if (client.getSecretHash() == null || client.getSecretHash().isBlank()) {
+        CallerAuthStrategy strategy = strategyRegistry.find(client.getAuthType()).orElse(null);
+        if (strategy == null || !strategy.secretCredential()) {
             return false;
         }
-        return constantTimeEquals(client.getSecretHash(), hashSecret(clientSecret));
+        return strategy.verifyCredential(client.getSecretHash(), clientSecret);
     }
 
     @Override
@@ -68,17 +64,20 @@ public class ApiClientServiceImpl implements ApiClientService {
         if (clientMapper.selectById(id) != null) {
             throw new IllegalArgumentException("客户端已存在：" + id);
         }
-        String secret = generateSecret();
+        CallerAuthStrategy strategy = strategyRegistry.require(AUTH_CLIENT_SECRET);
+        CallerAuthStrategy.IssuedSecret issued = strategy.issueSecret()
+                .orElseThrow(() -> new IllegalStateException("调用方认证策略不支持签发密钥：" + AUTH_CLIENT_SECRET));
         LocalDateTime now = LocalDateTime.now();
         ApiClient client = new ApiClient();
         client.setClientId(id);
         client.setName(name.strip());
-        client.setSecretHash(hashSecret(secret));
+        client.setAuthType(strategy.authType());
+        client.setSecretHash(issued.hash());
         client.setEnabled(ApiClient.STATUS_ENABLED);
         client.setCreatedAt(now);
         client.setUpdatedAt(now);
         clientMapper.insert(client);
-        return new CreatedClient(view(client), secret);
+        return new CreatedClient(view(client), issued.plaintext());
     }
 
     @Override
@@ -99,7 +98,7 @@ public class ApiClientServiceImpl implements ApiClientService {
         }
         query.orderByAsc("client_id").last(page.limitClause());
         List<ClientView> items = clientMapper.selectList(query).stream()
-                .map(ApiClientServiceImpl::view).toList();
+                .map(this::view).toList();
         return PageResult.of(items, total, page);
     }
 
@@ -112,9 +111,9 @@ public class ApiClientServiceImpl implements ApiClientService {
         if (client == null) {
             return false;
         }
-        // 控制台登录不查 api_client，停用 console 没有任何效果只会误导管理员
-        if (ApiClientService.CONSOLE_CLIENT_ID.equals(client.getClientId()) && !enabled) {
-            throw new IllegalArgumentException("console 是控制台默认调用方，不能停用");
+        CallerAuthStrategy strategy = strategyRegistry.find(client.getAuthType()).orElse(null);
+        if (!enabled && (strategy == null || !strategy.manuallyToggleable())) {
+            throw new IllegalArgumentException("该调用方的认证方式由平台维护，不能在此停用");
         }
         client.setEnabled(enabled ? ApiClient.STATUS_ENABLED : 0);
         client.setUpdatedAt(LocalDateTime.now());
@@ -122,29 +121,13 @@ public class ApiClientServiceImpl implements ApiClientService {
         return true;
     }
 
-    private static String generateSecret() {
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    static String hashSecret(String secret) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(secret.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    /** 摘要值按字节做常量时间比较，避免逐字符比较的时序侧信道。 */
-    private static boolean constantTimeEquals(String expected, String actual) {
-        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
-                actual.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static ClientView view(ApiClient client) {
+    private ClientView view(ApiClient client) {
+        CallerAuthStrategy strategy = strategyRegistry.find(client.getAuthType()).orElse(null);
         return new ClientView(client.getClientId(), client.getName(),
+                client.getAuthType(),
+                strategy == null ? client.getAuthType() : strategy.label(),
+                strategy != null && strategy.secretCredential(),
+                strategy != null && strategy.manuallyToggleable(),
                 client.getEnabled() != null && client.getEnabled() == ApiClient.STATUS_ENABLED,
                 client.getSecretHash() != null && !client.getSecretHash().isBlank(),
                 client.getCreatedAt());

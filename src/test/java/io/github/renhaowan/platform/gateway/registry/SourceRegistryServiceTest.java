@@ -17,8 +17,17 @@ import io.github.renhaowan.platform.gateway.GatewayProperties;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
 import io.github.renhaowan.platform.gateway.credential.SourceCredentialChangedEvent;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
+import io.github.renhaowan.platform.gateway.forward.ForwardProperties;
+import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
+import io.github.renhaowan.platform.gateway.forward.auth.DynamicTokenCache;
 import io.github.renhaowan.platform.gateway.forward.auth.FormLoginTokenAuthStrategy;
+import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
+import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
+import io.github.renhaowan.platform.gateway.registry.impl.SourceCommandService;
+import io.github.renhaowan.platform.gateway.registry.impl.SourceConfigSeedService;
+import io.github.renhaowan.platform.gateway.registry.impl.SourceCredentialCoordinator;
+import io.github.renhaowan.platform.gateway.registry.impl.SourceLifecycleService;
 import io.github.renhaowan.platform.gateway.registry.impl.SourceRegistryServiceImpl;
 import io.github.renhaowan.platform.gateway.registry.mapper.ToolSourceMapper;
 import java.util.ArrayList;
@@ -39,6 +48,9 @@ class SourceRegistryServiceTest {
     private final ToolSourceMapper sourceMapper = mock(ToolSourceMapper.class);
     private final ToolRegistryService registryService = mock(ToolRegistryService.class);
     private final SourceConnectionService connectionService = mock(SourceConnectionService.class);
+    private final AuthStrategyRegistry strategyRegistry = new AuthStrategyRegistry(List.of(
+            new NoneAuthStrategy(), new StaticHeaderAuthStrategy(),
+            new FormLoginTokenAuthStrategy(new ForwardProperties(), new DynamicTokenCache())));
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
 
     @BeforeEach
@@ -50,8 +62,15 @@ class SourceRegistryServiceTest {
     }
 
     private SourceRegistryService service() {
-        return new SourceRegistryServiceImpl(gatewayProperties, agentProperties,
-                sourceMapper, registryService, connectionService, events);
+        SourceLifecycleService lifecycle = new SourceLifecycleService(
+                sourceMapper, agentProperties, registryService, events);
+        SourceCredentialCoordinator credentials =
+                new SourceCredentialCoordinator(connectionService, strategyRegistry);
+        SourceCommandService commands =
+                new SourceCommandService(sourceMapper, connectionService, credentials, lifecycle);
+        SourceConfigSeedService seed =
+                new SourceConfigSeedService(gatewayProperties, sourceMapper, connectionService, lifecycle);
+        return new SourceRegistryServiceImpl(seed, commands, sourceMapper);
     }
 
     private GatewayProperties.Source configSource(String id, String url) {

@@ -1,6 +1,7 @@
 package io.github.renhaowan.platform.gateway.forward.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -62,5 +63,29 @@ class StaticHeaderAuthStrategyTest {
         assertThat(result.success()).isTrue();
         assertThat(result.headers()).isEmpty();
         assertThat(result.queryParams()).isEmpty();
+    }
+
+    @Test
+    void normalizeCredentialConfigTrimsPublicConfigAndHonorsKeepSecret() {
+        AuthStrategy.NormalizedConfig normalized = strategy.normalizeCredentialConfig(
+                Map.of(StaticHeaderAuthStrategy.CONFIG_HEADER_NAME, "  X-Service-Key  "),
+                Map.of(StaticHeaderAuthStrategy.CONFIG_HEADER_VALUE, "secret"), false, "连接凭证");
+
+        assertThat(normalized.publicConfig()).containsExactly(
+                Map.entry(StaticHeaderAuthStrategy.CONFIG_HEADER_NAME, "X-Service-Key"));
+        assertThat(normalized.secretConfig()).containsExactly(
+                Map.entry(StaticHeaderAuthStrategy.CONFIG_HEADER_VALUE, "secret"));
+
+        assertThatThrownBy(() -> strategy.normalizePublicConfig(Map.of(), "连接凭证"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("headerName 不能为空");
+        assertThatThrownBy(() -> strategy.normalizeCredentialConfig(
+                Map.of(StaticHeaderAuthStrategy.CONFIG_HEADER_NAME, "X-Service-Key"), null, false, "连接凭证"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("headerValue 不能为空");
+
+        AuthStrategy.NormalizedConfig kept = strategy.normalizeCredentialConfig(
+                Map.of(StaticHeaderAuthStrategy.CONFIG_HEADER_NAME, "X-Service-Key"), null, true, "连接凭证");
+        assertThat(kept.secretConfig()).isNull();
     }
 }

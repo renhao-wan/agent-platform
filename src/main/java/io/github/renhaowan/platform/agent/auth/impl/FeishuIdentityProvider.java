@@ -1,7 +1,7 @@
 package io.github.renhaowan.platform.agent.auth.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import io.github.renhaowan.platform.agent.auth.ExchangeRequest;
+import io.github.renhaowan.platform.agent.auth.IdentityCredentials;
 import io.github.renhaowan.platform.agent.auth.IdentityProvider;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -66,8 +66,18 @@ public class FeishuIdentityProvider implements IdentityProvider {
     }
 
     @Override
-    public Optional<String> verify(ExchangeRequest request) {
-        if (request == null || request.code() == null || request.code().isBlank()) {
+    public String displayName() {
+        return "飞书";
+    }
+
+    @Override
+    public String externalIdHint() {
+        return "飞书用户填应用内用户编号（open_id，ou_ 开头）";
+    }
+
+    @Override
+    public Optional<String> verify(IdentityCredentials credentials) {
+        if (credentials == null || credentials.code() == null || credentials.code().isBlank()) {
             return Optional.empty();
         }
         if (appId.isBlank() || appSecret.isBlank()) {
@@ -83,7 +93,7 @@ public class FeishuIdentityProvider implements IdentityProvider {
                     .uri(baseUrl + "/open-apis/authen/v1/oidc/access_token")
                     .header("Authorization", "Bearer " + appAccessToken)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("grant_type", "authorization_code", "code", request.code().strip()))
+                    .body(Map.of("grant_type", "authorization_code", "code", credentials.code().strip()))
                     .retrieve()
                     .body(JsonNode.class);
             if (tokenResponse == null || tokenResponse.path("code").asInt(-1) != 0) {

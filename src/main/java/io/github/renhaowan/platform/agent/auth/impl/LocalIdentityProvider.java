@@ -1,7 +1,8 @@
 package io.github.renhaowan.platform.agent.auth.impl;
 
-import io.github.renhaowan.platform.agent.auth.ExchangeRequest;
+import io.github.renhaowan.platform.agent.auth.IdentityCredentials;
 import io.github.renhaowan.platform.agent.auth.IdentityProvider;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,16 +29,45 @@ public class LocalIdentityProvider implements IdentityProvider {
     }
 
     @Override
-    public Optional<String> verify(ExchangeRequest request) {
-        if (request == null || request.username() == null || request.username().isBlank()
-                || request.password() == null || request.password().isBlank()) {
+    public String displayName() {
+        return "本地账号";
+    }
+
+    @Override
+    public boolean supportsManualBinding() {
+        return false;
+    }
+
+    @Override
+    public String manualBindingDisabledReason() {
+        return "本地身份随平台账号自动创建，不支持手工绑定或解绑";
+    }
+
+    @Override
+    public String externalIdHint() {
+        return "本地身份由平台账号自动生成，无需手工填写";
+    }
+
+    @Override
+    public List<String> identitiesForNewPlatformUser(String username) {
+        if (username == null || username.isBlank()) {
+            return List.of();
+        }
+        return List.of(username.strip());
+    }
+
+    @Override
+    public Optional<String> verify(IdentityCredentials credentials) {
+        if (credentials == null || credentials.username() == null || credentials.username().isBlank()
+                || credentials.password() == null || credentials.password().isBlank()) {
             return Optional.empty();
         }
         PasswordAuthenticator.Result auth =
-                passwordAuthenticator.authenticate(request.username(), request.password());
-        if (auth.outcome() != PasswordAuthenticator.Outcome.SUCCESS) {
+                passwordAuthenticator.authenticate(credentials.username(), credentials.password());
+        if (auth.outcome() == PasswordAuthenticator.Outcome.INVALID_CREDENTIALS) {
             return Optional.empty();
         }
+        // 密码已验证通过；停用状态统一交由平台认证管线加载账号时判断。
         return Optional.of(auth.user().getUsername());
     }
 }

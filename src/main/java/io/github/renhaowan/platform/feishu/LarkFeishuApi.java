@@ -44,25 +44,22 @@ public class LarkFeishuApi implements FeishuApi {
 
     @Override
     public String createCard(String cardJson) {
-        try {
+        CreateCardResp resp = execute("创建卡片实体", () -> {
             CreateCardReq req = CreateCardReq.newBuilder()
                     .createCardReqBody(CreateCardReqBody.newBuilder()
                             .type("card_json")
                             .data(cardJson)
                             .build())
                     .build();
-            CreateCardResp resp = client.cardkit().v1().card().create(req);
-            requireSuccess(resp, "创建卡片实体");
-            String cardId = resp.getData() == null ? null : resp.getData().getCardId();
-            if (cardId == null || cardId.isBlank()) {
-                throw new FeishuApiException("创建卡片实体响应缺少 card_id");
-            }
-            return cardId;
-        } catch (FeishuApiException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new FeishuApiException("创建卡片实体调用异常：" + e.getMessage(), e);
+            CreateCardResp response = client.cardkit().v1().card().create(req);
+            requireSuccess(response, "创建卡片实体");
+            return response;
+        });
+        String cardId = resp.getData() == null ? null : resp.getData().getCardId();
+        if (cardId == null || cardId.isBlank()) {
+            throw new FeishuApiException("创建卡片实体响应缺少 card_id");
         }
+        return cardId;
     }
 
     @Override
@@ -83,7 +80,7 @@ public class LarkFeishuApi implements FeishuApi {
     }
 
     private String sendMessage(String chatId, String msgType, String content, String action) {
-        try {
+        CreateMessageResp resp = execute(action, () -> {
             CreateMessageReq req = CreateMessageReq.newBuilder()
                     .receiveIdType("chat_id")
                     .createMessageReqBody(CreateMessageReqBody.newBuilder()
@@ -93,20 +90,17 @@ public class LarkFeishuApi implements FeishuApi {
                             .uuid(UUID.randomUUID().toString())
                             .build())
                     .build();
-            CreateMessageResp resp = client.im().v1().message().create(req);
-            requireSuccess(resp, action);
-            String messageId = resp.getData() == null ? null : resp.getData().getMessageId();
-            return messageId == null ? "" : messageId;
-        } catch (FeishuApiException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new FeishuApiException(action + "调用异常：" + e.getMessage(), e);
-        }
+            CreateMessageResp response = client.im().v1().message().create(req);
+            requireSuccess(response, action);
+            return response;
+        });
+        String messageId = resp.getData() == null ? null : resp.getData().getMessageId();
+        return messageId == null ? "" : messageId;
     }
 
     @Override
     public void updateCardElement(String cardId, String elementId, String content, int sequence) {
-        try {
+        execute("更新卡片文本", () -> {
             ContentCardElementReq req = ContentCardElementReq.newBuilder()
                     .cardId(cardId)
                     .elementId(elementId)
@@ -118,16 +112,13 @@ public class LarkFeishuApi implements FeishuApi {
                     .build();
             ContentCardElementResp resp = client.cardkit().v1().cardElement().content(req);
             requireSuccess(resp, "更新卡片文本");
-        } catch (FeishuApiException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new FeishuApiException("更新卡片文本调用异常：" + e.getMessage(), e);
-        }
+            return null;
+        });
     }
 
     @Override
     public void closeCardStreaming(String cardId, int sequence) {
-        try {
+        execute("关闭卡片流式更新", () -> {
             Map<String, Object> config = new LinkedHashMap<>();
             config.put("streaming_mode", false);
             Map<String, Object> settings = new LinkedHashMap<>();
@@ -142,10 +133,17 @@ public class LarkFeishuApi implements FeishuApi {
                     .build();
             SettingsCardResp resp = client.cardkit().v1().card().settings(req);
             requireSuccess(resp, "关闭卡片流式更新");
+            return null;
+        });
+    }
+
+    private <T> T execute(String action, SdkCall<T> call) {
+        try {
+            return call.call();
         } catch (FeishuApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new FeishuApiException("关闭卡片流式更新调用异常：" + e.getMessage(), e);
+            throw new FeishuApiException(action + "调用异常：" + e.getMessage(), e);
         }
     }
 
@@ -162,5 +160,10 @@ public class LarkFeishuApi implements FeishuApi {
         } catch (JsonProcessingException e) {
             throw new FeishuApiException("序列化飞书请求体失败：" + e.getMessage(), e);
         }
+    }
+
+    @FunctionalInterface
+    private interface SdkCall<T> {
+        T call() throws Exception;
     }
 }

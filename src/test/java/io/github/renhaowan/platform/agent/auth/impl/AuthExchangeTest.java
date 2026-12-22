@@ -11,12 +11,12 @@ import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.AuthService;
 import io.github.renhaowan.platform.agent.auth.ExchangeRequest;
 import io.github.renhaowan.platform.agent.auth.IdentityProvider;
+import io.github.renhaowan.platform.agent.auth.IdentityProviderRegistry;
 import io.github.renhaowan.platform.agent.auth.InvalidCredentialsException;
 import io.github.renhaowan.platform.agent.auth.JwtService;
 import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
-import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -36,8 +36,6 @@ class AuthExchangeTest {
     private static final String SECRET = "unit-test-secret-0123456789abcdef0123456789abcdef";
 
     @Mock
-    private AppUserMapper userMapper;
-    @Mock
     private RbacService rbacService;
     @Mock
     private ApiClientService apiClientService;
@@ -45,6 +43,8 @@ class AuthExchangeTest {
     private UserIdentityService userIdentityService;
     @Mock
     private IdentityProvider feishuProvider;
+    @Mock
+    private IdentityProvider localProvider;
 
     private final JwtService jwtService = new JwtService(SECRET);
     private AuthServiceImpl service;
@@ -52,9 +52,10 @@ class AuthExchangeTest {
     @BeforeEach
     void setUp() {
         org.mockito.Mockito.lenient().when(feishuProvider.provider()).thenReturn("feishu");
-        PasswordAuthenticator passwordAuthenticator = new PasswordAuthenticator(userMapper, new LoginThrottle());
+        org.mockito.Mockito.lenient().when(localProvider.provider()).thenReturn("local");
+        IdentityProviderRegistry registry = new IdentityProviderRegistry(List.of(feishuProvider, localProvider));
         service = new AuthServiceImpl(jwtService, rbacService, apiClientService,
-                userIdentityService, List.of(feishuProvider), passwordAuthenticator);
+                userIdentityService, registry);
     }
 
     private ExchangeRequest request() {
@@ -80,6 +81,35 @@ class AuthExchangeTest {
                 .isInstanceOf(InvalidCredentialsException.class)
                 .hasMessageContaining("外部身份验证失败");
         verify(userIdentityService, never()).findUserId(any(), any());
+    }
+
+    @Test
+    void localLoginUsesUnifiedProviderPipelineAndIdentityLookup() {
+        when(localProvider.verify(any())).thenReturn(Optional.of("admin"));
+        when(userIdentityService.findUserId("local", "admin")).thenReturn(Optional.of(1L));
+        when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(
+                new UserPrincipal(1L, "admin", Set.of("ADMIN"), Set.of("*"))));
+
+        AuthService.LoginResult result = service.login("admin", "admin123");
+
+        JwtService.TokenClaims claims = jwtService.parse(result.token());
+        assertThat(claims.uid()).isEqualTo(1L);
+        assertThat(claims.clientId()).isEqualTo("console");
+        assertThat(result.roles()).containsExactly("ADMIN");
+        assertThat(result.permissions()).containsExactly("*");
+        verify(localProvider).verify(any());
+        verify(userIdentityService).findUserId("local", "admin");
+    }
+
+    @Test
+    void disabledLocalAccountIsRejectedAfterIdentityResolution() {
+        when(localProvider.verify(any())).thenReturn(Optional.of("admin"));
+        when(userIdentityService.findUserId("local", "admin")).thenReturn(Optional.of(1L));
+        when(rbacService.loadPrincipal(1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.login("admin", "admin123"))
+                .isInstanceOf(InvalidCredentialsException.class)
+                .hasMessageContaining("账号已停用");
     }
 
     @Test

@@ -31,5 +31,7 @@ class FeishuContextTest {
         assertThat(context.getBean(FeishuMessageHandler.class)).isNotNull();
         assertThat(context.getBean(FeishuCardCallbackHandler.class)).isNotNull();
         assertThat(context.getBean(FeishuLongConnectionClient.class)).isNotNull();
+        assertThat(context.getBean(FeishuEventDeduplicator.class)).isNotNull();
+        assertThat(context.getBean(FeishuUserRateLimiter.class)).isNotNull();
     }
 }

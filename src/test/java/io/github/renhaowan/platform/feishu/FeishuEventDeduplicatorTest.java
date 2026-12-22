@@ -30,4 +30,15 @@ class FeishuEventDeduplicatorTest {
         // 容量满后最老的 key 被淘汰；新事件仍能正常处理
         assertThat(dedup.firstSeen("evt-new", "msg-new")).isTrue();
     }
+
+    @Test
+    void propertiesConstructorDeduplicatesUsingConfiguredLimits() {
+        FeishuProperties properties = new FeishuProperties();
+        properties.setEventDedupTtlSeconds(60);
+        properties.setEventDedupMaxEntries(16);
+        FeishuEventDeduplicator dedup = new FeishuEventDeduplicator(properties);
+
+        assertThat(dedup.firstSeen("evt-props", "msg-props")).isTrue();
+        assertThat(dedup.firstSeen("evt-props", "msg-other")).isFalse();
+    }
 }

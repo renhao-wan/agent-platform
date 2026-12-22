@@ -18,6 +18,8 @@ import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
 import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
+import io.github.renhaowan.platform.gateway.forward.identity.OutboundIdentity;
+import io.github.renhaowan.platform.gateway.forward.identity.OutboundIdentityMode;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.net.InetSocketAddress;
@@ -126,10 +128,14 @@ class GenericHttpForwarderTest {
         return (ObjectNode) new ObjectMapper().readTree(json);
     }
 
+    private static OutboundIdentity delegation(String externalUserId) {
+        return new OutboundIdentity(OutboundIdentityMode.DELEGATION_HEADER, externalUserId, null);
+    }
+
     @Test
     void getForwardsRemainingArgsAsQuery() throws Exception {
         var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/ping"),
-                args("{\"name\":\"room-a\",\"capacity\":8}"), null);
+                args("{\"name\":\"room-a\",\"capacity\":8}"), delegation(null));
 
         assertThat(result.success()).isTrue();
         assertThat(result.status()).isEqualTo(200);
@@ -141,7 +147,7 @@ class GenericHttpForwarderTest {
     void outboundRequestCarriesCurrentTraceId() throws Exception {
         TraceContext.set("0123456789abcdef");
         try {
-            forwarder.forward(tool("GET", "http://localhost:" + port + "/ping"), args("{}"), null);
+            forwarder.forward(tool("GET", "http://localhost:" + port + "/ping"), args("{}"), delegation(null));
 
             assertThat(lastTraceHeader.get()).isEqualTo("0123456789abcdef");
         } finally {
@@ -151,7 +157,7 @@ class GenericHttpForwarderTest {
 
     @Test
     void outboundRequestOmitsTraceHeaderOutsideRequestContext() throws Exception {
-        forwarder.forward(tool("GET", "http://localhost:" + port + "/ping"), args("{}"), null);
+        forwarder.forward(tool("GET", "http://localhost:" + port + "/ping"), args("{}"), delegation(null));
 
         assertThat(lastTraceHeader.get()).isNull();
     }
@@ -159,7 +165,7 @@ class GenericHttpForwarderTest {
     @Test
     void postForwardsRemainingArgsAsJsonBody() throws Exception {
         var result = forwarder.forward(tool("POST", "http://localhost:" + port + "/echo"),
-                args("{\"roomId\":1,\"title\":\"周会\"}"), null);
+                args("{\"roomId\":1,\"title\":\"周会\"}"), delegation(null));
 
         assertThat(result.success()).isTrue();
         assertThat(result.body()).contains("\"roomId\":1").contains("周会");
@@ -169,7 +175,7 @@ class GenericHttpForwarderTest {
     @Test
     void pathParamsFilledAndExcludedFromBody() throws Exception {
         var result = forwarder.forward(tool("POST", "http://localhost:" + port + "/echo/{id}/cancel"),
-                args("{\"id\":42,\"reason\":\"日程冲突\"}"), null);
+                args("{\"id\":42,\"reason\":\"日程冲突\"}"), delegation(null));
 
         assertThat(result.success()).isTrue();
         assertThat(lastBody.get()).doesNotContain("\"id\"");
@@ -179,7 +185,7 @@ class GenericHttpForwarderTest {
     @Test
     void missingPathParamIsRejectedWithoutSendingRequest() throws Exception {
         var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/rooms/{name}"),
-                args("{}"), null);
+                args("{}"), delegation(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.status()).isZero();
@@ -189,7 +195,7 @@ class GenericHttpForwarderTest {
     @Test
     void pathValueIsPercentEncodedNotFormEncoded() throws Exception {
         var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/rooms/{name}"),
-                args("{\"name\":\"大 会议室\"}"), null);
+                args("{\"name\":\"大 会议室\"}"), delegation(null));
 
         assertThat(result.success()).isTrue();
         // 路径段里的空格必须是 %20；URLEncoder 的 '+' 在 path 中是字面量，会被后端当成不同的名字
@@ -198,7 +204,7 @@ class GenericHttpForwarderTest {
 
     @Test
     void oversizedResponseTruncatedTo8KB() {
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/big"), null, null);
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/big"), null, delegation(null));
 
         assertThat(result.success()).isTrue();
         assertThat(result.body().length()).isEqualTo(GenericHttpForwarder.MAX_BODY_CHARS);
@@ -206,7 +212,7 @@ class GenericHttpForwarderTest {
 
     @Test
     void truncationDoesNotSplitSurrogatePair() {
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/emoji"), null, null);
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/emoji"), null, delegation(null));
 
         assertThat(result.success()).isTrue();
         assertThat(result.body().length()).isEqualTo(GenericHttpForwarder.MAX_BODY_CHARS - 1);
@@ -215,7 +221,7 @@ class GenericHttpForwarderTest {
 
     @Test
     void backendErrorBecomesFailedResult() {
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/broken"), null, null);
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/broken"), null, delegation(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.unknown()).isFalse();
@@ -224,7 +230,7 @@ class GenericHttpForwarderTest {
 
     @Test
     void unreachableBackendIsDefinitelyNotDelivered() {
-        var result = forwarder.forward(tool("GET", "http://localhost:1/ping"), null, null);
+        var result = forwarder.forward(tool("GET", "http://localhost:1/ping"), null, delegation(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.unknown()).isFalse();
@@ -234,7 +240,7 @@ class GenericHttpForwarderTest {
     @Test
     void localConstructionFailureIsNotReportedAsUnknown() {
         // 非法 URL 在请求发出之前就失败，不能按"结果未知"让模型去查询业务状态
-        var result = forwarder.forward(tool("GET", "http://bad host/rooms"), null, null);
+        var result = forwarder.forward(tool("GET", "http://bad host/rooms"), null, delegation(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.unknown()).isFalse();
@@ -253,7 +259,7 @@ class GenericHttpForwarderTest {
         });
         ToolDefinition secureTool = tool("GET", "http://localhost:" + port + "/secure");
 
-        var result = forwarder.forward(secureTool, null, null);
+        var result = forwarder.forward(secureTool, null, delegation(null));
 
         assertThat(result.success()).isTrue();
         assertThat(receivedKey.get()).isEqualTo("booking-service-key");
@@ -272,7 +278,7 @@ class GenericHttpForwarderTest {
             exchange.close();
         });
 
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/anon"), null, null);
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/anon"), null, delegation(null));
 
         assertThat(result.success()).isTrue();
         assertThat(receivedKey.get()).isNull();
@@ -289,7 +295,7 @@ class GenericHttpForwarderTest {
         ToolDefinition tool = tool("GET", "http://localhost:" + port + "/never-conn");
         tool.setSourceKey("unregistered");
 
-        var result = forwarder.forward(tool, null, null);
+        var result = forwarder.forward(tool, null, delegation(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.error()).contains("未配置连接信息");
@@ -310,7 +316,7 @@ class GenericHttpForwarderTest {
             exchange.close();
         });
 
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/never-cred"), null, null);
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/never-cred"), null, delegation(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.error()).contains("未配置连接凭证");
@@ -332,7 +338,7 @@ class GenericHttpForwarderTest {
             exchange.close();
         });
 
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/never-decrypt"), null, null);
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/never-decrypt"), null, delegation(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.error()).contains("连接凭证无法解密").contains("请联系管理员")
@@ -372,7 +378,7 @@ class GenericHttpForwarderTest {
                 connectionService, mock(UserTokenService.class));
         ToolDefinition tool = tool("GET", "http://localhost:" + port + "/custom-auth");
 
-        var result = customForwarder.forward(tool, args("{\"room\":1}"), "emp-7");
+        var result = customForwarder.forward(tool, args("{\"room\":1}"), delegation("emp-7"));
 
         assertThat(result.success()).isTrue();
         assertThat(receivedAuth.get()).isEqualTo("emp-7");
@@ -391,7 +397,7 @@ class GenericHttpForwarderTest {
         });
         ToolDefinition tool = tool("GET", "http://localhost:" + port + "/never");
 
-        var result = forwarder.forward(tool, null, null);
+        var result = forwarder.forward(tool, null, delegation(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.unknown()).isFalse();
@@ -411,7 +417,7 @@ class GenericHttpForwarderTest {
         });
 
         // external_user_id 是业务系统用户号（可以是工号这类字符串），不是平台数字 uid
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/whoami"), null, "emp-042");
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/whoami"), null, delegation("emp-042"));
 
         assertThat(result.success()).isTrue();
         assertThat(received.get()).isEqualTo("emp-042");
@@ -430,7 +436,7 @@ class GenericHttpForwarderTest {
             exchange.close();
         });
 
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/whoami-custom"), null, "emp-9");
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/whoami-custom"), null, delegation("emp-9"));
 
         assertThat(result.success()).isTrue();
         assertThat(customHeader.get()).isEqualTo("emp-9");
@@ -449,7 +455,8 @@ class GenericHttpForwarderTest {
             exchange.close();
         });
 
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/whoami-shared"), null, "emp-042");
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/whoami-shared"), null,
+                new OutboundIdentity(OutboundIdentityMode.SHARED_SERVICE_ACCOUNT, "emp-042", null));
 
         assertThat(result.success()).isTrue();
         assertThat(received.get()).isNull();
@@ -466,10 +473,29 @@ class GenericHttpForwarderTest {
             exchange.close();
         });
 
-        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/whoami-guest"), null, null);
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/whoami-guest"), null, delegation(null));
 
         assertThat(result.success()).isTrue();
         assertThat(received.get()).isNull();
+    }
+
+    @Test
+    void mismatchedIdentityModeFailsClosedWithoutSendingRequest() {
+        stubSource("booking", "shared-service-account", "X-On-Behalf-Of-User",
+                "none", Map.of(), Map.of());
+        AtomicInteger hits = new AtomicInteger();
+        server.createContext("/never-mismatch", exchange -> {
+            hits.incrementAndGet();
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/never-mismatch"),
+                null, delegation("emp-1"));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.error()).contains("身份").contains("不一致").contains("联系管理员");
+        assertThat(hits.get()).isZero();
     }
 
     @Test
@@ -479,7 +505,7 @@ class GenericHttpForwarderTest {
                 + "\"type\":\"object\",\"properties\":{\"roomId\":{\"type\":\"integer\"}}}}}");
 
         var result = forwarder.forward(wrapped,
-                args("{\"body\":{\"roomId\":2,\"title\":\"周会\"}}"), null);
+                args("{\"body\":{\"roomId\":2,\"title\":\"周会\"}}"), delegation(null));
 
         assertThat(result.success()).isTrue();
         assertThat(lastBody.get()).contains("\"roomId\":2").contains("周会");

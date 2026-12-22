@@ -213,6 +213,35 @@ class AgentRunnerTest {
     }
 
     @Test
+    void connectionClosedDuringConfirmCancelsWaitAndSkipsTool() {
+        properties.setConfirmTimeoutSeconds(10);
+        when(sessionService.loadHistory("s1")).thenReturn(List.of());
+        when(planner.decide(anyList(), any()))
+                .thenReturn(toolCallResponse("c1", "cancel_booking", "{\"id\":42}"));
+        when(toolRegistry.requireConfirm(eq("cancel_booking"))).thenReturn(true);
+        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolGateway.denial(eq("cancel_booking"), any())).thenReturn(java.util.Optional.empty());
+        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        when(events.isClosed()).thenAnswer(invocation -> closed.get());
+        org.mockito.Mockito.doAnswer(invocation -> {
+            closed.set(true);
+            return null;
+        }).when(events).confirmRequest(anyString(), anyString());
+
+        long startedAt = System.nanoTime();
+        runner().run("s1", "取消刚才那个预订", events, staff);
+        long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+        assertThat(elapsedMs).isLessThan(2000L);
+        verify(toolGateway, never()).callToolWithStatus(anyString(), anyString(), any());
+        verify(events).toolResult(eq("cancel_booking"), contains("拒绝"), eq(true), eq(false));
+        verify(events, never()).answer(anyString());
+        verify(events, never()).done(anyInt(), anyLong(), anyInt(), anyInt());
+        assertThat(meterRegistry.counter("platform.chat.turns", "result", "client_closed").count())
+                .isEqualTo(1.0);
+    }
+
+    @Test
     void roleDenialSkipsConfirmAndNeverExecutes() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
         when(planner.decide(anyList(), any()))

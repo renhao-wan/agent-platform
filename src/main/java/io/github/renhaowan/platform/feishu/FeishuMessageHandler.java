@@ -34,7 +34,8 @@ public class FeishuMessageHandler {
     private final UserTokenService userTokenService;
 
     public FeishuMessageHandler(FeishuApi api,
-                                FeishuProperties properties,
+                                FeishuEventDeduplicator deduplicator,
+                                FeishuUserRateLimiter rateLimiter,
                                 UserIdentityService userIdentityService,
                                 RbacService rbacService,
                                 FeishuConversationService conversationService,
@@ -49,87 +50,109 @@ public class FeishuMessageHandler {
         this.cardService = cardService;
         this.chatTurnService = chatTurnService;
         this.mapper = mapper;
+        this.deduplicator = deduplicator;
+        this.rateLimiter = rateLimiter;
         this.userTokenService = userTokenService;
-        this.deduplicator = new FeishuEventDeduplicator(
-                properties.getEventDedupTtlSeconds() * 1000L,
-                properties.getEventDedupMaxEntries());
-        this.rateLimiter = new FeishuUserRateLimiter(properties.getInboundMaxMessagesPerSecondPerUser());
     }
 
     public void handle(FeishuMessageEvent event) {
-        if (event == null || isBlank(event.openId()) || isBlank(event.chatId())) {
+        if (!admitted(event)) {
             return;
         }
-        // 机器人自己发的消息不处理，避免自回复循环
-        if (event.senderType() != null && !"user".equals(event.senderType())) {
-            return;
-        }
-        if (!deduplicator.firstSeen(event.eventId(), event.messageId())) {
-            log.debug("飞书事件重复投递，已忽略 eventId={} messageId={}", event.eventId(), event.messageId());
-            return;
-        }
-        if (!rateLimiter.allow(event.openId(), System.currentTimeMillis())) {
-            log.warn("飞书用户消息超出限流，已丢弃 messageId={}", event.messageId());
-            return;
-        }
-
         String traceId = TraceContext.newTraceId();
         TraceContext.set(traceId);
         FeishuCardSession card = null;
         try {
-            if (event.chatType() != null && !"p2p".equals(event.chatType())) {
-                sendTextSafe(event.chatId(), "目前只支持与机器人私聊使用，请在私聊窗口发送消息。");
+            Optional<TurnRequest> prepared = prepareTurn(event);
+            if (prepared.isEmpty()) {
                 return;
             }
-            Optional<Long> boundUid = userIdentityService.findUserId(FeishuConstants.PROVIDER, event.openId());
-            if (boundUid.isEmpty()) {
-                sendTextSafe(event.chatId(), "你的飞书账号尚未绑定平台用户，请联系管理员绑定后再试。");
-                return;
-            }
-            UserPrincipal principal = rbacService.loadPrincipal(boundUid.get())
-                    .map(loaded -> loaded.withClientId(FeishuConstants.CLIENT_ID))
-                    .orElse(null);
-            if (principal == null) {
-                sendTextSafe(event.chatId(), "你的平台账号已停用或不存在，请联系管理员。");
-                return;
-            }
-            String text = extractText(event);
-            if (text == null) {
-                sendTextSafe(event.chatId(), "目前只支持文本消息，请直接发送文字。");
-                return;
-            }
-            if (text.isBlank()) {
-                sendTextSafe(event.chatId(), "消息不能为空。");
-                return;
-            }
-            if (isBindCommand(text)) {
-                // 平台绑定指令，不进入对话循环也不写入会话历史（避免绑定链接/令牌相关内容进模型上下文）
-                handleBindCommand(event.chatId(), principal.uid(), bindCommandSource(text));
-                return;
-            }
-            var conversation = conversationService.findOrCreate(
-                    principal.uid(), event.openId(), event.chatId());
+            TurnRequest turn = prepared.get();
             card = cardService.openStreamingSession(event.chatId(), event.openId(), traceId);
-            chatTurnService.submit(principal, conversation.getSessionKey(), text, card, card::finish);
+            chatTurnService.submit(turn.principal(), turn.sessionKey(), turn.text(), card, card::finish);
         } catch (Exception e) {
             log.error("处理飞书消息失败 traceId={}：{}", traceId, e.getMessage(), e);
-            if (card != null) {
-                // 卡片已发出但没有进入对话循环：写入错误状态并收尾，避免永远停在「正在思考…」
-                try {
-                    card.error("处理消息时出现异常，请稍后重试");
-                } catch (Exception errorEventFailure) {
-                    log.warn("写入飞书卡片错误状态失败 traceId={}：{}", traceId, errorEventFailure.getMessage());
-                }
-                try {
-                    card.finish();
-                } catch (Exception finishError) {
-                    log.warn("异常路径收尾飞书卡片失败 traceId={}：{}", traceId, finishError.getMessage());
-                }
-            } else {
-                sendTextSafe(event.chatId(), "处理消息时出现异常，请稍后重试");
-            }
+            handleFailure(event.chatId(), traceId, card);
         } finally {
             TraceContext.clear();
+        }
+    }
+
+    private record TurnRequest(UserPrincipal principal, String sessionKey, String text) {
+    }
+
+    /** 入站准入门槛：消息形状、机器人自发忽略、事件幂等与同用户限流。 */
+    private boolean admitted(FeishuMessageEvent event) {
+        if (event == null || isBlank(event.openId()) || isBlank(event.chatId())) {
+            return false;
+        }
+        // 机器人自己发的消息不处理，避免自回复循环
+        if (event.senderType() != null && !"user".equals(event.senderType())) {
+            return false;
+        }
+        if (!deduplicator.firstSeen(event.eventId(), event.messageId())) {
+            log.debug("飞书事件重复投递，已忽略 eventId={} messageId={}", event.eventId(), event.messageId());
+            return false;
+        }
+        if (!rateLimiter.allow(event.openId(), System.currentTimeMillis())) {
+            log.warn("飞书用户消息超出限流，已丢弃 messageId={}", event.messageId());
+            return false;
+        }
+        return true;
+    }
+
+    /** 校验会话类型、身份、文本与绑定指令；需要进入对话循环时返回本轮请求。 */
+    private Optional<TurnRequest> prepareTurn(FeishuMessageEvent event) {
+        if (event.chatType() != null && !"p2p".equals(event.chatType())) {
+            return reject(event.chatId(), "目前只支持与机器人私聊使用，请在私聊窗口发送消息。");
+        }
+        Optional<Long> boundUid = userIdentityService.findUserId(FeishuConstants.PROVIDER, event.openId());
+        if (boundUid.isEmpty()) {
+            return reject(event.chatId(), "你的飞书账号尚未绑定平台用户，请联系管理员绑定后再试。");
+        }
+        UserPrincipal principal = rbacService.loadPrincipal(boundUid.get())
+                .map(loaded -> loaded.withClientId(FeishuConstants.CLIENT_ID))
+                .orElse(null);
+        if (principal == null) {
+            return reject(event.chatId(), "你的平台账号已停用或不存在，请联系管理员。");
+        }
+        String text = extractText(event);
+        if (text == null) {
+            return reject(event.chatId(), "目前只支持文本消息，请直接发送文字。");
+        }
+        if (text.isBlank()) {
+            return reject(event.chatId(), "消息不能为空。");
+        }
+        if (isBindCommand(text)) {
+            // 平台绑定指令，不进入对话循环也不写入会话历史（避免绑定链接/令牌相关内容进模型上下文）
+            handleBindCommand(event.chatId(), principal.uid(), bindCommandSource(text));
+            return Optional.empty();
+        }
+        var conversation = conversationService.findOrCreate(
+                principal.uid(), event.openId(), event.chatId());
+        return Optional.of(new TurnRequest(principal, conversation.getSessionKey(), text));
+    }
+
+    private Optional<TurnRequest> reject(String chatId, String message) {
+        sendTextSafe(chatId, message);
+        return Optional.empty();
+    }
+
+    private void handleFailure(String chatId, String traceId, FeishuCardSession card) {
+        if (card != null) {
+            // 卡片已发出但没有进入对话循环：写入错误状态并收尾，避免永远停在「正在思考…」
+            try {
+                card.error("处理消息时出现异常，请稍后重试");
+            } catch (Exception errorEventFailure) {
+                log.warn("写入飞书卡片错误状态失败 traceId={}：{}", traceId, errorEventFailure.getMessage());
+            }
+            try {
+                card.finish();
+            } catch (Exception finishError) {
+                log.warn("异常路径收尾飞书卡片失败 traceId={}：{}", traceId, finishError.getMessage());
+            }
+        } else {
+            sendTextSafe(chatId, "处理消息时出现异常，请稍后重试");
         }
     }
 

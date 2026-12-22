@@ -12,7 +12,7 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
-import io.github.renhaowan.platform.agent.auth.ExchangeRequest;
+import io.github.renhaowan.platform.agent.auth.IdentityCredentials;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,8 +42,8 @@ class FeishuIdentityProviderTest {
         return new FeishuIdentityProvider(baseUrl, "app-id", "app-secret", 2000, 2000);
     }
 
-    private static ExchangeRequest request(String code) {
-        return new ExchangeRequest("feishu", null, null, code, "feishu-app", "secret");
+    private static IdentityCredentials request(String code) {
+        return new IdentityCredentials(null, null, code);
     }
 
     private static com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder okJson(String body) {

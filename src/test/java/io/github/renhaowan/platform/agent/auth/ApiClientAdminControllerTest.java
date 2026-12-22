@@ -19,7 +19,7 @@ class ApiClientAdminControllerTest {
     @Test
     void createReturnsOneTimeSecret() {
         ApiClientService.ClientView view = new ApiClientService.ClientView(
-                "feishu-app", "飞书适配器", true, true, LocalDateTime.of(2026, 12, 19, 10, 0));
+                "feishu-app", "飞书适配器", "client-secret", "调用方密钥", true, true, true, true, LocalDateTime.of(2026, 12, 19, 10, 0));
         when(clients.create("feishu-app", "飞书适配器"))
                 .thenReturn(new ApiClientService.CreatedClient(view, "one-time-secret"));
 

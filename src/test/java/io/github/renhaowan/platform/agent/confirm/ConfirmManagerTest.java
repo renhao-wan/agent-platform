@@ -54,4 +54,36 @@ class ConfirmManagerTest {
     void completeUnknownTokenReturnsFalse() {
         assertThat(manager.complete("no-such-token", true)).isFalse();
     }
+
+    @Test
+    void closedConnectionCancelsAwaitAndClearsPending() {
+        String token = manager.request("s1", 7L, "cancel_booking", "{}");
+
+        long startedAt = System.nanoTime();
+        assertThat(manager.await(token, 10, () -> true)).isFalse();
+        long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+        assertThat(elapsedMs).isLessThan(2000L);
+        assertThat(manager.pendingOf(token)).isNull();
+    }
+
+    @Test
+    void connectionClosedWhileWaitingWakesAwaiterBeforeTimeout() throws Exception {
+        String token = manager.request("s1", 7L, "cancel_booking", "{}");
+        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        CompletableFuture.runAsync(() -> {
+            try {
+                Thread.sleep(100);
+                closed.set(true);
+            } catch (InterruptedException ignored) {
+            }
+        });
+
+        long startedAt = System.nanoTime();
+        assertThat(manager.await(token, 10, closed::get)).isFalse();
+        long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+        assertThat(elapsedMs).isLessThan(2000L);
+        assertThat(manager.pendingOf(token)).isNull();
+    }
 }

@@ -11,10 +11,12 @@ import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthContext;
 import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
+import io.github.renhaowan.platform.gateway.forward.identity.OutboundIdentityMode;
 import io.github.renhaowan.platform.gateway.registry.ContractFetcher;
 import io.github.renhaowan.platform.gateway.registry.ContractSyncService;
 import io.github.renhaowan.platform.gateway.registry.OpenApiImportService;
 import io.github.renhaowan.platform.gateway.registry.SourceRegistryService;
+import io.github.renhaowan.platform.gateway.registry.SourceViewAssembler;
 import io.github.renhaowan.platform.gateway.registry.ToolCatalogChangedEvent;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
@@ -113,79 +115,132 @@ public class ContractSyncServiceImpl implements ContractSyncService {
             return busyReport(spec.sourceKey());
         }
         long start = System.nanoTime();
-        String[] result = {ToolSource.STATUS_FAILED};
+        SyncReport report = null;
         try {
-            String contract;
-            try {
-                AuthContext fetchAuth = fetchAuthContext(spec);
-                contract = fetcher.fetch(spec.contractUrl(), fetchAuth);
-            } catch (CredentialUnavailableException e) {
-                return failed(spec, ToolSource.STATUS_FAILED,
-                        new IllegalStateException("契约拉取凭证不可用：" + e.getMessage()));
-            } catch (Exception e) {
-                return failed(spec, ToolSource.STATUS_FAILED, e);
-            }
-
-            List<ToolDefinition> tools;
-            try {
-                tools = importService.parse(agentProperties.getGatewayId(), contract, baseUrlOf(spec));
-            } catch (Exception e) {
-                return failed(spec, ToolSource.STATUS_FAILED, e);
-            }
-
-            ToolRegistryService.SnapshotResult applied;
-            try {
-                applied = registryService.applySnapshot(
-                        agentProperties.getGatewayId(), spec.sourceKey(), tools);
-            } catch (IllegalStateException e) {
-                // 同名工具仍被别的来源声明、或同一契约里工具名重复：整份放弃，保留上一版
-                result[0] = ToolSource.STATUS_CONFLICT;
-                return failed(spec, ToolSource.STATUS_CONFLICT, e);
-            } catch (Exception e) {
-                return failed(spec, ToolSource.STATUS_FAILED, e);
-            }
-
-            String contractHash;
-            try {
-                contractHash = ContractHashes.ofAll(tools);
-            } catch (Exception e) {
-                return failed(spec, ToolSource.STATUS_FAILED, e);
-            }
-            try {
-                recordSuccess(spec, contractHash, tools.size(), applied);
-            } catch (RuntimeException e) {
-                // 工具快照已经落库，但对账状态写不进去时不能对调用方谎报 OK
-                log.error("契约 {} 的工具已对账，但写入来源状态失败", spec.sourceKey(), e);
-                return new SyncReport(spec.sourceKey(), ToolSource.STATUS_FAILED, contractHash,
-                        applied.added(), applied.updated(), applied.unchanged(), applied.stale(),
-                        applied.breakingChanges().size(), applied.staleNames(), applied.breakingChanges(),
-                        truncate("对账状态写入失败：" + e.getMessage()), LocalDateTime.now());
-            }
-
-            if (applied.added() + applied.updated() + applied.stale() > 0) {
-                publishChanged(spec);
-            }
-            if (!applied.breakingChanges().isEmpty()) {
-                applied.breakingChanges().forEach(change -> Counter.builder("platform.contract.breaking")
-                        .description("契约破坏性变更（只告警，不阻断对账）")
-                        .tag("source", spec.sourceKey())
-                        .tag("type", change.type())
-                        .register(meterRegistry)
-                        .increment());
-                log.warn("契约 {} 存在 {} 项破坏性变更：{}", spec.sourceKey(),
-                        applied.breakingChanges().size(), applied.breakingChanges());
-            }
-            log.info("契约 {} 对账完成：新增 {}、更新 {}、下线 {}、未变 {}",
-                    spec.sourceKey(), applied.added(), applied.updated(), applied.stale(), applied.unchanged());
-            result[0] = ToolSource.STATUS_OK;
-            return new SyncReport(spec.sourceKey(), ToolSource.STATUS_OK, contractHash,
-                    applied.added(), applied.updated(), applied.unchanged(), applied.stale(),
-                    applied.breakingChanges().size(), applied.staleNames(), applied.breakingChanges(),
-                    null, LocalDateTime.now());
+            report = reconcile(spec);
+            return report;
         } finally {
             // syncAll 会以可重入方式嵌套调用本方法；这里只释放本次 tryLock 的配额
             syncLock.unlock();
-            recordMetrics(spec.sourceKey(), result[0], System.nanoTime() - start);
+            recordMetrics(spec.sourceKey(),
+                    report == null ? ToolSource.STATUS_FAILED : report.status(),
+                    System.nanoTime() - start);
+        }
+    }
+
+    /** 固定对账骨架：抓取契约 -> 解析 -> 快照收敛 -> 计算指纹 -> 记录成功并广播。 */
+    private SyncReport reconcile(SourceSpec spec) {
+        StageResult<String> fetched = fetchContract(spec);
+        if (fetched.failed()) {
+            return failed(spec, fetched.errorStatus(), fetched.error());
+        }
+        StageResult<List<ToolDefinition>> parsed = parseContract(spec, fetched.value());
+        if (parsed.failed()) {
+            return failed(spec, parsed.errorStatus(), parsed.error());
+        }
+        StageResult<ToolRegistryService.SnapshotResult> applied =
+                applyContract(spec, parsed.value());
+        if (applied.failed()) {
+            return failed(spec, applied.errorStatus(), applied.error());
+        }
+        StageResult<String> hashed = hashContract(parsed.value());
+        if (hashed.failed()) {
+            return failed(spec, hashed.errorStatus(), hashed.error());
+        }
+        return commitSuccess(spec, hashed.value(), parsed.value().size(), applied.value());
+    }
+
+    private StageResult<String> fetchContract(SourceSpec spec) {
+        try {
+            String contract = fetcher.fetch(spec.contractUrl(), fetchAuthContext(spec));
+            return StageResult.success(contract);
+        } catch (CredentialUnavailableException e) {
+            return StageResult.failure(ToolSource.STATUS_FAILED,
+                    new IllegalStateException("契约拉取凭证不可用：" + e.getMessage()));
+        } catch (RuntimeException e) {
+            return StageResult.failure(ToolSource.STATUS_FAILED, e);
+        }
+    }
+
+    private StageResult<List<ToolDefinition>> parseContract(SourceSpec spec, String contract) {
+        try {
+            List<ToolDefinition> tools = importService.parse(
+                    agentProperties.getGatewayId(), contract, baseUrlOf(spec));
+            return StageResult.success(tools);
+        } catch (RuntimeException e) {
+            return StageResult.failure(ToolSource.STATUS_FAILED, e);
+        }
+    }
+
+    private StageResult<ToolRegistryService.SnapshotResult> applyContract(
+            SourceSpec spec, List<ToolDefinition> tools) {
+        try {
+            return StageResult.success(registryService.applySnapshot(
+                    agentProperties.getGatewayId(), spec.sourceKey(), tools));
+        } catch (IllegalStateException e) {
+            // 同名工具仍被别的来源声明、或同一契约里工具名重复：整份放弃，保留上一版
+            return StageResult.failure(ToolSource.STATUS_CONFLICT, e);
+        } catch (RuntimeException e) {
+            return StageResult.failure(ToolSource.STATUS_FAILED, e);
+        }
+    }
+
+    private StageResult<String> hashContract(List<ToolDefinition> tools) {
+        try {
+            return StageResult.success(ContractHashes.ofAll(tools));
+        } catch (RuntimeException e) {
+            return StageResult.failure(ToolSource.STATUS_FAILED, e);
+        }
+    }
+
+    private SyncReport commitSuccess(SourceSpec spec, String contractHash, int toolCount,
+                                     ToolRegistryService.SnapshotResult applied) {
+        try {
+            recordSuccess(spec, contractHash, toolCount, applied);
+        } catch (RuntimeException e) {
+            // 工具快照已经落库，但对账状态写不进去时不能对调用方谎报 OK
+            log.error("契约 {} 的工具已对账，但写入来源状态失败", spec.sourceKey(), e);
+            return new SyncReport(spec.sourceKey(), ToolSource.STATUS_FAILED, contractHash,
+                    applied.added(), applied.updated(), applied.unchanged(), applied.stale(),
+                    applied.breakingChanges().size(), applied.staleNames(), applied.breakingChanges(),
+                    truncate("对账状态写入失败：" + e.getMessage()), LocalDateTime.now());
+        }
+        announceSuccess(spec, applied);
+        return new SyncReport(spec.sourceKey(), ToolSource.STATUS_OK, contractHash,
+                applied.added(), applied.updated(), applied.unchanged(), applied.stale(),
+                applied.breakingChanges().size(), applied.staleNames(), applied.breakingChanges(),
+                null, LocalDateTime.now());
+    }
+
+    private void announceSuccess(SourceSpec spec, ToolRegistryService.SnapshotResult applied) {
+        if (applied.added() + applied.updated() + applied.stale() > 0) {
+            publishChanged(spec);
+        }
+        if (!applied.breakingChanges().isEmpty()) {
+            applied.breakingChanges().forEach(change -> Counter.builder("platform.contract.breaking")
+                    .description("契约破坏性变更（只告警，不阻断对账）")
+                    .tag("source", spec.sourceKey())
+                    .tag("type", change.type())
+                    .register(meterRegistry)
+                    .increment());
+            log.warn("契约 {} 存在 {} 项破坏性变更：{}", spec.sourceKey(),
+                    applied.breakingChanges().size(), applied.breakingChanges());
+        }
+        log.info("契约 {} 对账完成：新增 {}、更新 {}、下线 {}、未变 {}",
+                spec.sourceKey(), applied.added(), applied.updated(), applied.stale(), applied.unchanged());
+    }
+
+    private record StageResult<T>(T value, String errorStatus, RuntimeException error) {
+        static <T> StageResult<T> success(T value) {
+            return new StageResult<>(value, null, null);
+        }
+
+        static <T> StageResult<T> failure(String status, RuntimeException error) {
+            return new StageResult<>(null, status, error);
+        }
+
+        boolean failed() {
+            return error != null;
         }
     }
 
@@ -232,13 +287,7 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     }
 
     private SourceView viewOf(ToolSource source) {
-        return SourceView.of(source,
-                connectionService.findConnection(source.getSourceKey()).orElse(null),
-                connectionService.inspectCredential(source.getSourceKey(), SourceConnectionService.PURPOSE_INVOKE),
-                connectionService.inspectCredential(source.getSourceKey(),
-                        SourceConnectionService.PURPOSE_CONTRACT_FETCH),
-                connectionService.inspectCredential(source.getSourceKey(),
-                        SourceConnectionService.PURPOSE_OAUTH_CLIENT));
+        return SourceViewAssembler.load(source, connectionService);
     }
 
     /**
@@ -255,7 +304,8 @@ public class ContractSyncServiceImpl implements ContractSyncService {
                     NoneAuthStrategy.TYPE, "GET", spec.contractUrl(), null,
                     java.util.Map.of(), java.util.Map.of());
         }
-        if (SourceConnectionService.IDENTITY_PER_USER_TOKEN.equals(connection.getIdentityMode())
+        if (OutboundIdentityMode.from(connection.getIdentityMode())
+                .map(OutboundIdentityMode::usesUserToken).orElse(false)
                 && SourceConnectionService.FETCH_REUSE.equals(mode)) {
             throw new IllegalStateException("每用户令牌模式不支持复用连接凭证，契约拉取认证请改为 none 或 dedicated");
         }

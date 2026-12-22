@@ -40,6 +40,10 @@ import io.github.renhaowan.platform.gateway.forward.GenericHttpForwarder;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
 import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
+import io.github.renhaowan.platform.gateway.forward.identity.OutboundIdentityStrategyRegistry;
+import io.github.renhaowan.platform.gateway.forward.identity.impl.DelegationHeaderIdentityStrategy;
+import io.github.renhaowan.platform.gateway.forward.identity.impl.PerUserTokenIdentityStrategy;
+import io.github.renhaowan.platform.gateway.forward.identity.impl.SharedServiceAccountIdentityStrategy;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
 import io.github.renhaowan.platform.gateway.registry.ToolAccessService;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
@@ -129,7 +133,11 @@ class AgentSelfHealingTest {
         var forwarder = new GenericHttpForwarder(new ForwardProperties(),
                 new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy(), new NoneAuthStrategy())),
                 connectionService, userTokenService);
-        var toolAccess = new ToolAccessService(registryService, forwarder, userMappingService, connectionService);
+        var identityStrategies = new OutboundIdentityStrategyRegistry(List.of(
+                new DelegationHeaderIdentityStrategy(userMappingService),
+                new SharedServiceAccountIdentityStrategy(),
+                new PerUserTokenIdentityStrategy()));
+        var toolAccess = new ToolAccessService(registryService, forwarder, connectionService, identityStrategies);
         var toolGateway = new InProcessToolGateway(toolAccess, properties);
         return new AgentRunner(planner, new ToolSelectorChain(List.of(), Integer.MAX_VALUE),
                 toolRegistry, toolGateway,

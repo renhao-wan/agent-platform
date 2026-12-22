@@ -157,52 +157,7 @@ public class AgentRunner {
 
             List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
             for (AssistantMessage.ToolCall call : calls) {
-                boolean approved = true;
-                String denial = null;
-                if (toolRegistry.requireConfirm(call.name())) {
-                    // 先做只读角色预判：无权限用户不该先点一次注定失败的确认。
-                    // 预判只决定"是否弹确认"，真正的边界仍是执行点的闸门 2。
-                    denial = toolGateway.denial(call.name(), principal).orElse(null);
-                    if (denial == null) {
-                        if (events.isClosed()) {
-                            // 连接已断开：没人能点确认，按拒绝处理，避免线程空等超时
-                            approved = false;
-                        } else {
-                            String token = confirmManager.request(sessionKey, principal.uid(),
-                                    call.name(), call.arguments());
-                            events.confirmRequest(token, "即将执行敏感操作：" + call.name() + "，请确认");
-                            approved = Boolean.TRUE.equals(
-                                    confirmManager.await(token, properties.getConfirmTimeoutSeconds()));
-                        }
-                    }
-                }
-
-                String resultText;
-                if (denial != null) {
-                    events.toolCall(call.name(), call.arguments() == null ? "{}" : call.arguments());
-                    events.toolResult(call.name(), summarize(denial), true, true);
-                    resultText = denial;
-                } else if (!approved) {
-                    // 与权限不足分支保持同样的可观察轨迹：前端不应跳过"已拒绝"这一步
-                    events.toolCall(call.name(), call.arguments() == null ? "{}" : call.arguments());
-                    resultText = "用户拒绝了该操作";
-                    events.toolResult(call.name(), summarize(resultText), true, false);
-                } else if (historyRecallTool.handles(call.name())) {
-                    // 平台内部工具本地执行：不进网关、无确认/角色闸门（只读当前会话自己的历史）
-                    events.toolCall(call.name(), call.arguments() == null ? "{}" : call.arguments());
-                    resultText = historyRecallTool.execute(sessionKey, call.arguments());
-                    events.toolResult(call.name(), summarize(resultText), false, false);
-                } else {
-                    events.toolCall(call.name(), call.arguments() == null ? "{}" : call.arguments());
-                    // 用户身份随调用下穿工具层：闸门 2（执行点鉴权）在那里校验 required_permission
-                    ToolGateway.ToolOutcome outcome =
-                            toolGateway.callToolWithStatus(call.name(), call.arguments(), principal);
-                    resultText = outcome.text();
-                    events.toolResult(call.name(), summarize(resultText), outcome.isError(), outcome.denied());
-                }
-                responses.add(new ToolResponseMessage.ToolResponse(call.id(), call.name(), resultText));
-                sessionService.appendMessage(sessionKey, ChatMessage.ROLE_TOOL, resultText, call.name(),
-                        truncateArguments(call.arguments()));
+                responses.add(executeToolCall(sessionKey, call, events, principal));
             }
             history.add(ToolResponseMessage.builder().responses(responses).build());
         }
@@ -210,6 +165,61 @@ public class AgentRunner {
         events.error("已达最大推理步数 " + properties.getMaxSteps() + "，对话终止");
         events.done(steps, elapsedMs(startedAt), promptTokens, completionTokens);
         return "max_steps";
+    }
+
+    /**
+     * 执行单个工具调用并回填观察：权限预判 → 敏感确认 → 本地历史工具或网关转发。
+     * 所有分支都先发 toolCall 再发 toolResult，保持前端可观察轨迹一致。
+     */
+    private ToolResponseMessage.ToolResponse executeToolCall(String sessionKey,
+                                                             AssistantMessage.ToolCall call,
+                                                             AgentEventListener events,
+                                                             UserPrincipal principal) {
+        String argumentsJson = call.arguments() == null ? "{}" : call.arguments();
+        boolean requireConfirm = toolRegistry.requireConfirm(call.name());
+        // 先做只读角色预判：无权限用户不该先点一次注定失败的确认。
+        // 预判只决定"是否弹确认"，真正的边界仍是执行点的闸门 2。
+        String denial = requireConfirm ? toolGateway.denial(call.name(), principal).orElse(null) : null;
+
+        String resultText;
+        if (denial != null) {
+            events.toolCall(call.name(), argumentsJson);
+            resultText = denial;
+            events.toolResult(call.name(), summarize(resultText), true, true);
+        } else if (requireConfirm && !awaitApproval(sessionKey, call, events, principal)) {
+            // 与权限不足分支保持同样的可观察轨迹：前端不应跳过"已拒绝"这一步
+            events.toolCall(call.name(), argumentsJson);
+            resultText = "用户拒绝了该操作";
+            events.toolResult(call.name(), summarize(resultText), true, false);
+        } else if (historyRecallTool.handles(call.name())) {
+            // 平台内部工具本地执行：不进网关、无确认/角色闸门（只读当前会话自己的历史）
+            events.toolCall(call.name(), argumentsJson);
+            resultText = historyRecallTool.execute(sessionKey, call.arguments());
+            events.toolResult(call.name(), summarize(resultText), false, false);
+        } else {
+            events.toolCall(call.name(), argumentsJson);
+            // 用户身份随调用下穿工具层：闸门 2（执行点鉴权）在那里校验 required_permission
+            ToolGateway.ToolOutcome outcome =
+                    toolGateway.callToolWithStatus(call.name(), call.arguments(), principal);
+            resultText = outcome.text();
+            events.toolResult(call.name(), summarize(resultText), outcome.isError(), outcome.denied());
+        }
+        sessionService.appendMessage(sessionKey, ChatMessage.ROLE_TOOL, resultText, call.name(),
+                truncateArguments(call.arguments()));
+        return new ToolResponseMessage.ToolResponse(call.id(), call.name(), resultText);
+    }
+
+    private boolean awaitApproval(String sessionKey, AssistantMessage.ToolCall call,
+                                  AgentEventListener events, UserPrincipal principal) {
+        if (events.isClosed()) {
+            // 连接已断开：没人能点确认，按拒绝处理，避免线程空等超时
+            return false;
+        }
+        String token = confirmManager.request(sessionKey, principal.uid(),
+                call.name(), call.arguments());
+        events.confirmRequest(token, "即将执行敏感操作：" + call.name() + "，请确认");
+        return Boolean.TRUE.equals(confirmManager.await(token,
+                properties.getConfirmTimeoutSeconds(), events::isClosed));
     }
 
     private void recordLlmCall(String model, String result, long elapsedNanos) {

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.AppUserAdminService;
 import io.github.renhaowan.platform.agent.auth.RbacAuditService;
 import io.github.renhaowan.platform.agent.auth.RbacGuard;
+import io.github.renhaowan.platform.agent.auth.UserIdentityService;
 import io.github.renhaowan.platform.agent.auth.entity.AppRole;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.entity.AppUserRole;
@@ -39,6 +40,7 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
     private final AppUserMapper userMapper;
     private final AppRoleMapper roleMapper;
     private final AppUserRoleMapper userRoleMapper;
+    private final UserIdentityService userIdentityService;
     private final RbacGuard rbacGuard;
     private final RbacAuditService auditService;
 
@@ -110,6 +112,7 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         } catch (DuplicateKeyException e) {
             throw new IllegalArgumentException("用户名已存在：" + username);
         }
+        userIdentityService.provisionForNewPlatformUser(user.getId(), username);
         for (String roleCode : roles) {
             AppUserRole row = new AppUserRole();
             row.setUserId(user.getId());

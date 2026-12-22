@@ -6,6 +6,9 @@ import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.common.QueryKeywords;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
+import io.github.renhaowan.platform.gateway.forward.identity.OutboundIdentityMode;
 import io.github.renhaowan.platform.gateway.mapping.UserMapping;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingMapper;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
@@ -24,6 +27,7 @@ public class UserMappingServiceImpl implements UserMappingService {
 
     private final UserMappingMapper mappingMapper;
     private final AppUserMapper userMapper;
+    private final SourceConnectionService sourceConnectionService;
 
     @Override
     public Optional<String> findExternalUserId(String sourceKey, Long userId) {
@@ -68,6 +72,12 @@ public class UserMappingServiceImpl implements UserMappingService {
     @Override
     public MappingView upsert(String sourceKey, Long userId, String externalUserId) {
         String source = requireSource(sourceKey);
+        SourceConnection connection = sourceConnectionService.findConnection(source)
+                .orElseThrow(() -> new IllegalArgumentException("业务系统来源不存在：" + source));
+        if (!OutboundIdentityMode.from(connection.getIdentityMode())
+                .map(OutboundIdentityMode::mappingEligible).orElse(false)) {
+            throw new IllegalArgumentException("来源 " + source + " 未启用代表用户头身份模式，不需要配置业务系统用户映射");
+        }
         String external = requireExternal(externalUserId);
         if (userId == null) {
             throw new IllegalArgumentException("用户 id 不能为空");

@@ -23,6 +23,8 @@ import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
 import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.PerUserTokenAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
+import io.github.renhaowan.platform.gateway.forward.identity.OutboundIdentity;
+import io.github.renhaowan.platform.gateway.forward.identity.OutboundIdentityMode;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.util.List;
@@ -78,7 +80,8 @@ class GenericHttpForwarderUserTokenTest {
                 .willReturn(aResponse().withStatus(200).withBody("{\"ok\":true}")));
 
         GenericHttpForwarder.ForwardResult result =
-                forwarder.forward(tool(), new ObjectMapper().readTree("{}"), "emp-42", 42L);
+                forwarder.forward(tool(), new ObjectMapper().readTree("{}"),
+                        new OutboundIdentity(OutboundIdentityMode.PER_USER_TOKEN, "emp-42", 42L));
 
         assertThat(result.success()).isTrue();
         assertThat(result.body()).contains("\"ok\":true");
@@ -98,7 +101,8 @@ class GenericHttpForwarderUserTokenTest {
                 .willReturn(aResponse().withStatus(200).withBody("{\"ok\":true}")));
 
         GenericHttpForwarder.ForwardResult result =
-                forwarder.forward(tool(), new ObjectMapper().readTree("{}"), null, 42L);
+                forwarder.forward(tool(), new ObjectMapper().readTree("{}"),
+                        OutboundIdentity.perUserToken(42L));
 
         assertThat(result.success()).isTrue();
         server.verify(getRequestedFor(urlEqualTo("/api/me")).withHeader("X-Token", equalTo("raw-token")));
@@ -110,7 +114,8 @@ class GenericHttpForwarderUserTokenTest {
                 .thenReturn(UserTokenService.Resolution.missing());
 
         GenericHttpForwarder.ForwardResult result =
-                forwarder.forward(tool(), new ObjectMapper().readTree("{}"), null, 42L);
+                forwarder.forward(tool(), new ObjectMapper().readTree("{}"),
+                        OutboundIdentity.perUserToken(42L));
 
         assertThat(result.success()).isFalse();
         assertThat(result.error()).contains("你还没有绑定系统 booking 的个人令牌")
@@ -125,7 +130,8 @@ class GenericHttpForwarderUserTokenTest {
                 .thenReturn(UserTokenService.Resolution.invalid("业务系统返回 401"));
 
         GenericHttpForwarder.ForwardResult result =
-                forwarder.forward(tool(), new ObjectMapper().readTree("{}"), null, 42L);
+                forwarder.forward(tool(), new ObjectMapper().readTree("{}"),
+                        OutboundIdentity.perUserToken(42L));
 
         assertThat(result.success()).isFalse();
         assertThat(result.error()).isEqualTo("你的 booking 个人令牌已失效，请重新绑定");
@@ -140,7 +146,8 @@ class GenericHttpForwarderUserTokenTest {
         server.stubFor(get(urlEqualTo("/api/me")).willReturn(aResponse().withStatus(401)));
 
         GenericHttpForwarder.ForwardResult result =
-                forwarder.forward(tool(), new ObjectMapper().readTree("{}"), null, 42L);
+                forwarder.forward(tool(), new ObjectMapper().readTree("{}"),
+                        OutboundIdentity.perUserToken(42L));
 
         assertThat(result.success()).isFalse();
         assertThat(result.error()).isEqualTo("你的 booking 个人令牌已失效，请重新绑定")
@@ -162,7 +169,8 @@ class GenericHttpForwarderUserTokenTest {
                 .willReturn(aResponse().withStatus(403).withBody("{\"message\":\"forbidden\"}")));
 
         GenericHttpForwarder.ForwardResult result =
-                forwarder.forward(tool(), new ObjectMapper().readTree("{}"), null, 42L);
+                forwarder.forward(tool(), new ObjectMapper().readTree("{}"),
+                        OutboundIdentity.perUserToken(42L));
 
         assertThat(result.success()).isFalse();
         assertThat(result.status()).isEqualTo(403);

@@ -22,6 +22,7 @@ import io.github.renhaowan.platform.gateway.forward.auth.DynamicTokenCache;
 import io.github.renhaowan.platform.gateway.forward.auth.FormLoginTokenAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
+import io.github.renhaowan.platform.gateway.forward.identity.OutboundIdentity;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.util.LinkedHashMap;
@@ -122,7 +123,7 @@ class GenericHttpForwarderTokenRefreshTest {
         stubBackend("tok-old", 401, "{\"message\":\"expired\"}");
         stubBackend("tok-new", 200, "{\"ok\":true}");
 
-        GenericHttpForwarder.ForwardResult result = forwarder.forward(tool(), args(), null);
+        GenericHttpForwarder.ForwardResult result = forwarder.forward(tool(), args(), OutboundIdentity.sharedServiceAccount(null));
 
         assertThat(result.success()).isTrue();
         assertThat(result.body()).contains("\"ok\":true");
@@ -141,7 +142,7 @@ class GenericHttpForwarderTokenRefreshTest {
         stubLogin();
         stubBackend("tok-old", 403, "{\"message\":\"forbidden\"}");
 
-        GenericHttpForwarder.ForwardResult result = forwarder.forward(tool(), args(), null);
+        GenericHttpForwarder.ForwardResult result = forwarder.forward(tool(), args(), OutboundIdentity.sharedServiceAccount(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.status()).isEqualTo(403);
@@ -158,7 +159,7 @@ class GenericHttpForwarderTokenRefreshTest {
         stubBackend("tok-old", 401, "{\"message\":\"expired\"}");
         stubBackend("tok-new", 401, "{\"message\":\"still expired\"}");
 
-        GenericHttpForwarder.ForwardResult result = forwarder.forward(tool(), args(), null);
+        GenericHttpForwarder.ForwardResult result = forwarder.forward(tool(), args(), OutboundIdentity.sharedServiceAccount(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.error()).contains("系统 booking 的连接凭证不可用").contains("联系管理员")
@@ -176,7 +177,7 @@ class GenericHttpForwarderTokenRefreshTest {
         server.stubFor(post(urlEqualTo("/refresh")).willReturn(aResponse().withStatus(401)));
         stubBackend("tok-old", 401, "{\"message\":\"expired\"}");
 
-        GenericHttpForwarder.ForwardResult result = forwarder.forward(tool(), args(), null);
+        GenericHttpForwarder.ForwardResult result = forwarder.forward(tool(), args(), OutboundIdentity.sharedServiceAccount(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.error()).contains("连接凭证不可用").contains("联系管理员")
@@ -194,7 +195,7 @@ class GenericHttpForwarderTokenRefreshTest {
                         Map.of(StaticHeaderAuthStrategy.CONFIG_HEADER_VALUE, "static-key"))));
         server.stubFor(post(urlEqualTo("/api/items")).willReturn(aResponse().withStatus(401)));
 
-        GenericHttpForwarder.ForwardResult result = forwarder.forward(tool(), args(), null);
+        GenericHttpForwarder.ForwardResult result = forwarder.forward(tool(), args(), OutboundIdentity.sharedServiceAccount(null));
 
         assertThat(result.success()).isFalse();
         assertThat(result.status()).isEqualTo(401);

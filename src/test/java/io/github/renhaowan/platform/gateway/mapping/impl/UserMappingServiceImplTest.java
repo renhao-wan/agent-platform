@@ -3,16 +3,22 @@ package io.github.renhaowan.platform.gateway.mapping.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.mapping.UserMapping;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingMapper;
 import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
 import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -27,9 +33,24 @@ class UserMappingServiceImplTest {
     private UserMappingMapper mappingMapper;
     @Mock
     private AppUserMapper userMapper;
+    @Mock
+    private SourceConnectionService sourceConnectionService;
+
+    @BeforeEach
+    void defaultSourcesUseDelegationHeader() {
+        lenient().when(sourceConnectionService.findConnection(anyString()))
+                .thenAnswer(invocation -> Optional.of(connection(invocation.getArgument(0),
+                        SourceConnectionService.IDENTITY_DELEGATION_HEADER)));
+    }
 
     private UserMappingServiceImpl service() {
-        return new UserMappingServiceImpl(mappingMapper, userMapper);
+        return new UserMappingServiceImpl(mappingMapper, userMapper, sourceConnectionService);
+    }
+
+    private static SourceConnection connection(String sourceKey, String identityMode) {
+        SourceConnection connection = SourceConnection.defaultFor(sourceKey);
+        connection.setIdentityMode(identityMode);
+        return connection;
     }
 
     private static AppUser user(long id, String username) {
@@ -106,6 +127,20 @@ class UserMappingServiceImplTest {
         assertThatThrownBy(() -> service().upsert("booking", 99L, "emp-99"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("平台用户不存在");
+    }
+
+    @Test
+    void nonDelegationHeaderOrUnknownSourceIsRejected() {
+        when(sourceConnectionService.findConnection("iot-pillot")).thenReturn(Optional.of(
+                connection("iot-pillot", SourceConnectionService.IDENTITY_SHARED_SERVICE_ACCOUNT)));
+        assertThatThrownBy(() -> service().upsert("iot-pillot", 7L, "emp-7"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("未启用代表用户头身份模式");
+
+        when(sourceConnectionService.findConnection("ghost")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service().upsert("ghost", 7L, "emp-7"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("来源不存在");
     }
 
     @Test

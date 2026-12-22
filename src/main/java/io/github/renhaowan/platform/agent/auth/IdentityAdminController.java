@@ -5,6 +5,7 @@ import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -17,9 +18,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 入站身份绑定管理（admin:identities）：外部身份 ↔ 平台用户。
+ * 入站身份绑定管理（admin:identities）：身份提供方账号 ↔ 平台用户。
  * <p>
- * 未绑定的外部用户在交换接口会被拒绝并提示「请联系管理员绑定」，由管理员在这里完成绑定。
+ * 本地身份随平台账号创建且只读；飞书等外部身份由管理员在此绑定/解绑。
  */
 @RequiredArgsConstructor
 @RestController
@@ -31,6 +32,11 @@ public class IdentityAdminController {
     }
 
     private final UserIdentityService userIdentityService;
+
+    @GetMapping("/providers")
+    public ApiResponse<List<UserIdentityService.ProviderView>> providers() {
+        return ApiResponse.ok(userIdentityService.providers());
+    }
 
     @GetMapping
     public ApiResponse<PageResult<UserIdentityService.IdentityView>> list(

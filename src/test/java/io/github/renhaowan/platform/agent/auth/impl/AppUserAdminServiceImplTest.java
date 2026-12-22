@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -13,6 +14,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.AppUserAdminService;
 import io.github.renhaowan.platform.agent.auth.RbacAuditService;
 import io.github.renhaowan.platform.agent.auth.RbacGuard;
+import io.github.renhaowan.platform.agent.auth.UserIdentityService;
 import io.github.renhaowan.platform.agent.auth.entity.AppRole;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.entity.AppUserRole;
@@ -39,12 +41,14 @@ class AppUserAdminServiceImplTest {
     @Mock
     private AppUserRoleMapper userRoleMapper;
     @Mock
+    private UserIdentityService userIdentityService;
+    @Mock
     private RbacGuard rbacGuard;
     @Mock
     private RbacAuditService auditService;
 
     private AppUserAdminServiceImpl service() {
-        return new AppUserAdminServiceImpl(userMapper, roleMapper, userRoleMapper, rbacGuard, auditService);
+        return new AppUserAdminServiceImpl(userMapper, roleMapper, userRoleMapper, userIdentityService, rbacGuard, auditService);
     }
 
     private static AppRole role(String code, String name) {
@@ -76,6 +80,10 @@ class AppUserAdminServiceImplTest {
         when(roleMapper.selectById("reviewer")).thenReturn(role("reviewer", "审核员"));
         when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
         when(roleMapper.selectList(any())).thenReturn(List.of(role("STAFF", "员工"), role("reviewer", "审核员")));
+        doAnswer(invocation -> {
+            ((AppUser) invocation.getArgument(0)).setId(99L);
+            return 1;
+        }).when(userMapper).insert(any(AppUser.class));
 
         AppUserAdminService.UserView view = service().create(
                 new AppUserAdminService.CreateCommand("newbie", "password123", Set.of("STAFF", "reviewer")));
@@ -83,6 +91,7 @@ class AppUserAdminServiceImplTest {
         ArgumentCaptor<AppUser> captor = ArgumentCaptor.forClass(AppUser.class);
         verify(userMapper).insert(captor.capture());
         assertThat(PasswordHasher.matches("password123", captor.getValue().getPasswordHash())).isTrue();
+        verify(userIdentityService).provisionForNewPlatformUser(99L, "newbie");
         ArgumentCaptor<AppUserRole> bindings = ArgumentCaptor.forClass(AppUserRole.class);
         verify(userRoleMapper, org.mockito.Mockito.times(2)).insert(bindings.capture());
         assertThat(bindings.getAllValues()).extracting(AppUserRole::getRoleCode)

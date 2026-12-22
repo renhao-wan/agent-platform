@@ -42,7 +42,10 @@ class FeishuMessageHandlerTest {
     @BeforeEach
     void setUp() {
         FeishuProperties properties = new FeishuProperties();
-        handler = new FeishuMessageHandler(api, properties, identityService, rbacService,
+        handler = new FeishuMessageHandler(api,
+                new FeishuEventDeduplicator(properties),
+                new FeishuUserRateLimiter(properties),
+                identityService, rbacService,
                 conversationService, cardService, chatTurnService, new ObjectMapper(), userTokenService);
     }
 

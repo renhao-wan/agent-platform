@@ -2,6 +2,7 @@ package io.github.renhaowan.platform.gateway.usertoken;
 
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
+import io.github.renhaowan.platform.gateway.usertoken.entity.UserToken;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -11,8 +12,8 @@ import java.util.List;
  */
 public interface UserTokenService {
 
-    String STATUS_ACTIVE = "ACTIVE";
-    String STATUS_INVALID = "INVALID";
+    String STATUS_ACTIVE = UserToken.STATUS_ACTIVE;
+    String STATUS_INVALID = UserToken.STATUS_INVALID;
 
     /** 为指定来源与平台用户生成一次性绑定链接（含随机码）；sourceKey 为空时按规则自动选择来源。 */
     String issueBindLink(String sourceKey, Long userId);

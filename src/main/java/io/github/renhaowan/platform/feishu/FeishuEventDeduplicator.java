@@ -3,16 +3,26 @@ package io.github.renhaowan.platform.feishu;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Conditional;
+import org.springframework.stereotype.Component;
 
 /**
  * 飞书事件幂等去重（单实例内存实现）：飞书在超时/网络抖动时会重投同一事件。
  * 同时记录 event_id 与 message_id，任一命中都视为重复；带 TTL 与容量上限防止无限增长。
  */
+@Component
+@Conditional(FeishuConfiguredCondition.class)
 public class FeishuEventDeduplicator {
 
     private final long ttlMs;
     private final int maxEntries;
     private final LinkedHashMap<String, Long> seen = new LinkedHashMap<>();
+
+    @Autowired
+    public FeishuEventDeduplicator(FeishuProperties properties) {
+        this(properties.getEventDedupTtlSeconds() * 1000L, properties.getEventDedupMaxEntries());
+    }
 
     public FeishuEventDeduplicator(long ttlMs, int maxEntries) {
         this.ttlMs = Math.max(1000L, ttlMs);

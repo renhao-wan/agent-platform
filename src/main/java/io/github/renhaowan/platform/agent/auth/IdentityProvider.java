@@ -1,5 +1,6 @@
 package io.github.renhaowan.platform.agent.auth;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -13,6 +14,31 @@ public interface IdentityProvider {
     /** provider 标识（小写，如 local / feishu），与 user_identity.provider 一致。 */
     String provider();
 
+    /** 管理端展示名称，默认使用标识；提供方可覆盖为业务名称。 */
+    default String displayName() {
+        return provider();
+    }
+
+    /** 是否允许在入站身份绑定页手工绑定/解绑；本地身份随平台账号创建，默认不允许手工维护。 */
+    default boolean supportsManualBinding() {
+        return true;
+    }
+
+    /** 不允许手工绑定/解绑时的业务提示，由提供方声明原因。 */
+    default String manualBindingDisabledReason() {
+        return "该身份提供方不支持手工绑定或解绑";
+    }
+
+    /** 管理端填写该提供方用户标识时的输入提示。 */
+    default String externalIdHint() {
+        return "填写该身份提供方下的用户标识";
+    }
+
+    /** 平台账号创建时，该提供方需要自动生成的用户标识；默认不自动生成。 */
+    default List<String> identitiesForNewPlatformUser(String username) {
+        return List.of();
+    }
+
     /** 验证凭证并返回可信的外部用户号；凭证无效、配置缺失或上游失败一律返回 empty。 */
-    Optional<String> verify(ExchangeRequest request);
+    Optional<String> verify(IdentityCredentials credentials);
 }

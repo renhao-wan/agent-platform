@@ -21,6 +21,24 @@ public class StaticHeaderAuthStrategy implements AuthStrategy {
     }
 
     @Override
+    public Map<String, String> normalizePublicConfig(Map<String, String> input, String label) {
+        String headerName = input == null ? null : input.get(CONFIG_HEADER_NAME);
+        if (headerName == null || headerName.isBlank()) {
+            throw new IllegalArgumentException(label + "的 headerName 不能为空");
+        }
+        return Map.of(CONFIG_HEADER_NAME, headerName.trim());
+    }
+
+    @Override
+    public Map<String, String> normalizeSecretConfig(Map<String, String> input, String label) {
+        String headerValue = input == null ? null : input.get(CONFIG_HEADER_VALUE);
+        if (headerValue == null || headerValue.isBlank()) {
+            throw new IllegalArgumentException(label + "的 headerValue 不能为空");
+        }
+        return Map.of(CONFIG_HEADER_VALUE, headerValue);
+    }
+
+    @Override
     public AuthResult apply(AuthContext context) {
         String name = context.publicConfig().get(CONFIG_HEADER_NAME);
         if (name == null || name.isBlank()) {

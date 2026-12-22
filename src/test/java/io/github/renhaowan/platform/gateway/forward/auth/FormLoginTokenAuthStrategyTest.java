@@ -9,6 +9,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -163,6 +164,30 @@ class FormLoginTokenAuthStrategyTest {
         assertThat(result.success()).isFalse();
         assertThat(result.error()).contains("配置不完整");
         server.verify(0, postRequestedFor(urlEqualTo("/login")));
+    }
+
+    @Test
+    void normalizeConfigAppliesDefaultsAndRejectsInvalidFields() {
+        Map<String, String> normalized = strategy.normalizePublicConfig(publicConfig(), "连接凭证");
+
+        assertThat(normalized)
+                .containsEntry(FormLoginTokenAuthStrategy.CONFIG_CONTENT_TYPE,
+                        FormLoginTokenAuthStrategy.CONTENT_TYPE_JSON)
+                .containsEntry(FormLoginTokenAuthStrategy.CONFIG_USERNAME_FIELD, "username")
+                .containsEntry(FormLoginTokenAuthStrategy.CONFIG_PASSWORD_FIELD, "password")
+                .containsEntry(FormLoginTokenAuthStrategy.CONFIG_TOKEN_TTL_SECONDS, "3600")
+                .containsEntry(FormLoginTokenAuthStrategy.CONFIG_REFRESH_AHEAD_SECONDS, "60")
+                .containsEntry(FormLoginTokenAuthStrategy.CONFIG_TOKEN_PREFIX, "Bearer ");
+        assertThat(strategy.normalizeSecretConfig(Map.of("password", " p@ss "), "连接凭证"))
+                .containsExactly(Map.entry("password", " p@ss "));
+        assertThatThrownBy(() -> strategy.normalizePublicConfig(Map.of(), "连接凭证"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("loginUrl 不能为空");
+        assertThatThrownBy(() -> strategy.normalizeSecretConfig(null, "连接凭证"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("password 不能为空");
+        assertThat(strategy.normalizeCredentialConfig(publicConfig(), null, true, "连接凭证").secretConfig())
+                .isNull();
     }
 
     @Test

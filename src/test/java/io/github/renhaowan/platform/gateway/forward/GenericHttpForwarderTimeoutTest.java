@@ -17,6 +17,8 @@ import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
 import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
+import io.github.renhaowan.platform.gateway.forward.identity.OutboundIdentity;
+import io.github.renhaowan.platform.gateway.forward.identity.OutboundIdentityMode;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.util.List;
@@ -73,6 +75,10 @@ class GenericHttpForwarderTimeoutTest {
                 connectionService, mock(UserTokenService.class));
     }
 
+    private static OutboundIdentity delegation() {
+        return new OutboundIdentity(OutboundIdentityMode.DELEGATION_HEADER, null, null);
+    }
+
     private ToolDefinition tool(String method, String path) {
         ToolDefinition tool = new ToolDefinition();
         tool.setSourceKey("booking");
@@ -86,7 +92,7 @@ class GenericHttpForwarderTimeoutTest {
         server.stubFor(get(urlEqualTo("/slow"))
                 .willReturn(aResponse().withStatus(200).withBody("{\"ok\":true}").withFixedDelay(1500)));
 
-        var result = forwarderWithTimeouts(2000, 200).forward(tool("GET", "/slow"), null, null);
+        var result = forwarderWithTimeouts(2000, 200).forward(tool("GET", "/slow"), null, delegation());
 
         assertThat(result.success()).isFalse();
         assertThat(result.unknown()).isTrue();
@@ -98,7 +104,7 @@ class GenericHttpForwarderTimeoutTest {
         server.stubFor(post(urlEqualTo("/slow-write"))
                 .willReturn(aResponse().withStatus(200).withBody("{\"ok\":true}").withFixedDelay(1500)));
 
-        var result = forwarderWithTimeouts(2000, 200).forward(tool("POST", "/slow-write"), null, null);
+        var result = forwarderWithTimeouts(2000, 200).forward(tool("POST", "/slow-write"), null, delegation());
 
         assertThat(result.success()).isFalse();
         assertThat(result.unknown()).isTrue();
@@ -110,7 +116,7 @@ class GenericHttpForwarderTimeoutTest {
         server.stubFor(get(urlEqualTo("/hang"))
                 .willReturn(aResponse().withFault(Fault.EMPTY_RESPONSE)));
 
-        var result = forwarderWithTimeouts(2000, 500).forward(tool("GET", "/hang"), null, null);
+        var result = forwarderWithTimeouts(2000, 500).forward(tool("GET", "/hang"), null, delegation());
 
         assertThat(result.success()).isFalse();
         assertThat(result.unknown()).isTrue();
@@ -122,7 +128,7 @@ class GenericHttpForwarderTimeoutTest {
         server.stubFor(post(urlEqualTo("/gateway-timeout"))
                 .willReturn(aResponse().withStatus(504)));
 
-        var result = forwarderWithTimeouts(2000, 2000).forward(tool("POST", "/gateway-timeout"), null, null);
+        var result = forwarderWithTimeouts(2000, 2000).forward(tool("POST", "/gateway-timeout"), null, delegation());
 
         assertThat(result.success()).isFalse();
         assertThat(result.unknown()).isTrue();
@@ -134,7 +140,7 @@ class GenericHttpForwarderTimeoutTest {
         server.stubFor(get(urlEqualTo("/plain"))
                 .willReturn(aResponse().withStatus(200).withBody("<html>service up</html>")));
 
-        var result = forwarderWithTimeouts(2000, 2000).forward(tool("GET", "/plain"), null, null);
+        var result = forwarderWithTimeouts(2000, 2000).forward(tool("GET", "/plain"), null, delegation());
 
         assertThat(result.success()).isTrue();
         assertThat(result.body()).isEqualTo("<html>service up</html>");
@@ -145,7 +151,7 @@ class GenericHttpForwarderTimeoutTest {
         server.stubFor(get(urlEqualTo("/big"))
                 .willReturn(aResponse().withStatus(200).withBody("x".repeat(10000))));
 
-        var result = forwarderWithTimeouts(2000, 2000).forward(tool("GET", "/big"), null, null);
+        var result = forwarderWithTimeouts(2000, 2000).forward(tool("GET", "/big"), null, delegation());
 
         assertThat(result.body().length()).isEqualTo(GenericHttpForwarder.MAX_BODY_CHARS);
     }

@@ -70,6 +70,17 @@ class AuthStrategyRegistryTest {
     }
 
     @Test
+    void findNormalizesTypeAndConfigurableTypesExcludePerUserToken() {
+        AuthStrategyRegistry registry = new AuthStrategyRegistry(List.of(
+                new PerUserTokenAuthStrategy(), new StaticHeaderAuthStrategy(), new NoneAuthStrategy()));
+
+        assertThat(registry.find("  STATIC-HEADER ")).get().isInstanceOf(StaticHeaderAuthStrategy.class);
+        assertThat(registry.find(" ")).isEmpty();
+        assertThat(registry.find("missing")).isEmpty();
+        assertThat(registry.configurableTypes()).containsExactly("none", "static-header");
+    }
+
+    @Test
     void supportsRefreshAndRefreshDelegateToStrategy() {
         AuthStrategy refreshable = new AuthStrategy() {
             @Override

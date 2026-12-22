@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
+import io.github.renhaowan.platform.agent.auth.UserPrincipal;
 import io.github.renhaowan.platform.agent.auth.impl.PasswordHasher;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -57,11 +59,15 @@ class AuthControllerTest {
     @MockitoBean
     private RbacService rbacService;
 
+    @MockitoBean
+    private UserIdentityService userIdentityService;
+
     @Test
     void loginSuccessReturnsTokenRoleAndPermissions() throws Exception {
         when(appUserMapper.selectOne(any())).thenReturn(user("admin", ADMIN_HASH));
-        when(rbacService.rolesOfUser(2L)).thenReturn(Set.of("ADMIN"));
-        when(rbacService.permissionsOfRoles(Set.of("ADMIN"))).thenReturn(Set.of("*"));
+        when(userIdentityService.findUserId("local", "admin")).thenReturn(Optional.of(2L));
+        when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(
+                new UserPrincipal(2L, "admin", Set.of("ADMIN"), Set.of("*"))));
 
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -76,6 +82,9 @@ class AuthControllerTest {
     @Test
     void loginTokenCarriesOnlyUid() throws Exception {
         when(appUserMapper.selectOne(any())).thenReturn(user("staff01", STAFF_HASH));
+        when(userIdentityService.findUserId("local", "staff01")).thenReturn(Optional.of(2L));
+        when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(
+                new UserPrincipal(2L, "staff01", Set.of(), Set.of())));
 
         String body = mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -113,6 +122,9 @@ class AuthControllerTest {
     @Test
     void legacySha256DigestIsUpgradedOnSuccessfulLogin() throws Exception {
         when(appUserMapper.selectOne(any())).thenReturn(user("admin", LEGACY_ADMIN_HASH));
+        when(userIdentityService.findUserId("local", "admin")).thenReturn(Optional.of(2L));
+        when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(
+                new UserPrincipal(2L, "admin", Set.of(), Set.of())));
 
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

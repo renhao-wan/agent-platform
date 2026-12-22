@@ -11,8 +11,6 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -61,7 +59,6 @@ public class FormLoginTokenAuthStrategy implements AuthStrategy {
     public static final String AUTHORIZATION_HEADER = "Authorization";
 
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
-    private static final Pattern ARRAY_INDEX = Pattern.compile("\\[(\\d+)]");
 
     private final RestClient restClient;
     private final DynamicTokenCache tokenCache;
@@ -80,6 +77,20 @@ public class FormLoginTokenAuthStrategy implements AuthStrategy {
     @Override
     public String type() {
         return TYPE;
+    }
+
+    @Override
+    public Map<String, String> normalizePublicConfig(Map<String, String> input, String label) {
+        return normalizePublic(input, label);
+    }
+
+    @Override
+    public Map<String, String> normalizeSecretConfig(Map<String, String> input, String label) {
+        String password = input == null ? null : input.get(CONFIG_PASSWORD);
+        if (password == null || password.isBlank()) {
+            throw new IllegalArgumentException(label + "的 password 不能为空");
+        }
+        return Map.of(CONFIG_PASSWORD, password);
     }
 
     @Override
@@ -235,6 +246,108 @@ public class FormLoginTokenAuthStrategy implements AuthStrategy {
         return null;
     }
 
+    /** 校验并补齐表单登录公开配置的默认值；供管理员保存与运行时解析共用同一份规则。 */
+    private static Map<String, String> normalizePublic(Map<String, String> input, String label) {
+        Map<String, String> values = input == null ? Map.of() : input;
+        String loginUrl = trimToNull(values.get(CONFIG_LOGIN_URL));
+        if (loginUrl == null) {
+            throw new IllegalArgumentException(label + "的 loginUrl 不能为空");
+        }
+        validateHttpUrl(loginUrl, label + "的 loginUrl");
+        String contentType = normalizeContentType(values.get(CONFIG_CONTENT_TYPE));
+        if (contentType == null) {
+            throw new IllegalArgumentException(label
+                    + "的 contentType 只支持 application/json 或 application/x-www-form-urlencoded");
+        }
+        String usernameField = defaultIfBlank(values.get(CONFIG_USERNAME_FIELD), DEFAULT_USERNAME_FIELD);
+        String passwordField = defaultIfBlank(values.get(CONFIG_PASSWORD_FIELD), DEFAULT_PASSWORD_FIELD);
+        String username = trimToNull(values.get(CONFIG_USERNAME));
+        if (username == null) {
+            throw new IllegalArgumentException(label + "的 username 不能为空");
+        }
+        String tokenJsonPath = trimToNull(values.get(CONFIG_TOKEN_JSON_PATH));
+        if (tokenJsonPath == null) {
+            throw new IllegalArgumentException(label + "的 tokenJsonPath 不能为空");
+        }
+        long ttlSeconds = parseLongInput(values.get(CONFIG_TOKEN_TTL_SECONDS), DEFAULT_TOKEN_TTL_SECONDS);
+        if (ttlSeconds <= 0 || ttlSeconds > MAX_TOKEN_TTL_SECONDS) {
+            throw new IllegalArgumentException(label + "的 tokenTtlSeconds 超出范围（1–"
+                    + MAX_TOKEN_TTL_SECONDS + "）");
+        }
+        long refreshAhead = parseLongInput(values.get(CONFIG_REFRESH_AHEAD_SECONDS), DEFAULT_REFRESH_AHEAD_SECONDS);
+        if (refreshAhead < 0 || refreshAhead >= ttlSeconds) {
+            throw new IllegalArgumentException(label
+                    + "的 refreshAheadSeconds 必须不小于 0 且小于 tokenTtlSeconds");
+        }
+        String tokenPrefix = values.containsKey(CONFIG_TOKEN_PREFIX) && values.get(CONFIG_TOKEN_PREFIX) != null
+                ? values.get(CONFIG_TOKEN_PREFIX) : DEFAULT_TOKEN_PREFIX;
+        String refreshUrl = trimToNull(values.get(CONFIG_REFRESH_URL));
+        String refreshTokenField = defaultIfBlank(
+                values.get(CONFIG_REFRESH_TOKEN_FIELD), DEFAULT_REFRESH_TOKEN_FIELD);
+        String refreshTokenJsonPath = trimToNull(values.get(CONFIG_REFRESH_TOKEN_JSON_PATH));
+        if (refreshUrl != null) {
+            validateHttpUrl(refreshUrl, label + "的 refreshUrl");
+            if (refreshTokenJsonPath == null) {
+                throw new IllegalArgumentException(label + "配置 refreshUrl 时必须提供 refreshTokenJsonPath");
+            }
+        }
+
+        Map<String, String> normalized = new LinkedHashMap<>();
+        normalized.put(CONFIG_LOGIN_URL, loginUrl);
+        normalized.put(CONFIG_CONTENT_TYPE, contentType);
+        normalized.put(CONFIG_USERNAME_FIELD, usernameField);
+        normalized.put(CONFIG_PASSWORD_FIELD, passwordField);
+        normalized.put(CONFIG_USERNAME, username);
+        normalized.put(CONFIG_TOKEN_JSON_PATH, tokenJsonPath);
+        normalized.put(CONFIG_TOKEN_TTL_SECONDS, Long.toString(ttlSeconds));
+        normalized.put(CONFIG_REFRESH_AHEAD_SECONDS, Long.toString(refreshAhead));
+        normalized.put(CONFIG_TOKEN_PREFIX, tokenPrefix);
+        if (refreshUrl != null) {
+            normalized.put(CONFIG_REFRESH_URL, refreshUrl);
+            normalized.put(CONFIG_REFRESH_TOKEN_FIELD, refreshTokenField);
+            normalized.put(CONFIG_REFRESH_TOKEN_JSON_PATH, refreshTokenJsonPath);
+        }
+        return normalized;
+    }
+
+    private static long parseLongInput(String raw, long fallback) {
+        String value = trimToNull(raw);
+        if (value == null) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("数值配置必须是整数：" + value);
+        }
+    }
+
+    private static String defaultIfBlank(String value, String fallback) {
+        String trimmed = trimToNull(value);
+        return trimmed == null ? fallback : trimmed;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static void validateHttpUrl(String url, String label) {
+        java.net.URI uri;
+        try {
+            uri = java.net.URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(label + "不合法：" + url);
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+            throw new IllegalArgumentException(label + "必须是 http(s) URL：" + url);
+        }
+    }
+
     private static String safeSourceKey(AuthContext context) {
         return context.sourceKey() == null ? "" : context.sourceKey();
     }
@@ -256,66 +369,24 @@ public class FormLoginTokenAuthStrategy implements AuthStrategy {
             if (publicConfig == null || secretConfig == null) {
                 return null;
             }
-            String loginUrl = trimToNull(publicConfig.get(CONFIG_LOGIN_URL));
-            String tokenJsonPath = trimToNull(publicConfig.get(CONFIG_TOKEN_JSON_PATH));
-            String username = trimToNull(publicConfig.get(CONFIG_USERNAME));
             String password = secretConfig.get(CONFIG_PASSWORD);
-            if (loginUrl == null || tokenJsonPath == null || username == null
-                    || password == null || password.isBlank()) {
+            if (password == null || password.isBlank()) {
                 return null;
             }
-            String contentType = FormLoginTokenAuthStrategy.normalizeContentType(
-                    publicConfig.get(CONFIG_CONTENT_TYPE));
-            if (contentType == null) {
-                return null;
-            }
-            String usernameField = defaultIfBlank(publicConfig.get(CONFIG_USERNAME_FIELD), DEFAULT_USERNAME_FIELD);
-            String passwordField = defaultIfBlank(publicConfig.get(CONFIG_PASSWORD_FIELD), DEFAULT_PASSWORD_FIELD);
-            Long ttlSeconds = parseLong(publicConfig.get(CONFIG_TOKEN_TTL_SECONDS), DEFAULT_TOKEN_TTL_SECONDS);
-            Long refreshAhead = parseLong(publicConfig.get(CONFIG_REFRESH_AHEAD_SECONDS),
-                    DEFAULT_REFRESH_AHEAD_SECONDS);
-            if (ttlSeconds == null || ttlSeconds <= 0 || ttlSeconds > MAX_TOKEN_TTL_SECONDS
-                    || refreshAhead == null || refreshAhead < 0 || refreshAhead >= ttlSeconds) {
-                return null;
-            }
-            String tokenPrefix = publicConfig.containsKey(CONFIG_TOKEN_PREFIX)
-                    && publicConfig.get(CONFIG_TOKEN_PREFIX) != null
-                    ? publicConfig.get(CONFIG_TOKEN_PREFIX) : DEFAULT_TOKEN_PREFIX;
-            String refreshUrl = trimToNull(publicConfig.get(CONFIG_REFRESH_URL));
-            String refreshTokenField = defaultIfBlank(publicConfig.get(CONFIG_REFRESH_TOKEN_FIELD),
-                    DEFAULT_REFRESH_TOKEN_FIELD);
-            String refreshTokenJsonPath = trimToNull(publicConfig.get(CONFIG_REFRESH_TOKEN_JSON_PATH));
-            if (refreshUrl != null && refreshTokenJsonPath == null) {
-                return null;
-            }
-            return new Config(loginUrl, contentType, usernameField, passwordField, username, password,
-                    tokenJsonPath, refreshUrl, refreshTokenField, refreshTokenJsonPath, ttlSeconds,
-                    refreshAhead, tokenPrefix);
-        }
-
-        private static String defaultIfBlank(String value, String fallback) {
-            String trimmed = trimToNull(value);
-            return trimmed == null ? fallback : trimmed;
-        }
-
-        private static Long parseLong(String value, long fallback) {
-            String trimmed = trimToNull(value);
-            if (trimmed == null) {
-                return fallback;
-            }
+            Map<String, String> normalized;
             try {
-                return Long.parseLong(trimmed);
-            } catch (NumberFormatException e) {
+                normalized = normalizePublic(publicConfig, "表单登录凭证");
+            } catch (IllegalArgumentException e) {
                 return null;
             }
-        }
-
-        private static String trimToNull(String value) {
-            if (value == null) {
-                return null;
-            }
-            String trimmed = value.trim();
-            return trimmed.isEmpty() ? null : trimmed;
+            return new Config(normalized.get(CONFIG_LOGIN_URL), normalized.get(CONFIG_CONTENT_TYPE),
+                    normalized.get(CONFIG_USERNAME_FIELD), normalized.get(CONFIG_PASSWORD_FIELD),
+                    normalized.get(CONFIG_USERNAME), password, normalized.get(CONFIG_TOKEN_JSON_PATH),
+                    normalized.get(CONFIG_REFRESH_URL), normalized.get(CONFIG_REFRESH_TOKEN_FIELD),
+                    normalized.get(CONFIG_REFRESH_TOKEN_JSON_PATH),
+                    Long.parseLong(normalized.get(CONFIG_TOKEN_TTL_SECONDS)),
+                    Long.parseLong(normalized.get(CONFIG_REFRESH_AHEAD_SECONDS)),
+                    normalized.get(CONFIG_TOKEN_PREFIX));
         }
     }
 }

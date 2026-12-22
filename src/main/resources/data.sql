@@ -30,12 +30,15 @@ INSERT INTO user_mapping (source_key, user_id, external_user_id)
 SELECT 'repair', id, '1' FROM app_user WHERE username = 'staff01'
 ON CONFLICT DO NOTHING;
 
--- 调用方隔离：控制台默认调用方（走账号登录，不使用客户端密钥）。
-INSERT INTO api_client (client_id, name, secret_hash, enabled)
-VALUES ('console', '控制台', NULL, 1)
-ON CONFLICT (client_id) DO NOTHING;
+-- 调用方隔离：管理后台与飞书机器人也是统一的调用方记录，只是认证方式由平台提供。
+INSERT INTO api_client (client_id, name, secret_hash, enabled, auth_type)
+VALUES ('console', '管理后台', NULL, 1, 'account-session')
+ON CONFLICT (client_id) DO UPDATE SET name = EXCLUDED.name, auth_type = EXCLUDED.auth_type;
+INSERT INTO api_client (client_id, name, secret_hash, enabled, auth_type)
+VALUES ('feishu', '飞书机器人', NULL, 1, 'feishu-event')
+ON CONFLICT (client_id) DO UPDATE SET name = EXCLUDED.name, auth_type = EXCLUDED.auth_type;
 
--- 入站身份联邦：本地账号的外部身份即用户名。
+-- 入站身份联邦：本地账号也是正式的身份提供方，身份标识即用户名；创建平台账号时同步生成。
 INSERT INTO user_identity (provider, external_user_id, user_id)
 SELECT 'local', username, id FROM app_user
 ON CONFLICT (provider, external_user_id) DO NOTHING;

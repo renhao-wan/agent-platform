@@ -1,6 +1,8 @@
 package io.github.renhaowan.platform.agent.auth.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import io.github.renhaowan.platform.agent.auth.IdentityProvider;
+import io.github.renhaowan.platform.agent.auth.IdentityProviderRegistry;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.entity.UserIdentity;
@@ -24,6 +26,39 @@ public class UserIdentityServiceImpl implements UserIdentityService {
 
     private final UserIdentityMapper identityMapper;
     private final AppUserMapper userMapper;
+    private final IdentityProviderRegistry providerRegistry;
+
+    @Override
+    public List<ProviderView> providers() {
+        return providerRegistry.all().stream()
+                .map(provider -> new ProviderView(provider.provider(), provider.displayName(),
+                        provider.supportsManualBinding(),
+                        provider.supportsManualBinding() ? null : provider.manualBindingDisabledReason(),
+                        provider.externalIdHint()))
+                .toList();
+    }
+
+    @Override
+    public void provisionForNewPlatformUser(Long userId, String username) {
+        if (userId == null || username == null || username.isBlank()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (IdentityProvider provider : providerRegistry.all()) {
+            for (String externalUserId : provider.identitiesForNewPlatformUser(username)) {
+                if (externalUserId == null || externalUserId.isBlank()) {
+                    continue;
+                }
+                UserIdentity row = new UserIdentity();
+                row.setProvider(provider.provider());
+                row.setExternalUserId(externalUserId.strip());
+                row.setUserId(userId);
+                row.setCreatedAt(now);
+                row.setUpdatedAt(now);
+                identityMapper.insert(row);
+            }
+        }
+    }
 
     @Override
     public Optional<Long> findUserId(String provider, String externalUserId) {
@@ -66,7 +101,7 @@ public class UserIdentityServiceImpl implements UserIdentityService {
 
     @Override
     public IdentityView bind(String provider, String externalUserId, Long userId) {
-        String prov = requireProvider(provider);
+        String prov = requireManualProvider(provider).provider();
         String external = requireExternal(externalUserId);
         if (userId == null) {
             throw new IllegalArgumentException("用户 id 不能为空");
@@ -95,11 +130,22 @@ public class UserIdentityServiceImpl implements UserIdentityService {
 
     @Override
     public boolean unbind(String provider, String externalUserId) {
-        if (provider == null || provider.isBlank() || externalUserId == null || externalUserId.isBlank()) {
+        String prov = requireManualProvider(provider).provider();
+        if (externalUserId == null || externalUserId.isBlank()) {
             return false;
         }
         return identityMapper.delete(new QueryWrapper<UserIdentity>()
-                .eq("provider", provider).eq("external_user_id", externalUserId)) > 0;
+                .eq("provider", prov).eq("external_user_id", externalUserId)) > 0;
+    }
+
+    private IdentityProvider requireManualProvider(String provider) {
+        String value = requireProvider(provider);
+        IdentityProvider found = providerRegistry.find(value)
+                .orElseThrow(() -> new IllegalArgumentException("不支持的身份提供方：" + value));
+        if (!found.supportsManualBinding()) {
+            throw new IllegalArgumentException(found.manualBindingDisabledReason());
+        }
+        return found;
     }
 
     private static String requireProvider(String provider) {

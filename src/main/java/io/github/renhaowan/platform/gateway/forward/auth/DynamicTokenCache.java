@@ -7,8 +7,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
  * 动态令牌内存缓存（仅共享服务账号等平台级凭证使用，不落库、不落日志）。
@@ -124,7 +125,8 @@ public class DynamicTokenCache {
         entries.keySet().removeIf(key -> key.startsWith(prefix));
     }
 
-    @EventListener
+    /** 事务内更新凭证时等提交后再失效缓存，避免回滚后误清；无事务的发布方仍走 fallback。 */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onCredentialChanged(SourceCredentialChangedEvent event) {
         if (event != null) {
             invalidateSource(event.sourceKey());
