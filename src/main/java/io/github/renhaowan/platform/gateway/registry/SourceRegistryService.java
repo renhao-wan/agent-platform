@@ -43,24 +43,6 @@ public interface SourceRegistryService {
                          String userTokenHeaderName, String userTokenPrefix,
                          String userTokenVerifyUrl, String userTokenUsernameJsonPath,
                          OAuthClientCommand oauthClient) {
-
-        public SourceCommand(String sourceKey, String contractUrl, String baseUrl, Boolean enabled,
-                             String identityMode, String onBehalfHeaderName, String contractFetchMode,
-                             CredentialCommand invokeCredential, CredentialCommand contractFetchCredential,
-                             String userTokenHeaderName, String userTokenPrefix,
-                             String userTokenVerifyUrl, String userTokenUsernameJsonPath) {
-            this(sourceKey, contractUrl, baseUrl, enabled, identityMode, onBehalfHeaderName, contractFetchMode,
-                    invokeCredential, contractFetchCredential, userTokenHeaderName, userTokenPrefix,
-                    userTokenVerifyUrl, userTokenUsernameJsonPath, null);
-        }
-
-        /** 兼容既有调用方的构造：不携带每用户令牌配置。 */
-        public SourceCommand(String sourceKey, String contractUrl, String baseUrl, Boolean enabled,
-                             String identityMode, String onBehalfHeaderName, String contractFetchMode,
-                             CredentialCommand invokeCredential, CredentialCommand contractFetchCredential) {
-            this(sourceKey, contractUrl, baseUrl, enabled, identityMode, onBehalfHeaderName, contractFetchMode,
-                    invokeCredential, contractFetchCredential, null, null, null, null, null);
-        }
     }
 
     /**

@@ -25,6 +25,7 @@ import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -181,8 +182,11 @@ public class SourceRegistryServiceImpl implements SourceRegistryService {
         }
         try {
             sourceMapper.insert(source);
-        } catch (Exception e) {
+        } catch (DuplicateKeyException e) {
             throw new SourceConflictException("来源写入失败（可能已被并发创建）：" + command.sourceKey());
+        } catch (RuntimeException e) {
+            log.error("来源 {} 写入失败", command.sourceKey(), e);
+            throw e;
         }
 
         connectionService.saveConnection(connection);

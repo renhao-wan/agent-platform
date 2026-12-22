@@ -25,5 +25,8 @@ public class AiModelConfig {
 
     private String model;
 
+    /** 额外请求体参数（JSON 对象字符串），用于透传各模型供应商的私有字段（如思考开关）。 */
+    private String extraBody;
+
     private LocalDateTime updatedAt;
 }

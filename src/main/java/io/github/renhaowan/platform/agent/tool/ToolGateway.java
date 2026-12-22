@@ -26,6 +26,20 @@ public interface ToolGateway {
      */
     String callTool(String name, String argumentsJson, UserPrincipal user);
 
+    /** 结构化调用结果：isError 与 denied 供事件通道与前端渲染，不再从错误文本里猜。 */
+    record ToolOutcome(boolean isError, boolean denied, String text) {
+    }
+
+    /**
+     * 带执行结果状态的工具调用。生产实现覆写以直接传递结构化结果；
+     * 默认实现按既有错误文本前缀兼容其他实现与测试替身。
+     */
+    default ToolOutcome callToolWithStatus(String name, String argumentsJson, UserPrincipal user) {
+        String text = callTool(name, argumentsJson, user);
+        boolean error = text != null && text.startsWith("tool error: ");
+        return new ToolOutcome(error, false, text);
+    }
+
     /**
      * 只读授权预判：返回拒绝文本（含 tool error 前缀）表示执行必然失败，empty 表示可继续。
      * <p>

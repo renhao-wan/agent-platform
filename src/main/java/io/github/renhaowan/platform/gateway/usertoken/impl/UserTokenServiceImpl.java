@@ -142,10 +142,7 @@ public class UserTokenServiceImpl implements UserTokenService {
         row.setExpiresAt(now.plusSeconds(properties.getBindCodeTtlSeconds()));
         bindCodeMapper.insert(row);
 
-        String baseUrl = properties.getBindPageBaseUrl() == null ? "" : properties.getBindPageBaseUrl().trim();
-        while (baseUrl.endsWith("/")) {
-            baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
-        }
+        String baseUrl = publicBaseUrl();
         return baseUrl + "/bind-token?code=" + code;
     }
 
@@ -281,10 +278,11 @@ public class UserTokenServiceImpl implements UserTokenService {
             backendUsername = verifier.verify(connection, tokens.accessToken());
         } catch (UserTokenVerificationException e) {
             log.warn("来源 {} 的 OAuth 授权令牌校验失败：{}", row.getSourceKey(), e.getMessage());
-            if (e.getMessage() != null && e.getMessage().contains("配置不完整")) {
+            if (e.kind() == UserTokenVerificationException.Kind.CONFIG_INCOMPLETE) {
                 throw e;
             }
-            throw new UserTokenVerificationException("授权令牌校验失败，请重新发起绑定");
+            throw new UserTokenVerificationException("授权令牌校验失败，请重新发起绑定",
+                    UserTokenVerificationException.Kind.TOKEN_INVALID);
         }
         int consumedBind = bindCodeMapper.update(null, new UpdateWrapper<UserTokenBindCode>()
                 .eq("id", row.getBindCodeId())
@@ -323,6 +321,9 @@ public class UserTokenServiceImpl implements UserTokenService {
         String baseUrl = properties.getBindPageBaseUrl() == null ? "" : properties.getBindPageBaseUrl().trim();
         while (baseUrl.endsWith("/")) {
             baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+        }
+        if (baseUrl.isBlank()) {
+            throw new IllegalStateException("未配置 PLATFORM_PUBLIC_BASE_URL，无法生成绑定链接与 OAuth 回调地址");
         }
         return baseUrl;
     }
@@ -438,6 +439,12 @@ public class UserTokenServiceImpl implements UserTokenService {
                     return;
                 }
             } catch (Exception e) {
+                log.warn("来源 {} 用户 {} 的令牌解密失败，无法比对失败令牌：{}",
+                        sourceKey, userId, e.getClass().getSimpleName());
+                tokenMapper.update(null, new UpdateWrapper<UserToken>()
+                        .eq("id", row.getId())
+                        .set("status", STATUS_INVALID)
+                        .set("status_reason", "令牌无法解密"));
                 return;
             }
         }

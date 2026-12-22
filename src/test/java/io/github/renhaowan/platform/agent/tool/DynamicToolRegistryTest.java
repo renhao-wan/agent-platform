@@ -2,6 +2,8 @@ package io.github.renhaowan.platform.agent.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.agent.tool.impl.DynamicToolRegistryImpl;
@@ -72,6 +74,19 @@ class DynamicToolRegistryTest {
         assertThat(registry.callbacks()).hasSize(1);
         assertThat(registry.callbacks().get(0).getToolDefinition().description())
                 .isEqualTo("取消指定预订（此操作需要 booking:cancel 权限）");
+    }
+
+    @Test
+    void failedRefreshBacksOffInsteadOfRetryingEveryCall() {
+        when(toolGateway.listTools()).thenThrow(new IllegalStateException("db down"));
+        DynamicToolRegistry registry = new DynamicToolRegistryImpl(toolGateway);
+
+        assertThat(registry.callbacks()).isEmpty();
+        assertThat(registry.callbacks()).isEmpty();
+        assertThat(registry.callbacks()).isEmpty();
+
+        // 失败后退避：后续 callbacks 直接用旧清单，不再每轮同步重试查库
+        verify(toolGateway, times(1)).listTools();
     }
 
     @Test

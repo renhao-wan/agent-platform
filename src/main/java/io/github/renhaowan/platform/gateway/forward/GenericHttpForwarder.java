@@ -11,6 +11,7 @@ import io.github.renhaowan.platform.gateway.forward.auth.AuthContext;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthResult;
 import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
 import io.github.renhaowan.platform.gateway.forward.auth.PerUserTokenAuthStrategy;
+import io.github.renhaowan.platform.gateway.registry.ToolInputSchema;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.net.ConnectException;
@@ -138,14 +139,26 @@ public class GenericHttpForwarder {
             }
             usedUserToken = resolution.token();
         }
+        ToolInputSchema schema;
         try {
-            Map<String, String> pathValues = extractPathValues(tool.getUrlTemplate(), arguments);
+            schema = ToolInputSchema.parse(tool);
+        } catch (IllegalArgumentException e) {
+            log.warn("来源 {} 工具 {} 的契约参数定义无法解析：{}", sourceKey, tool.getName(), e.getMessage());
+            return new ForwardResult(false, 0, null, "工具参数定义无法解析，请联系管理员", false);
+        }
+        Map<String, String> pathValues;
+        try {
+            pathValues = extractPathValues(tool.getUrlTemplate(), arguments);
+        } catch (IllegalArgumentException e) {
+            return new ForwardResult(false, 0, null, e.getMessage(), false);
+        }
+        try {
             String url = fillTemplate(tool.getUrlTemplate(), pathValues);
             JsonNode remaining = without(arguments, pathValues.keySet());
 
             // 导入规则将 requestBody 包在 inputSchema.properties.body 下：
             // 转发时自动解包——body 属性作为 HTTP 请求体，其余顶层参数按方法拼 query
-            boolean hasBodyWrapper = hasBodyWrapper(tool) && remaining != null && remaining.hasNonNull("body");
+            boolean hasBodyWrapper = schema.hasBodyWrapper() && remaining != null && remaining.hasNonNull("body");
             JsonNode httpBody = hasBodyWrapper ? remaining.get("body") : remaining;
             if (hasBodyWrapper) {
                 ((ObjectNode) remaining).remove("body");
@@ -346,23 +359,17 @@ public class GenericHttpForwarder {
         return "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
     }
 
-    /** 判断工具的 inputSchema 是否采用 body 包装（导入规则：requestBody → properties.body）。 */
-    private boolean hasBodyWrapper(ToolDefinition tool) {
-        try {
-            JsonNode schema = new ObjectMapper().readTree(tool.getInputSchema() == null ? "{}" : tool.getInputSchema());
-            return schema.path("properties").has("body");
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
+    /** 路径参数缺失时直接拒绝请求，不能用空串拼出可能落到错误端点的 URL。 */
     private Map<String, String> extractPathValues(String urlTemplate, JsonNode arguments) {
         Map<String, String> values = new LinkedHashMap<>();
         Matcher matcher = PATH_PARAM.matcher(urlTemplate);
         while (matcher.find()) {
             String name = matcher.group(1);
             JsonNode value = arguments == null ? null : arguments.get(name);
-            values.put(name, value == null ? "" : encodePathValue(value.asText()));
+            if (value == null || value.isNull() || (value.isTextual() && value.asText().isBlank())) {
+                throw new IllegalArgumentException("缺少必填参数：" + name);
+            }
+            values.put(name, encodePathValue(value.asText()));
         }
         return values;
     }

@@ -282,19 +282,24 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             sendFallbackText(statusText, answerText);
             return;
         }
+        boolean answerSynced = true;
         synchronized (apiLock) {
             if (streamingClosed) {
                 return;
             }
-            // 三步各自兜底：某一步失败不能阻断后续最终态同步与关闭流式
+            // 状态区更新失败只记日志；答案区更新失败先重试一次，仍失败则在关流后补发文本，避免用户永远看不到完整回答
             updateElementBestEffort(cid, FeishuCardTemplates.STATUS_ELEMENT_ID, statusText);
-            updateElementBestEffort(cid, FeishuCardTemplates.ANSWER_ELEMENT_ID, answerText);
+            answerSynced = updateAnswerWithRetry(cid, answerText);
             try {
                 api.closeCardStreaming(cid, ++sequence);
                 streamingClosed = true;
             } catch (Exception e) {
                 log.warn("关闭飞书卡片流式失败 traceId={}：{}", traceId, e.getMessage());
             }
+        }
+        if (!answerSynced) {
+            log.warn("收尾更新答案区失败，改发文本兜底 traceId={}", traceId);
+            sendFallbackText(statusText, answerText);
         }
     }
 
@@ -305,6 +310,18 @@ class FeishuStreamingCardSession implements FeishuCardSession {
         } catch (Exception e) {
             log.warn("收尾更新飞书卡片元素 {} 失败 traceId={}：{}", elementId, traceId, e.getMessage());
         }
+    }
+
+    private boolean updateAnswerWithRetry(String cardId, String content) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                api.updateCardElement(cardId, FeishuCardTemplates.ANSWER_ELEMENT_ID, content, ++sequence);
+                return true;
+            } catch (Exception e) {
+                log.warn("收尾更新飞书卡片答案失败 attempt={} traceId={}：{}", attempt, traceId, e.getMessage());
+            }
+        }
+        return false;
     }
 
     private void sendFallbackText(String statusText, String answerText) {

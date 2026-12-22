@@ -134,6 +134,35 @@ class ToolAccessServiceTest {
         assertThat(service().invoke(GATEWAY, user(9L), "cancel_booking", "{}").isError()).isFalse();
     }
 
+    @Test
+    void missingRequiredParameterIsRejectedBeforeForwarding() {
+        ToolDefinition tool = tool("create_booking", null);
+        tool.setUrlTemplate("http://booking.local/api/bookings/{id}");
+        tool.setInputSchema("{\"type\":\"object\",\"properties\":{\"roomId\":{\"type\":\"integer\"}},\"required\":[\"roomId\"]}");
+        when(registryService.find(GATEWAY, "create_booking")).thenReturn(Optional.of(tool));
+
+        ToolAccessService.ToolCallResult result =
+                service().invoke(GATEWAY, user(9L), "create_booking", "{}");
+
+        assertThat(result.isError()).isTrue();
+        assertThat(result.text()).contains("缺少必填参数").contains("roomId").contains("id");
+        verify(forwarder, never()).forward(any(), any(), any(), any());
+    }
+
+    @Test
+    void corruptInputSchemaReturnsExplicitErrorInsteadOfForwarding() {
+        ToolDefinition tool = tool("search_rooms", null);
+        tool.setInputSchema("{not-json");
+        when(registryService.find(GATEWAY, "search_rooms")).thenReturn(Optional.of(tool));
+
+        ToolAccessService.ToolCallResult result =
+                service().invoke(GATEWAY, user(9L), "search_rooms", "{}");
+
+        assertThat(result.isError()).isTrue();
+        assertThat(result.text()).contains("参数定义无法解析");
+        verify(forwarder, never()).forward(any(), any(), any(), any());
+    }
+
     // ---------- 闸门 2：执行点鉴权 ----------
 
     @Test

@@ -84,7 +84,7 @@ platform:
       - id: booking
         url: http://${GATEWAY_BACKEND_HOST:localhost}:8090/v3/api-docs
         service-key-name: X-Service-Key
-        service-key-value: ${BOOKING_SERVICE_KEY:booking-service-key}
+        service-key-value: ${BOOKING_SERVICE_KEY:}
       - id: expense
         url: http://${GATEWAY_BACKEND_HOST:localhost}:8091/v3/api-docs
         service-key-name: X-Service-Key
@@ -120,9 +120,10 @@ platform:
     # 同用户入站消息限流（条/秒）：飞书同用户发消息 5 QPS
     inbound-max-messages-per-second-per-user: 5
   # 每用户令牌（决策 16 第三阶段）：飞书 /bind 指令生成一次性绑定链接，用户打开页面自行粘贴个人令牌。
-  # bind-page-base-url 是用户浏览器可访问的平台入口根地址（生产填域名，本地默认 http://localhost）。
+  # bind-page-base-url 是用户浏览器可访问的平台入口根地址（由 PLATFORM_PUBLIC_BASE_URL 注入，本地运行也需显式配置）。
+  # 留空时生成绑定链接/OAuth 回调会显式失败，不会静默发出 http://localhost 链接。
   user-token:
-    bind-page-base-url: ${PLATFORM_PUBLIC_BASE_URL:http://localhost}
+    bind-page-base-url: ${PLATFORM_PUBLIC_BASE_URL:}
     bind-code-ttl-seconds: ${USER_TOKEN_BIND_CODE_TTL_SECONDS:600}
   agent:
     gateway-id: ${AGENT_GATEWAY_ID:gw1}
@@ -148,7 +149,6 @@ platform:
       api-key: ${WATTAI_API_KEY:}
       min-tools: 4
       confidence-threshold: 0.6
-      top-k: 2
       connect-timeout-ms: 2000
       read-timeout-ms: 3000
 

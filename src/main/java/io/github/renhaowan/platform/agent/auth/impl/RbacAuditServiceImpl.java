@@ -17,17 +17,23 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class RbacAuditServiceImpl implements RbacAuditService {
 
+    /** 无请求上下文（启动种子、后台任务）时使用的系统操作者标识。 */
+    public static final long SYSTEM_ACTOR_UID = 0L;
+    public static final String SYSTEM_ACTOR_USERNAME = "system";
+
     private final RbacAuditLogMapper auditLogMapper;
 
     @Override
     public void record(String action, String targetType, String targetId, String summary, String detail) {
         UserPrincipal actor = UserContext.get();
-        if (actor == null) {
-            return;
-        }
         RbacAuditLog row = new RbacAuditLog();
-        row.setActorUid(actor.uid());
-        row.setActorUsername(actor.username());
+        if (actor == null) {
+            row.setActorUid(SYSTEM_ACTOR_UID);
+            row.setActorUsername(SYSTEM_ACTOR_USERNAME);
+        } else {
+            row.setActorUid(actor.uid());
+            row.setActorUsername(actor.username());
+        }
         row.setAction(action);
         row.setTargetType(targetType);
         row.setTargetId(targetId);

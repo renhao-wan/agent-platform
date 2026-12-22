@@ -42,7 +42,6 @@ public class AgentProperties {
         /** 工具数低于该值时不路由（省一次网络跳） */
         private int minTools = 4;
         private double confidenceThreshold = 0.6;
-        private int topK = 2;
         /** 路由是可选优化：超时后弃权交下一环，不能拖慢主流程。 */
         private int connectTimeoutMs = 2000;
         private int readTimeoutMs = 3000;
@@ -55,8 +54,6 @@ public class AgentProperties {
         public void setMinTools(int minTools) { this.minTools = minTools; }
         public double getConfidenceThreshold() { return confidenceThreshold; }
         public void setConfidenceThreshold(double confidenceThreshold) { this.confidenceThreshold = confidenceThreshold; }
-        public int getTopK() { return topK; }
-        public void setTopK(int topK) { this.topK = topK; }
         public int getConnectTimeoutMs() { return connectTimeoutMs; }
         public void setConnectTimeoutMs(int connectTimeoutMs) { this.connectTimeoutMs = connectTimeoutMs; }
         public int getReadTimeoutMs() { return readTimeoutMs; }

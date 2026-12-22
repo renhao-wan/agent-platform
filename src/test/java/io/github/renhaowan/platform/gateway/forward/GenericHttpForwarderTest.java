@@ -176,6 +176,16 @@ class GenericHttpForwarderTest {
     }
 
     @Test
+    void missingPathParamIsRejectedWithoutSendingRequest() throws Exception {
+        var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/rooms/{name}"),
+                args("{}"), null);
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.status()).isZero();
+        assertThat(result.error()).contains("缺少必填参数").contains("name");
+    }
+
+    @Test
     void pathValueIsPercentEncodedNotFormEncoded() throws Exception {
         var result = forwarder.forward(tool("GET", "http://localhost:" + port + "/rooms/{name}"),
                 args("{\"name\":\"大 会议室\"}"), null);

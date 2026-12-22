@@ -32,9 +32,15 @@ public class InProcessToolGateway implements ToolGateway {
 
     @Override
     public String callTool(String name, String argumentsJson, UserPrincipal user) {
+        return callToolWithStatus(name, argumentsJson, user).text();
+    }
+
+    @Override
+    public ToolOutcome callToolWithStatus(String name, String argumentsJson, UserPrincipal user) {
         ToolAccessService.ToolCallResult result =
                 toolAccessService.invoke(properties.getGatewayId(), user, name, argumentsJson);
-        return result.isError() ? ERROR_PREFIX + result.text() : result.text();
+        String text = result.isError() ? ERROR_PREFIX + result.text() : result.text();
+        return new ToolOutcome(result.isError(), result.denied(), text);
     }
 
     @Override

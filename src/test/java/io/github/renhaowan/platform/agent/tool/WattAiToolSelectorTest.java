@@ -69,7 +69,7 @@ class WattAiToolSelectorTest {
 
     private WattAiToolSelector selector(int minTools, double threshold) {
         return new WattAiToolSelector("http://localhost:" + port, "test-key",
-                minTools, threshold, 2, 1000, 3000);
+                minTools, threshold, 1000, 3000);
     }
 
     @Test
@@ -82,23 +82,22 @@ class WattAiToolSelectorTest {
     }
 
     @Test
-    void lowConfidenceDegradesToTopK() {
+    void lowConfidenceAbstainsInsteadOfPruningCandidates() {
         responseBody = "{\"results\":[{\"argmax\":\"create\",\"confidence\":0.3,"
                 + "\"options\":[\"searchAvailable\",\"create\",\"cancel\"],"
                 + "\"probs\":[0.3,0.35,0.35]}]}";
 
-        var picked = selector(3, 0.6).select("帮我订会议室", List.of(search, create, cancel)).orElseThrow();
+        var picked = selector(3, 0.6).select("帮我订会议室", List.of(search, create, cancel));
 
-        assertThat(picked).hasSize(2);
-        assertThat(picked).extracting(t -> t.getToolDefinition().name())
-                .containsExactlyInAnyOrder("cancel", "create");
+        // 低置信度弃权，交下一环或链尾全量直通；不按概率剪枝（否则正确工具可能被排除）
+        assertThat(picked).isEmpty();
     }
 
     @Test
     void decisionApiFailureAbstainsToNextHandler() {
         // 指向不可达端口，避免污染共享 HttpServer（其他用例还要用）
         WattAiToolSelector deadSelector =
-                new WattAiToolSelector("http://localhost:1", "test-key", 3, 0.6, 2, 1000, 3000);
+                new WattAiToolSelector("http://localhost:1", "test-key", 3, 0.6, 1000, 3000);
 
         var picked = deadSelector.select("帮我订会议室", List.of(search, create, cancel));
 
@@ -121,7 +120,7 @@ class WattAiToolSelectorTest {
         slow.start();
         try {
             WattAiToolSelector slowSelector = new WattAiToolSelector(
-                    "http://localhost:" + slow.getAddress().getPort(), "test-key", 3, 0.6, 2, 500, 200);
+                    "http://localhost:" + slow.getAddress().getPort(), "test-key", 3, 0.6, 500, 200);
             long startedAt = System.nanoTime();
 
             var picked = slowSelector.select("帮我订会议室", List.of(search, create, cancel));
@@ -157,7 +156,7 @@ class WattAiToolSelectorTest {
     @Test
     void missingApiKeyMakesNodeUnavailableWithoutCallingApi() {
         WattAiToolSelector noKey = new WattAiToolSelector(
-                "http://localhost:" + port, "  ", 3, 0.6, 2, 1000, 3000);
+                "http://localhost:" + port, "  ", 3, 0.6, 1000, 3000);
 
         var picked = noKey.select("帮我订会议室", List.of(search, create, cancel));
 

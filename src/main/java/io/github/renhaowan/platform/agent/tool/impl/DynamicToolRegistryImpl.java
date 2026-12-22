@@ -21,6 +21,9 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
 
     private static final long REFRESH_INTERVAL_MS = 5 * 60_000L;
 
+    /** 刷新失败后的退避时间：数据库不可用时不每轮对话都串行重试，旧清单继续服务。 */
+    private static final long RETRY_BACKOFF_MS = 30_000L;
+
     private final ToolGateway toolGateway;
 
     /** 清单与身份无关（角色差异在执行点判定），一份缓存即可。 */
@@ -29,8 +32,8 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
     @Override
     public List<ToolCallback> callbacks() {
         Bucket current = bucket;
-        if (System.currentTimeMillis() - current.refreshedAt() > REFRESH_INTERVAL_MS) {
-            current = refresh();
+        if (System.currentTimeMillis() >= current.nextAttemptAt()) {
+            current = refresh(false);
         }
         return List.copyOf(current.callbacks());
     }
@@ -45,16 +48,21 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
     @org.springframework.context.event.EventListener
     public void onCatalogChanged(ToolCatalogChangedEvent event) {
         log.info("工具目录已由来源 {} 更新，立即刷新清单", event.sourceKey());
-        refresh();
+        refresh(true);
     }
 
     /**
      * 重拉清单并整体替换该桶（先构建后切换，失败保留旧数据——查库失败不影响在跑对话）。
-     * <p>故障形态提示：工具清单来自数据库，PostgreSQL 不可用时首次刷新会拿到空桶，
-     * 表现为"模型看不到任何工具"，而非报错。
+     * <p>
+     * 成功：5 分钟后才允许再次刷新；失败：沿用旧清单并退避 30 秒，避免数据库故障期间
+     * 每次 callbacks() 都进入 synchronized 重试、把 agent-loop 线程池拖满。
      */
-    private synchronized Bucket refresh() {
+    private synchronized Bucket refresh(boolean force) {
         Bucket previous = bucket;
+        long now = System.currentTimeMillis();
+        if (!force && now < previous.nextAttemptAt()) {
+            return previous;
+        }
         try {
             List<ToolCallback> rebuilt = new ArrayList<>();
             Map<String, Boolean> flags = new ConcurrentHashMap<>();
@@ -65,17 +73,19 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
                 flags.put(name, requireConfirm);
             }
             log.info("tool registry refreshed: {} tools", rebuilt.size());
-            Bucket refreshed = new Bucket(rebuilt, flags, System.currentTimeMillis());
+            Bucket refreshed = new Bucket(rebuilt, flags, now + REFRESH_INTERVAL_MS);
             bucket = refreshed;
             return refreshed;
         } catch (Exception e) {
-            log.warn("tool registry refresh failed, keep previous: {}", e.getMessage());
-            return previous;
+            log.warn("tool registry refresh failed, keep previous and back off: {}", e.getMessage());
+            Bucket backedOff = new Bucket(previous.callbacks(), previous.confirmFlags(), now + RETRY_BACKOFF_MS);
+            bucket = backedOff;
+            return backedOff;
         }
     }
 
-    /** 缓存桶：回调清单 + 敏感标记 + 刷新时间。 */
-    private record Bucket(List<ToolCallback> callbacks, Map<String, Boolean> confirmFlags, long refreshedAt) {
+    /** 缓存桶：回调清单 + 敏感标记 + 下次允许刷新的时间。 */
+    private record Bucket(List<ToolCallback> callbacks, Map<String, Boolean> confirmFlags, long nextAttemptAt) {
     }
 
     /** schema 广告位；执行走 AgentRunner 手动通道，本类的 call() 永不执行工具。 */

@@ -143,7 +143,8 @@ class UserTokenBindControllerTest {
     @Test
     void oauthCallbackFailureRedirectsWithEncodedMessageWithoutInternalDetails() throws Exception {
         when(service.completeOAuth("s1", "bad", null))
-                .thenThrow(new UserTokenVerificationException("授权令牌校验失败，请重新发起绑定"));
+                .thenThrow(new UserTokenVerificationException("授权令牌校验失败，请重新发起绑定",
+                        UserTokenVerificationException.Kind.TOKEN_INVALID));
 
         mvc.perform(get("/api/v1/user-tokens/oauth/callback")
                         .param("state", "s1")

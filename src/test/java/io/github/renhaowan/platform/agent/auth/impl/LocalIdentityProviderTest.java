@@ -39,7 +39,7 @@ class LocalIdentityProviderTest {
     @BeforeEach
     void setUp() {
         throttle = new LoginThrottle();
-        provider = new LocalIdentityProvider(userMapper, throttle);
+        provider = new LocalIdentityProvider(new PasswordAuthenticator(userMapper, throttle));
     }
 
     private static ExchangeRequest request(String username, String password) {

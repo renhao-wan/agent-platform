@@ -64,7 +64,7 @@ class SessionControllerTest {
                 new AgentSessionService.SessionSummary("sk-1", "帮我订明天下午的会议室", LocalDateTime.of(2026, 10, 20, 10, 0))));
 
         mockMvc.perform(get("/api/v1/sessions")
-                        .header("Authorization", "Bearer " + jwtService.issue(7L)))
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].sessionKey").value("sk-1"))
                 .andExpect(jsonPath("$[0].title").value("帮我订明天下午的会议室"))
@@ -78,7 +78,7 @@ class SessionControllerTest {
         when(sessionService.ownsSession("sk-owned-by-other", 7L)).thenReturn(false);
 
         mockMvc.perform(get("/api/v1/sessions/sk-owned-by-other/messages")
-                        .header("Authorization", "Bearer " + jwtService.issue(7L)))
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isForbidden());
 
         verify(sessionService, never()).loadHistory("sk-owned-by-other");
@@ -93,7 +93,7 @@ class SessionControllerTest {
                 message(ChatMessage.ROLE_ASSISTANT, "你有一笔待提交的报销单。")));
 
         mockMvc.perform(get("/api/v1/sessions/sk-mine/messages")
-                        .header("Authorization", "Bearer " + jwtService.issue(7L)))
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].role").value(ChatMessage.ROLE_USER))
@@ -113,7 +113,7 @@ class SessionControllerTest {
         when(sessionService.ownsSession("sk-other", 7L)).thenReturn(false);
 
         mockMvc.perform(get("/api/v1/sessions/sk-other/usage")
-                        .header("Authorization", "Bearer " + jwtService.issue(7L)))
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isForbidden());
     }
 
@@ -124,7 +124,7 @@ class SessionControllerTest {
                 .thenReturn(new AgentSessionService.UsageSummary(320, 110, 430, 2));
 
         mockMvc.perform(get("/api/v1/sessions/sk-mine/usage")
-                        .header("Authorization", "Bearer " + jwtService.issue(7L)))
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.promptTokens").value(320))
                 .andExpect(jsonPath("$.completionTokens").value(110))
@@ -143,7 +143,7 @@ class SessionControllerTest {
         when(sessionService.ownsSession("sk-other", 7L)).thenReturn(false);
 
         mockMvc.perform(delete("/api/v1/sessions/sk-other")
-                        .header("Authorization", "Bearer " + jwtService.issue(7L)))
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isForbidden());
 
         verify(sessionService, never()).deleteSession("sk-other", 7L);
@@ -155,7 +155,7 @@ class SessionControllerTest {
         when(sessionService.deleteSession("sk-gone", 7L)).thenReturn(false);
 
         mockMvc.perform(delete("/api/v1/sessions/sk-gone")
-                        .header("Authorization", "Bearer " + jwtService.issue(7L)))
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isNotFound());
     }
 
@@ -165,7 +165,7 @@ class SessionControllerTest {
         when(sessionService.deleteSession("sk-mine", 7L)).thenReturn(true);
 
         mockMvc.perform(delete("/api/v1/sessions/sk-mine")
-                        .header("Authorization", "Bearer " + jwtService.issue(7L)))
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isNoContent());
     }
 

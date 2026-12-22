@@ -11,6 +11,7 @@ import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 /**
@@ -27,6 +28,7 @@ import org.springframework.stereotype.Service;
  * 两道闸门的共同约定：<b>拒绝一律以文本结果返回（isError=true），不抛异常</b>。
  * 这是 ReAct 循环能"看到失败并自己决定下一步"的前提，也是本项目的核心不变量之一。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ToolAccessService {
@@ -71,7 +73,7 @@ public class ToolAccessService {
     }
 
     /**
-     * 闸门 2，通过后泛化转发。任何失败都包装成可读文本回喂模型。
+     * 闸门 2，通过后校验参数再泛化转发。任何失败都包装成可读文本回喂模型。
      * <p>
      * {@code user} 取自请求上下文：权限集合用于闸门 2 判定；转发身份按工具所属来源查
      * {@code user_mapping}，用业务系统自己的用户号填 {@code X-On-Behalf-Of-User}。
@@ -80,12 +82,12 @@ public class ToolAccessService {
     public ToolCallResult invoke(String gatewayId, UserPrincipal user, String name, String argsJson) {
         Optional<ToolDefinition> tool = registryService.find(gatewayId, name);
         if (tool.isEmpty()) {
-            return new ToolCallResult(true, "unknown tool: " + name);
+            return new ToolCallResult(true, false, "unknown tool: " + name);
         }
 
         Optional<String> denial = permissionDenial(tool.get(), user);
         if (denial.isPresent()) {
-            return new ToolCallResult(true, denial.get());
+            return new ToolCallResult(true, true, denial.get());
         }
 
         JsonNode arguments;
@@ -93,27 +95,43 @@ public class ToolAccessService {
             arguments = (argsJson == null || argsJson.isBlank()) ? null : MAPPER.readTree(argsJson);
         } catch (Exception e) {
             // 参数不是合法 JSON：如实回喂，模型可自行修正后重试（自愈路径）
-            return new ToolCallResult(true, "参数解析失败，需要合法 JSON 对象");
+            return new ToolCallResult(true, false, "参数解析失败，需要合法 JSON 对象");
+        }
+        if (arguments != null && !arguments.isObject()) {
+            return new ToolCallResult(true, false, "参数解析失败，需要合法 JSON 对象");
+        }
+
+        ToolInputSchema schema;
+        try {
+            schema = ToolInputSchema.parse(tool.get());
+        } catch (IllegalArgumentException e) {
+            log.warn("工具 {} 的契约参数定义无法解析：{}", name, e.getMessage());
+            return new ToolCallResult(true, false, "工具参数定义无法解析，请联系管理员");
+        }
+        List<String> missing = schema.missingArguments(arguments, tool.get().getUrlTemplate());
+        if (!missing.isEmpty()) {
+            return new ToolCallResult(true, false,
+                    "缺少必填参数：" + String.join("、", missing) + "，请补充后重试");
         }
 
         String sourceKey = tool.get().getSourceKey();
         if (sourceKey == null || sourceKey.isBlank()) {
-            return new ToolCallResult(true, "未配置该业务系统账号映射，请联系管理员");
+            return new ToolCallResult(true, false, "未配置该业务系统账号映射，请联系管理员");
         }
         Optional<SourceConnection> connection = connectionService.findConnection(sourceKey);
         if (connection.isEmpty()) {
-            return new ToolCallResult(true, "系统 " + sourceKey + " 未配置连接信息，请联系管理员");
+            return new ToolCallResult(true, false, "系统 " + sourceKey + " 未配置连接信息，请联系管理员");
         }
         String identityMode = connection.get().getIdentityMode();
         String onBehalfOfUserId = null;
         if (SourceConnectionService.IDENTITY_DELEGATION_HEADER.equals(identityMode)) {
             if (user == null) {
-                return new ToolCallResult(true,
+                return new ToolCallResult(true, false,
                         "未配置业务系统「" + sourceKey + "」的账号映射，请联系管理员");
             }
             Optional<String> externalUserId = userMappingService.findExternalUserId(sourceKey, user.uid());
             if (externalUserId.isEmpty() || externalUserId.get().isBlank()) {
-                return new ToolCallResult(true,
+                return new ToolCallResult(true, false,
                         "未配置业务系统「" + sourceKey + "」的账号映射，请联系管理员");
             }
             onBehalfOfUserId = externalUserId.get();
@@ -124,20 +142,20 @@ public class ToolAccessService {
             // 每用户令牌：不查映射、不附代表用户头；转发器按当前平台用户取个人令牌（缺失/失效 fail-closed）
             onBehalfOfUserId = null;
         } else {
-            return new ToolCallResult(true, "系统 " + sourceKey + " 的身份模式未配置，请联系管理员");
+            return new ToolCallResult(true, false, "系统 " + sourceKey + " 的身份模式未配置，请联系管理员");
         }
 
         Long userId = user == null ? null : user.uid();
         GenericHttpForwarder.ForwardResult result =
                 forwarder.forward(tool.get(), arguments, onBehalfOfUserId, userId);
         if (result.success()) {
-            return new ToolCallResult(false, result.body());
+            return new ToolCallResult(false, false, result.body());
         }
-        return new ToolCallResult(true,
+        return new ToolCallResult(true, false,
                 result.error() == null ? "tool execution failed" : result.error());
     }
 
-    /** 调用结果：isError=true 时 text 是失败原因，模型据此决定重试还是转述用户。 */
-    public record ToolCallResult(boolean isError, String text) {
+    /** 调用结果：isError=true 时 text 是失败原因；denied=true 表示因权限不足被拒。 */
+    public record ToolCallResult(boolean isError, boolean denied, String text) {
     }
 }

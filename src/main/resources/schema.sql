@@ -293,6 +293,8 @@ CREATE TABLE IF NOT EXISTS ai_model_config (
     base_url   VARCHAR(255) NOT NULL,
     api_key    TEXT         NOT NULL DEFAULT '',
     model      VARCHAR(128) NOT NULL,
+    extra_body TEXT         NOT NULL DEFAULT '{}',
     updated_at TIMESTAMP    NULL
 );
 ALTER TABLE ai_model_config ALTER COLUMN api_key TYPE TEXT;
+ALTER TABLE ai_model_config ADD COLUMN IF NOT EXISTS extra_body TEXT NOT NULL DEFAULT '{}';

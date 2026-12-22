@@ -113,6 +113,15 @@ class UserTokenServiceImplTest {
     }
 
     @Test
+    void issueBindLinkFailsExplicitlyWhenPublicBaseUrlMissing() {
+        properties.setBindPageBaseUrl("  ");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.issueBindLink(SOURCE, USER_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PLATFORM_PUBLIC_BASE_URL");
+    }
+
+    @Test
     void issueBindLinkPicksSingleSourceWhenOmittedAndRejectsAmbiguous() {
         String link = service.issueBindLink(null, USER_ID);
         assertThat(link).contains("/bind-token?code=");
@@ -266,7 +275,8 @@ class UserTokenServiceImplTest {
                 "https://platform.example.com/api/v1/user-tokens/oauth/callback", SOURCE))
                 .thenReturn(new OAuthTokenClient.TokenResponse("bad-access", null));
         when(verifier.verify(connection, "bad-access"))
-                .thenThrow(new UserTokenVerificationException("个人令牌无效或已过期，请检查后重试"));
+                .thenThrow(new UserTokenVerificationException("个人令牌无效或已过期，请检查后重试",
+                        UserTokenVerificationException.Kind.TOKEN_INVALID));
 
         assertThatThrownBy(() -> service.completeOAuth("state-1", "auth-code", null))
                 .isInstanceOf(UserTokenVerificationException.class)
@@ -385,7 +395,8 @@ class UserTokenServiceImplTest {
         UserTokenBindCode row = bindCode("code-123", LocalDateTime.now(CLOCK).plusMinutes(5));
         when(bindCodeMapper.selectOne(any())).thenReturn(row);
         when(verifier.verify(connection, "bad-token"))
-                .thenThrow(new UserTokenVerificationException("个人令牌无效或已过期，请检查后重试"));
+                .thenThrow(new UserTokenVerificationException("个人令牌无效或已过期，请检查后重试",
+                        UserTokenVerificationException.Kind.TOKEN_INVALID));
 
         assertThatThrownBy(() -> service.bind("code-123", "bad-token"))
                 .isInstanceOf(UserTokenVerificationException.class)

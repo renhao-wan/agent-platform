@@ -46,10 +46,14 @@ class RbacAuditServiceImplTest {
     }
 
     @Test
-    void recordWithoutActorIsSkipped() {
+    void recordWithoutActorUsesSystemActorInsteadOfBeingDropped() {
         new RbacAuditServiceImpl(mapper).record("role.create", "role", "reviewer", "启动种子", null);
 
-        verify(mapper, never()).insert(any(RbacAuditLog.class));
+        ArgumentCaptor<RbacAuditLog> captor = ArgumentCaptor.forClass(RbacAuditLog.class);
+        verify(mapper).insert(captor.capture());
+        assertThat(captor.getValue().getActorUid()).isEqualTo(0L);
+        assertThat(captor.getValue().getActorUsername()).isEqualTo("system");
+        assertThat(captor.getValue().getAction()).isEqualTo("role.create");
     }
 
     @Test

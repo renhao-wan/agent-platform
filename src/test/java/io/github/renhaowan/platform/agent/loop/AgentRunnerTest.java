@@ -106,13 +106,14 @@ class AgentRunnerTest {
                         answerResponse("已为你找到 3 间可用会议室"));
         when(toolRegistry.requireConfirm(eq("search_rooms"))).thenReturn(false);
         when(toolRegistry.callbacks()).thenReturn(List.of());
-        when(toolGateway.callTool(eq("search_rooms"), anyString(), any())).thenReturn("{\"rooms\":3}");
+        when(toolGateway.callToolWithStatus(eq("search_rooms"), anyString(), any()))
+                .thenReturn(new ToolGateway.ToolOutcome(false, false, "{\"rooms\":3}"));
 
         runner().run("s1", "帮我订周三下午的会议室", events, staff);
 
         verify(events).plan(List.of("search_rooms"));
         verify(events).toolCall(eq("search_rooms"), contains("2026-10-01"));
-        verify(events).toolResult(eq("search_rooms"), contains("rooms"));
+        verify(events).toolResult(eq("search_rooms"), contains("rooms"), eq(false), eq(false));
         verify(events).answer("已为你找到 3 间可用会议室");
         verify(events).done(anyInt(), anyLong(), anyInt(), anyInt());
         verify(sessionService).appendMessage(eq("s1"), eq(ChatMessage.ROLE_USER), anyString(), eq((String) null), eq((String) null));
@@ -138,7 +139,7 @@ class AgentRunnerTest {
         runner().run("s1", "我刚才是不是看过 B305", events, staff);
 
         // 内部工具本地执行：工具层零调用；工具清单里始终带 recallHistory 广告位
-        verify(toolGateway, never()).callTool(anyString(), anyString(), any());
+        verify(toolGateway, never()).callToolWithStatus(anyString(), anyString(), any());
         verify(planner, atLeast(1)).decide(anyList(), argThat(tools -> tools.stream()
                 .anyMatch(t -> HistoryRecallTool.TOOL_NAME.equals(t.getToolDefinition().name()))));
         verify(events).toolCall(eq("recallHistory"), contains("B305"));
@@ -156,7 +157,8 @@ class AgentRunnerTest {
                         answerResponse("已取消"));
         when(toolRegistry.requireConfirm(eq("cancel_booking"))).thenReturn(true);
         when(toolRegistry.callbacks()).thenReturn(List.of());
-        when(toolGateway.callTool(eq("cancel_booking"), anyString(), any())).thenReturn("{\"status\":\"CANCELLED\"}");
+        when(toolGateway.callToolWithStatus(eq("cancel_booking"), anyString(), any()))
+                .thenReturn(new ToolGateway.ToolOutcome(false, false, "{\"status\":\"CANCELLED\"}"));
 
         // confirm_request 事件发出后，异步线程模拟用户点击"同意"
         org.mockito.Mockito.doAnswer(invocation -> {
@@ -173,7 +175,7 @@ class AgentRunnerTest {
 
         runner().run("s1", "取消刚才那个预订", events, staff);
 
-        verify(toolGateway).callTool(eq("cancel_booking"), contains("42"), any());
+        verify(toolGateway).callToolWithStatus(eq("cancel_booking"), contains("42"), any());
         verify(events).answer("已取消");
         verify(events).done(anyInt(), anyLong(), anyInt(), anyInt());
     }
@@ -202,9 +204,9 @@ class AgentRunnerTest {
 
         runner().run("s1", "算了别取消", events, staff);
 
-        verify(toolGateway, never()).callTool(anyString(), anyString(), any());
+        verify(toolGateway, never()).callToolWithStatus(anyString(), anyString(), any());
         verify(events).toolCall(eq("cancel_booking"), contains("42"));
-        verify(events).toolResult(eq("cancel_booking"), contains("拒绝"));
+        verify(events).toolResult(eq("cancel_booking"), contains("拒绝"), eq(true), eq(false));
         verify(sessionService).appendMessage(eq("s1"), eq(ChatMessage.ROLE_TOOL),
                 contains("拒绝"), eq("cancel_booking"), any());
         verify(events).answer("好的，未取消");
@@ -225,8 +227,8 @@ class AgentRunnerTest {
 
         // 无权限时不该让用户点一次注定失败的确认，也不该真的执行
         verify(events, never()).confirmRequest(anyString(), anyString());
-        verify(toolGateway, never()).callTool(anyString(), anyString(), any());
-        verify(events).toolResult(eq("cancel_booking"), contains("权限不足"));
+        verify(toolGateway, never()).callToolWithStatus(anyString(), anyString(), any());
+        verify(events).toolResult(eq("cancel_booking"), contains("权限不足"), eq(true), eq(true));
         verify(sessionService).appendMessage(eq("s1"), eq(ChatMessage.ROLE_TOOL),
                 contains("权限不足"), eq("cancel_booking"), any());
         verify(events).answer("这个操作需要管理员权限");
@@ -241,13 +243,14 @@ class AgentRunnerTest {
                 .thenAnswer(inv -> toolCallResponse("c" + counter.incrementAndGet(), "search_rooms", "{}"));
         when(toolRegistry.requireConfirm(anyString())).thenReturn(false);
         when(toolRegistry.callbacks()).thenReturn(List.of());
-        when(toolGateway.callTool(anyString(), anyString(), any())).thenReturn("{}");
+        when(toolGateway.callToolWithStatus(anyString(), anyString(), any()))
+                .thenReturn(new ToolGateway.ToolOutcome(false, false, "{}"));
 
         runner().run("s1", "随便查查", events, staff);
 
         verify(events).error(contains("最大推理步数"));
         verify(events).done(anyInt(), anyLong(), anyInt(), anyInt());
-        verify(toolGateway, times(3)).callTool(anyString(), anyString(), any());
+        verify(toolGateway, times(3)).callToolWithStatus(anyString(), anyString(), any());
     }
 
     @Test

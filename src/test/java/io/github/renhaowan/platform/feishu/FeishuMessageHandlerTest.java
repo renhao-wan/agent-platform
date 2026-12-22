@@ -221,6 +221,19 @@ class FeishuMessageHandlerTest {
     }
 
     @Test
+    void bindCommandAcceptsFullWidthSpace() {
+        bindStaff();
+        when(userTokenService.issueBindLink("meeting-booking", 2L))
+                .thenReturn("http://platform.local/bind-token?code=fw");
+
+        handler.handle(event("text", "{\"text\":\"/bind\u3000meeting-booking\"}"));
+
+        verify(userTokenService).issueBindLink("meeting-booking", 2L);
+        verify(api).sendText(eq("oc_chat"), org.mockito.ArgumentMatchers.contains("code=fw"));
+        verify(chatTurnService, never()).submit(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void bindCommandFailureRepliesWithSafeReason() {
         bindStaff();
         when(userTokenService.issueBindLink(null, 2L))

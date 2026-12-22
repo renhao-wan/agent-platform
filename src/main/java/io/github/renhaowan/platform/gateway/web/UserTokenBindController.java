@@ -97,6 +97,10 @@ public class UserTokenBindController {
         while (base.endsWith("/")) {
             base = base.substring(0, base.length() - 1);
         }
+        if (base.isBlank()) {
+            log.warn("未配置 PLATFORM_PUBLIC_BASE_URL，无法跳转绑定页面");
+            return ResponseEntity.status(503).build();
+        }
         return ResponseEntity.status(302).location(URI.create(base + "/bind-token?" + query)).build();
     }
 

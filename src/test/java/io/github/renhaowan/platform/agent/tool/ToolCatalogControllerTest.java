@@ -55,7 +55,7 @@ class ToolCatalogControllerTest {
         when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(new UserPrincipal(7L, "STAFF", Set.of())));
 
         mockMvc.perform(get("/api/v1/tools")
-                        .header("Authorization", "Bearer " + jwtService.issue(7L)))
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].name").value("search_rooms"))
                 .andExpect(jsonPath("$[0].description").value("查询指定时间段可用的会议室"));
@@ -71,7 +71,7 @@ class ToolCatalogControllerTest {
         when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(new UserPrincipal(1L, "ADMIN", Set.of("*"))));
 
         String body = mockMvc.perform(get("/api/v1/tools")
-                        .header("Authorization", "Bearer " + jwtService.issue(1L)))
+                        .header("Authorization", "Bearer " + jwtService.issue(1L, "console")))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 

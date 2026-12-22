@@ -114,12 +114,19 @@ public class FeishuMessageHandler {
         } catch (Exception e) {
             log.error("处理飞书消息失败 traceId={}：{}", traceId, e.getMessage(), e);
             if (card != null) {
-                // 卡片已发出但没有进入对话循环：收尾卡片，避免永远停在「正在思考…」
+                // 卡片已发出但没有进入对话循环：写入错误状态并收尾，避免永远停在「正在思考…」
+                try {
+                    card.error("处理消息时出现异常，请稍后重试");
+                } catch (Exception errorEventFailure) {
+                    log.warn("写入飞书卡片错误状态失败 traceId={}：{}", traceId, errorEventFailure.getMessage());
+                }
                 try {
                     card.finish();
                 } catch (Exception finishError) {
                     log.warn("异常路径收尾飞书卡片失败 traceId={}：{}", traceId, finishError.getMessage());
                 }
+            } else {
+                sendTextSafe(event.chatId(), "处理消息时出现异常，请稍后重试");
             }
         } finally {
             TraceContext.clear();
@@ -142,23 +149,30 @@ public class FeishuMessageHandler {
     }
 
     private static boolean isBindCommand(String text) {
-        String trimmed = text.strip();
-        return "/bind".equals(trimmed) || trimmed.startsWith("/bind ")
-                || "绑定令牌".equals(trimmed) || trimmed.startsWith("绑定令牌 ")
-                || trimmed.startsWith("绑定令牌\u3000");
+        String normalized = normalizeCommandText(text);
+        return "/bind".equals(normalized) || normalized.startsWith("/bind ")
+                || "绑定令牌".equals(normalized) || normalized.startsWith("绑定令牌 ");
     }
 
     private static String bindCommandSource(String text) {
-        String trimmed = text.strip();
+        String normalized = normalizeCommandText(text);
         String rest;
-        if (trimmed.startsWith("/bind")) {
-            rest = trimmed.substring("/bind".length()).strip();
-        } else if (trimmed.startsWith("绑定令牌")) {
-            rest = trimmed.substring("绑定令牌".length()).strip();
+        if (normalized.startsWith("/bind ")) {
+            rest = normalized.substring("/bind ".length()).strip();
+        } else if (normalized.startsWith("绑定令牌 ")) {
+            rest = normalized.substring("绑定令牌 ".length()).strip();
         } else {
             rest = "";
         }
         return rest.isEmpty() ? null : rest;
+    }
+
+    /** 统一空白形态（含全角空格与制表符），再按命令词切分，避免中文输入法下指令不识别。 */
+    private static String normalizeCommandText(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.replaceAll("[\\s\\u3000]+", " ").strip();
     }
 
     private void handleBindCommand(String chatId, Long userId, String sourceKey) {

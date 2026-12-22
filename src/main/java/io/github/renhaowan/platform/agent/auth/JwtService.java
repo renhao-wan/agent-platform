@@ -22,8 +22,7 @@ import org.springframework.stereotype.Service;
  *       缺失或过短直接拒绝启动——仓库内不存在默认密钥，否则任何拿到源码的人都能
  *       伪造 uid（含管理员）的 token。</li>
  * </ul>
- * 旧 token 里可能还带 role claim，或缺少 cid（旧版本签发的 token），解析时忽略 role、
- * cid 缺省按 console 处理——不需要强制重新登录。
+ * 旧 token 里可能还带 role claim，解析时忽略 role；缺少 uid 或 cid 一律视为无效 token 拒绝。
  */
 @Service
 public class JwtService {
@@ -49,15 +48,12 @@ public class JwtService {
     public record TokenClaims(long uid, String clientId) {
     }
 
-    /** 控制台登录令牌：写 uid + cid=console，2 小时过期。 */
-    public String issue(long uid) {
-        return issue(uid, ApiClientService.CONSOLE_CLIENT_ID);
-    }
-
-    /** 签发令牌：写 uid 与调用方标识，2 小时过期。 */
+    /** 签发令牌：写 uid 与调用方标识，2 小时过期；调用方标识必填。 */
     public String issue(long uid, String clientId) {
-        String cid = (clientId == null || clientId.isBlank())
-                ? ApiClientService.CONSOLE_CLIENT_ID : clientId;
+        if (clientId == null || clientId.isBlank()) {
+            throw new IllegalArgumentException("cid 不能为空");
+        }
+        String cid = clientId;
         Date now = new Date();
         return Jwts.builder()
                 .claim(CLAIM_UID, uid)
@@ -80,13 +76,8 @@ public class JwtService {
         }
         String cid = claims.get(CLAIM_CLIENT, String.class);
         if (cid == null || cid.isBlank()) {
-            cid = ApiClientService.CONSOLE_CLIENT_ID;
+            throw new JwtException("missing cid claim");
         }
         return new TokenClaims(uid.longValue(), cid);
-    }
-
-    /** 兼容入口：只取用户 id。 */
-    public long parseUid(String token) {
-        return parse(token).uid();
     }
 }

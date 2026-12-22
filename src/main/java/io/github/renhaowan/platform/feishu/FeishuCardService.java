@@ -86,10 +86,23 @@ public class FeishuCardService {
                     api.sendCard(chatId, cardId);
                 } catch (Exception e) {
                     log.warn("发送飞书确认卡片失败 chatId={}：{}", chatId, e.getMessage());
+                    handleConfirmSendFailure(token, chatId);
                 }
             });
         } catch (RejectedExecutionException e) {
             log.warn("发送飞书确认卡片被拒绝（服务关闭中）chatId={}", chatId);
+            handleConfirmSendFailure(token, chatId);
+        }
+    }
+
+    /** 确认卡发送失败：撤销待确认登记、立即解除挂起并文本告知用户，不让用户空等到超时。 */
+    private void handleConfirmSendFailure(String token, String chatId) {
+        pendingConfirms.remove(token);
+        confirmManager.complete(token, false);
+        try {
+            api.sendText(chatId, "确认卡片发送失败，请重新发送你的请求");
+        } catch (Exception e) {
+            log.warn("发送确认失败提示也失败 chatId={}：{}", chatId, e.getMessage());
         }
     }
 

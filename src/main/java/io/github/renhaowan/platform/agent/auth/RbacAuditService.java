@@ -7,7 +7,7 @@ import io.github.renhaowan.platform.common.PageResult;
 import java.time.LocalDateTime;
 import java.util.Map;
 
-/** RBAC 审计：记录角色/权限/用户角色变更，操作人取自请求上下文（无上下文则忽略，如启动种子）。 */
+/** RBAC 审计：记录角色/权限/用户角色变更，操作人取自请求上下文；无请求上下文（如启动种子）记为 system 操作者。 */
 public interface RbacAuditService {
 
     ObjectMapper MAPPER = new ObjectMapper();

@@ -55,7 +55,6 @@ public class AgentConfig {
                             apiKey,
                             properties.getWattai().getMinTools(),
                             properties.getWattai().getConfidenceThreshold(),
-                            properties.getWattai().getTopK(),
                             properties.getWattai().getConnectTimeoutMs(),
                             properties.getWattai().getReadTimeoutMs()));
                 }

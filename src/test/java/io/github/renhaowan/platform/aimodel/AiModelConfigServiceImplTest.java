@@ -19,6 +19,7 @@ import io.github.renhaowan.platform.common.credential.CredentialEncryption;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -60,7 +61,7 @@ class AiModelConfigServiceImplTest {
         when(mapper.selectById("chat")).thenReturn(existing);
 
         ModelView view = service.update("chat",
-                new UpdateCommand(" https://api.deepseek.com/ ", " deepseek-chat ", "  "));
+                new UpdateCommand(" https://api.deepseek.com/ ", " deepseek-chat ", "  ", java.util.Map.of()));
 
         AiModelConfig saved = lastUpdated();
         assertThat(saved.getApiKey()).isNotEqualTo("old-key").startsWith("enc:v1:");
@@ -79,7 +80,7 @@ class AiModelConfigServiceImplTest {
         when(mapper.selectById("chat")).thenReturn(existing);
 
         ModelView view = service.update("chat",
-                new UpdateCommand("https://api.deepseek.com", "deepseek-chat", " new-key "));
+                new UpdateCommand("https://api.deepseek.com", "deepseek-chat", " new-key ", java.util.Map.of()));
 
         AiModelConfig saved = lastUpdated();
         assertThat(saved.getApiKey()).isNotEqualTo("new-key").startsWith("enc:v1:");
@@ -117,7 +118,7 @@ class AiModelConfigServiceImplTest {
     void missingRowIsInsertedOnUpdate() {
         when(mapper.selectById("chat")).thenReturn(null);
 
-        service.update("chat", new UpdateCommand("https://api.deepseek.com", "deepseek-flash", "k"));
+        service.update("chat", new UpdateCommand("https://api.deepseek.com", "deepseek-flash", "k", java.util.Map.of()));
 
         ArgumentCaptor<AiModelConfig> saved = ArgumentCaptor.forClass(AiModelConfig.class);
         verify(mapper).insert(saved.capture());
@@ -127,13 +128,37 @@ class AiModelConfigServiceImplTest {
 
     @Test
     void rejectsUnknownCapabilityOrInvalidBaseUrl() {
-        assertThatThrownBy(() -> service.update("rerank", new UpdateCommand("https://x", "m", "k")))
+        assertThatThrownBy(() -> service.update("rerank", new UpdateCommand("https://x", "m", "k", java.util.Map.of())))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("未知模型能力");
         when(mapper.selectById("chat")).thenReturn(null);
-        assertThatThrownBy(() -> service.update("chat", new UpdateCommand("api.deepseek.com", "m", "k")))
+        assertThatThrownBy(() -> service.update("chat", new UpdateCommand("api.deepseek.com", "m", "k", java.util.Map.of())))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("http://");
+    }
+
+    @Test
+    void extraBodyIsSavedReturnedAndUsedAtRuntime() {
+        when(mapper.selectById("chat")).thenReturn(null);
+
+        ModelView view = service.update("chat", new UpdateCommand(
+                "https://api.deepseek.com", "qwen3-max", "k", Map.of("enable_thinking", false)));
+
+        assertThat(view.extraBody()).containsEntry("enable_thinking", false);
+        ArgumentCaptor<AiModelConfig> saved = ArgumentCaptor.forClass(AiModelConfig.class);
+        verify(mapper).insert(saved.capture());
+        assertThat(saved.getValue().getExtraBody()).contains("enable_thinking");
+        assertThat(service.chat().extraBody()).containsEntry("enable_thinking", false);
+    }
+
+    @Test
+    void incompleteStoredRowFailsExplicitlyInsteadOfFallingBackToDefaults() {
+        AiModelConfig row = row("chat", "", encrypted("key"), "deepseek-flash");
+        when(mapper.selectById("chat")).thenReturn(row);
+
+        assertThatThrownBy(service::chat)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("模型配置不完整");
     }
 
     private String encrypted(String plaintext) {
@@ -157,6 +182,7 @@ class AiModelConfigServiceImplTest {
         row.setBaseUrl(baseUrl);
         row.setApiKey(apiKey);
         row.setModel(model);
+        row.setExtraBody("{}");
         return row;
     }
 }

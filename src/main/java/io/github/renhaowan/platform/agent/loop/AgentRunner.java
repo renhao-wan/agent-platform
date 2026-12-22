@@ -180,23 +180,25 @@ public class AgentRunner {
                 String resultText;
                 if (denial != null) {
                     events.toolCall(call.name(), call.arguments() == null ? "{}" : call.arguments());
-                    events.toolResult(call.name(), summarize(denial));
+                    events.toolResult(call.name(), summarize(denial), true, true);
                     resultText = denial;
                 } else if (!approved) {
                     // 与权限不足分支保持同样的可观察轨迹：前端不应跳过"已拒绝"这一步
                     events.toolCall(call.name(), call.arguments() == null ? "{}" : call.arguments());
                     resultText = "用户拒绝了该操作";
-                    events.toolResult(call.name(), summarize(resultText));
+                    events.toolResult(call.name(), summarize(resultText), true, false);
                 } else if (historyRecallTool.handles(call.name())) {
                     // 平台内部工具本地执行：不进网关、无确认/角色闸门（只读当前会话自己的历史）
                     events.toolCall(call.name(), call.arguments() == null ? "{}" : call.arguments());
                     resultText = historyRecallTool.execute(sessionKey, call.arguments());
-                    events.toolResult(call.name(), summarize(resultText));
+                    events.toolResult(call.name(), summarize(resultText), false, false);
                 } else {
                     events.toolCall(call.name(), call.arguments() == null ? "{}" : call.arguments());
                     // 用户身份随调用下穿工具层：闸门 2（执行点鉴权）在那里校验 required_permission
-                    resultText = toolGateway.callTool(call.name(), call.arguments(), principal);
-                    events.toolResult(call.name(), summarize(resultText));
+                    ToolGateway.ToolOutcome outcome =
+                            toolGateway.callToolWithStatus(call.name(), call.arguments(), principal);
+                    resultText = outcome.text();
+                    events.toolResult(call.name(), summarize(resultText), outcome.isError(), outcome.denied());
                 }
                 responses.add(new ToolResponseMessage.ToolResponse(call.id(), call.name(), resultText));
                 sessionService.appendMessage(sessionKey, ChatMessage.ROLE_TOOL, resultText, call.name(),

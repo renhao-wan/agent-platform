@@ -85,7 +85,7 @@ class AuthControllerTest {
         JsonNode json = MAPPER.readTree(body);
         assertThat(json.path("roles").isArray()).isTrue();
         assertThat(json.has("role")).isFalse();
-        assertThat(jwtService.parseUid(json.path("token").asText())).isEqualTo(2L);
+        assertThat(jwtService.parse(json.path("token").asText()).uid()).isEqualTo(2L);
     }
 
     @Test

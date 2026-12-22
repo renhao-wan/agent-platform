@@ -1,15 +1,14 @@
 package io.github.renhaowan.platform.gateway.registry.impl;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.renhaowan.platform.gateway.registry.ToolInputSchema;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * 新旧工具定义的破坏性变更识别。
@@ -18,9 +17,8 @@ import java.util.Set;
  * 调用路径变了、新增必填参数、参数类型变了、权限被收紧或撤销。识别结果只用于告警与审计，
  * 不阻断同步——阻断会让上游一次发布把整个来源的工具卡在旧版本。
  */
+@Slf4j
 final class ToolChangeAnalyzer {
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private ToolChangeAnalyzer() {
     }
@@ -34,23 +32,23 @@ final class ToolChangeAnalyzer {
                             + now.getHttpMethod() + " " + now.getUrlTemplate()));
         }
 
-        JsonNode oldSchema = schemaOf(old);
-        JsonNode newSchema = schemaOf(now);
-        Set<String> oldRequired = requiredOf(oldSchema);
-        Set<String> newRequired = requiredOf(newSchema);
-        for (String name : newRequired) {
-            if (!oldRequired.contains(name)) {
-                changes.add(new ToolRegistryService.BreakingChange(now.getName(), "REQUIRED_PARAM_ADDED", name));
+        ToolInputSchema oldSchema = schemaOf(old);
+        ToolInputSchema newSchema = schemaOf(now);
+        if (oldSchema != null && newSchema != null) {
+            Set<String> oldRequired = new LinkedHashSet<>(oldSchema.requiredFields());
+            Set<String> newRequired = new LinkedHashSet<>(newSchema.requiredFields());
+            for (String name : newRequired) {
+                if (!oldRequired.contains(name)) {
+                    changes.add(new ToolRegistryService.BreakingChange(now.getName(), "REQUIRED_PARAM_ADDED", name));
+                }
             }
-        }
-        JsonNode oldProps = oldSchema.path("properties");
-        JsonNode newProps = newSchema.path("properties");
-        for (String name : newRequired) {
-            String before = oldProps.path(name).path("type").asText("");
-            String after = newProps.path(name).path("type").asText("");
-            if (!before.isEmpty() && !after.isEmpty() && !before.equals(after)) {
-                changes.add(new ToolRegistryService.BreakingChange(now.getName(), "PARAM_TYPE_CHANGED",
-                        name + ": " + before + " -> " + after));
+            for (String name : newRequired) {
+                String before = oldSchema.propertyType(name);
+                String after = newSchema.propertyType(name);
+                if (!before.isEmpty() && !after.isEmpty() && !before.equals(after)) {
+                    changes.add(new ToolRegistryService.BreakingChange(now.getName(), "PARAM_TYPE_CHANGED",
+                            name + ": " + before + " -> " + after));
+                }
             }
         }
 
@@ -75,21 +73,14 @@ final class ToolChangeAnalyzer {
         return isBlank(tool.getContractRequiredPermission()) ? null : tool.getContractRequiredPermission();
     }
 
-    private static JsonNode schemaOf(ToolDefinition tool) {
+    /** schema 损坏时记日志并跳过参数变更分析，不把空对象当成上一次的 schema 误报"新增必填"。 */
+    private static ToolInputSchema schemaOf(ToolDefinition tool) {
         try {
-            return tool.getInputSchema() == null ? MAPPER.createObjectNode()
-                    : MAPPER.readTree(tool.getInputSchema());
-        } catch (Exception e) {
-            return MAPPER.createObjectNode();
+            return ToolInputSchema.parse(tool);
+        } catch (IllegalArgumentException e) {
+            log.warn("工具 {} 的 input_schema 无法解析，跳过参数变更分析：{}", tool.getName(), e.getMessage());
+            return null;
         }
-    }
-
-    private static Set<String> requiredOf(JsonNode schema) {
-        Set<String> required = new LinkedHashSet<>();
-        for (JsonNode item : schema.path("required")) {
-            required.add(item.asText());
-        }
-        return required;
     }
 
     private static boolean isBlank(String value) {

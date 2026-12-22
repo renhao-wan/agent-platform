@@ -151,8 +151,19 @@ public class AgentEventEmitter implements AgentEventListener {
         send(EventType.TOOL_CALL, Map.of("tool", tool, "arguments", argumentsJson));
     }
 
+    @Override
     public void toolResult(String tool, String summary) {
-        send(EventType.TOOL_RESULT, Map.of("tool", tool, "summary", summary));
+        toolResult(tool, summary, false, false);
+    }
+
+    @Override
+    public void toolResult(String tool, String summary, boolean isError, boolean denied) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("tool", tool);
+        payload.put("summary", summary);
+        payload.put("isError", isError);
+        payload.put("denied", denied);
+        send(EventType.TOOL_RESULT, payload);
     }
 
     /** 敏感操作确认请求：前端渲染确认按钮，用户点击后经 ConfirmController 恢复挂起的循环。 */

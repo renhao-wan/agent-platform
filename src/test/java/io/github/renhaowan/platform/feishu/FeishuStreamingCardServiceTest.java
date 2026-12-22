@@ -106,6 +106,32 @@ class FeishuStreamingCardServiceTest {
     }
 
     @Test
+    void answerElementUpdateFailureFallsBackToTextAfterClosingCard() throws Exception {
+        createService(new ConfirmManagerImpl(), fastProperties());
+        api.failElementId = FeishuCardTemplates.ANSWER_ELEMENT_ID;
+        FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-fallback");
+
+        session.answer("完整答案内容");
+        session.finish();
+
+        await(() -> !api.closeSequences.isEmpty() && !api.sentTexts.isEmpty(), 2000);
+        assertThat(api.sentTexts).anyMatch(t -> t.contains("完整答案内容"));
+    }
+
+    @Test
+    void confirmCardSendFailureReleasesPendingConfirmAndNotifiesUser() throws Exception {
+        ConfirmManagerImpl confirmManager = new ConfirmManagerImpl();
+        createService(confirmManager, fastProperties());
+        api.failCreate = true;
+
+        service.sendConfirmCard("tok-1", "ou_user", "oc_chat", "确认执行");
+
+        await(() -> api.sentTexts.size() == 1, 2000);
+        assertThat(api.sentTexts.get(0)).contains("确认卡片发送失败");
+        assertThat(service.handleConfirmClick("ou_user", "tok-1", true).toastType()).isEqualTo("warning");
+    }
+
+    @Test
     void eventsAreMergedIntoStreamingCardThenFinalStateSyncedAndClosed() throws Exception {
         createService(new ConfirmManagerImpl(), fastProperties());
         FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-1");

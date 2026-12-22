@@ -81,13 +81,13 @@ class SourceRegistryServiceTest {
         return new SourceRegistryService.SourceCommand(key, url, null, true,
                 SourceConnectionService.IDENTITY_DELEGATION_HEADER, null,
                 SourceConnectionService.FETCH_NONE,
-                staticCredential("X-Service-Key", "secret"), null);
+                staticCredential("X-Service-Key", "secret"), null, null, null, null, null, null);
     }
 
     private static SourceRegistryService.SourceCommand updateCommand(String key, String url,
                                                                      String baseUrl, Boolean enabled) {
         return new SourceRegistryService.SourceCommand(key, url, baseUrl, enabled,
-                null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null);
     }
 
     private List<ToolSource> captureUpdates() {
@@ -103,6 +103,16 @@ class SourceRegistryServiceTest {
         ArgumentCaptor<SourceConnection> captor = ArgumentCaptor.forClass(SourceConnection.class);
         verify(connectionService).saveConnection(captor.capture());
         return captor.getValue();
+    }
+
+    @Test
+    void nonDuplicateInsertFailurePropagatesInsteadOfBeingReportedAsConflict() {
+        when(sourceMapper.insert(any(ToolSource.class)))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"));
+
+        assertThatThrownBy(() -> service().create(createCommand("demo", "http://demo.local/openapi.json")))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class)
+                .hasMessageContaining("db down");
     }
 
     @Test
@@ -245,47 +255,47 @@ class SourceRegistryServiceTest {
 
         assertThatThrownBy(() -> service().create(new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
-                null, null, "none", staticCredential("X-Service-Key", "secret"), null)))
+                null, null, "none", staticCredential("X-Service-Key", "secret"), null, null, null, null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("身份模式");
         // 每用户令牌模式必须提供校验地址与用户名路径，且不接受来源连接凭证
         assertThatThrownBy(() -> service().create(new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
-                "per-user-token", null, "none", null, null)))
+                "per-user-token", null, "none", null, null, null, null, null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("userTokenVerifyUrl");
         assertThatThrownBy(() -> service().create(new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
                 "per-user-token", null, "none", staticCredential("X-Service-Key", "secret"), null,
-                null, null, "http://demo.local/me", "data.username")))
+                null, null, "http://demo.local/me", "data.username", null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("不配置来源连接凭证");
         assertThatThrownBy(() -> service().create(new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
                 "per-user-token", null, "reuse", null, null,
-                null, null, "http://demo.local/me", "data.username")))
+                null, null, "http://demo.local/me", "data.username", null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("none 或 dedicated");
         assertThatThrownBy(() -> service().create(new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
                 "per-user-token", null, "none", null, null,
-                null, null, "http://demo.local/me", null)))
+                null, null, "http://demo.local/me", null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("userTokenUsernameJsonPath");
         assertThatThrownBy(() -> service().create(new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
-                "delegation-header", null, "none", null, null)))
+                "delegation-header", null, "none", null, null, null, null, null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("连接凭证不能为空");
         assertThatThrownBy(() -> service().create(new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
                 "delegation-header", null, "none",
-                new SourceRegistryService.CredentialCommand("login-bearer", null, null), null)))
+                new SourceRegistryService.CredentialCommand("login-bearer", null, null), null, null, null, null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("不支持的策略类型");
         assertThatThrownBy(() -> service().create(new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
-                "delegation-header", null, "dedicated", staticCredential("X-Service-Key", "secret"), null)))
+                "delegation-header", null, "dedicated", staticCredential("X-Service-Key", "secret"), null, null, null, null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("契约拉取凭证");
         verify(sourceMapper, never()).insert(any(ToolSource.class));
@@ -299,7 +309,7 @@ class SourceRegistryServiceTest {
         service().create(new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
                 "per-user-token", null, SourceConnectionService.FETCH_NONE, null, null,
-                "X-Personal-Token", "", "http://demo.local/api/me", "data.username"));
+                "X-Personal-Token", "", "http://demo.local/api/me", "data.username", null));
 
         SourceConnection connection = captureSavedConnection();
         assertThat(connection.getIdentityMode()).isEqualTo(SourceConnectionService.IDENTITY_PER_USER_TOKEN);
@@ -319,7 +329,7 @@ class SourceRegistryServiceTest {
         service().create(new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
                 "per-user-token", null, SourceConnectionService.FETCH_NONE, null, null,
-                null, null, "http://demo.local/api/me", "data.username"));
+                null, null, "http://demo.local/api/me", "data.username", null));
 
         SourceConnection connection = captureSavedConnection();
         assertThat(connection.getUserTokenHeaderName()).isEqualTo("Authorization");
@@ -394,7 +404,7 @@ class SourceRegistryServiceTest {
                 "demo", "http://demo.local/openapi.json", null, true,
                 SourceConnectionService.IDENTITY_DELEGATION_HEADER, "X-User-Id",
                 SourceConnectionService.FETCH_NONE,
-                staticCredential("X-Service-Key", "secret"), null));
+                staticCredential("X-Service-Key", "secret"), null, null, null, null, null, null));
 
         assertThat(created.getSourceKey()).isEqualTo("demo");
         assertThat(created.getOrigin()).isEqualTo(ToolSource.ORIGIN_ADMIN);
@@ -418,7 +428,7 @@ class SourceRegistryServiceTest {
                 SourceConnectionService.IDENTITY_SHARED_SERVICE_ACCOUNT, null,
                 SourceConnectionService.FETCH_DEDICATED,
                 staticCredential("X-Service-Key", "secret"),
-                staticCredential("X-Fetch-Key", "fetch-secret")));
+                staticCredential("X-Fetch-Key", "fetch-secret"), null, null, null, null, null));
 
         SourceConnection connection = captureSavedConnection();
         assertThat(connection.getIdentityMode()).isEqualTo(SourceConnectionService.IDENTITY_SHARED_SERVICE_ACCOUNT);
@@ -519,7 +529,7 @@ class SourceRegistryServiceTest {
 
         assertThatThrownBy(() -> service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
-                null, null, SourceConnectionService.FETCH_DEDICATED, null, null)))
+                null, null, SourceConnectionService.FETCH_DEDICATED, null, null, null, null, null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("dedicated");
     }
@@ -536,7 +546,7 @@ class SourceRegistryServiceTest {
         service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
                 null, null, SourceConnectionService.FETCH_DEDICATED, null,
-                staticCredential("X-Fetch-Key", "fetch-secret")));
+                staticCredential("X-Fetch-Key", "fetch-secret"), null, null, null, null, null));
 
         verify(connectionService).saveCredential("booking", SourceConnectionService.PURPOSE_CONTRACT_FETCH,
                 "static-header", Map.of("headerName", "X-Fetch-Key"),
@@ -554,7 +564,7 @@ class SourceRegistryServiceTest {
 
         assertThatThrownBy(() -> service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
-                "per-user-token", null, null, null, null)))
+                "per-user-token", null, null, null, null, null, null, null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("userTokenVerifyUrl");
         verify(connectionService, never()).saveConnection(any());
@@ -562,7 +572,7 @@ class SourceRegistryServiceTest {
         service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
                 "per-user-token", null, SourceConnectionService.FETCH_NONE, null, null,
-                "Authorization", "Token ", "http://booking.local/me", "data.name"));
+                "Authorization", "Token ", "http://booking.local/me", "data.name", null));
 
         SourceConnection saved = captureSavedConnection();
         assertThat(saved.getIdentityMode()).isEqualTo(SourceConnectionService.IDENTITY_PER_USER_TOKEN);
@@ -624,7 +634,7 @@ class SourceRegistryServiceTest {
         service().update("iot", new SourceRegistryService.SourceCommand(
                 "iot", "http://iot.local/openapi.json", null, true,
                 "delegation-header", null, SourceConnectionService.FETCH_NONE,
-                staticCredential("X-Service-Key", "new-secret"), null));
+                staticCredential("X-Service-Key", "new-secret"), null, null, null, null, null, null));
 
         verify(connectionService).deleteCredential("iot", SourceConnectionService.PURPOSE_OAUTH_CLIENT);
     }
@@ -641,14 +651,14 @@ class SourceRegistryServiceTest {
 
         assertThatThrownBy(() -> service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
-                "delegation-header", null, SourceConnectionService.FETCH_NONE, null, null)))
+                "delegation-header", null, SourceConnectionService.FETCH_NONE, null, null, null, null, null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("重新配置连接凭证");
 
         service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
                 "delegation-header", null, SourceConnectionService.FETCH_NONE,
-                staticCredential("X-Service-Key", "new-secret"), null));
+                staticCredential("X-Service-Key", "new-secret"), null, null, null, null, null, null));
         verify(connectionService).saveCredential(eq("booking"), eq(SourceConnectionService.PURPOSE_INVOKE),
                 eq("static-header"), any(), any());
     }
@@ -718,7 +728,7 @@ class SourceRegistryServiceTest {
         return new SourceRegistryService.SourceCommand(
                 "demo", "http://demo.local/openapi.json", null, true,
                 SourceConnectionService.IDENTITY_SHARED_SERVICE_ACCOUNT, null,
-                SourceConnectionService.FETCH_NONE, invokeCredential, null);
+                SourceConnectionService.FETCH_NONE, invokeCredential, null, null, null, null, null, null);
     }
 
     @Test
@@ -823,7 +833,7 @@ class SourceRegistryServiceTest {
         service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
                 null, null, null,
-                formLoginCredential(newPublic, null), null));
+                formLoginCredential(newPublic, null), null, null, null, null, null, null));
 
         ArgumentCaptor<Map<String, String>> pubCaptor = ArgumentCaptor.forClass(Map.class);
         verify(connectionService).saveCredential(
@@ -844,7 +854,7 @@ class SourceRegistryServiceTest {
         assertThatThrownBy(() -> service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
                 null, null, null,
-                formLoginCredential(validFormLoginPublic(), null), null)))
+                formLoginCredential(validFormLoginPublic(), null), null, null, null, null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("password 不能为空");
         verify(connectionService, never()).saveCredential(
@@ -862,7 +872,7 @@ class SourceRegistryServiceTest {
         service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
                 null, null, null,
-                formLoginCredential(validFormLoginPublic(), Map.of("password", "new-pw")), null));
+                formLoginCredential(validFormLoginPublic(), Map.of("password", "new-pw")), null, null, null, null, null, null));
 
         ArgumentCaptor<Map<String, String>> pubCaptor = ArgumentCaptor.forClass(Map.class);
         ArgumentCaptor<Map<String, String>> secCaptor = ArgumentCaptor.forClass(Map.class);

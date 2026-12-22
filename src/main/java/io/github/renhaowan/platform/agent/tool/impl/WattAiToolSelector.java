@@ -4,10 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
+import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -23,8 +22,9 @@ import org.springframework.web.client.RestClient;
  * 延迟 ~2s（含跨境网络）、中文工具路由置信度持续 <0.4 —— 因此默认关闭，
  * 仅作为 ToolSelector 的一种实现保留；自托管 GGUF（205MB 量化版）可消除网络延迟。
  * <p>
- * 行为契约（责任链节点语义）：工具数 < minTools 弃权；置信度低于阈值降级为概率 top-k
- * （排序仍有价值，属接管而非弃权）；argmax 落在候选外时弃权（不能交出空集让主模型无工具可用）；
+ * 行为契约（责任链节点语义）：工具数 < minTools 弃权；置信度低于阈值弃权
+ * （交给下一环或链尾全量直通，不做候选剪枝——剪枝会把正确工具排除在外）；
+ * argmax 落在候选外时弃权（不能交出空集让主模型无工具可用）；
  * 任何异常弃权交下一环，由链尾兜底全量直通——路由层故障不影响对话主流程。
  */
 @Slf4j
@@ -40,14 +40,12 @@ public class WattAiToolSelector implements ToolSelector {
     private volatile boolean disabled;
     private final int minTools;
     private final double confidenceThreshold;
-    private final int topK;
 
     public WattAiToolSelector(String baseUrl, String bearerKey,
-                              int minTools, double confidenceThreshold, int topK,
+                              int minTools, double confidenceThreshold,
                               int connectTimeoutMs, int readTimeoutMs) {
         this.minTools = minTools;
         this.confidenceThreshold = confidenceThreshold;
-        this.topK = topK;
         boolean usable = bearerKey != null && !bearerKey.isBlank()
                 && baseUrl != null && !baseUrl.isBlank();
         this.configured = usable;
@@ -78,8 +76,8 @@ public class WattAiToolSelector implements ToolSelector {
         try {
             Decision decision = callDecisionModel(userText, allTools);
             if (decision.confidence() < confidenceThreshold) {
-                log.warn("wattai low confidence {}, degrade to top-{}", decision.confidence(), topK);
-                return Optional.of(topKByProbability(allTools, decision));
+                log.warn("wattai low confidence {}, abstain to next handler", decision.confidence());
+                return Optional.empty();
             }
             List<ToolCallback> hit = allTools.stream()
                     .filter(t -> t.getToolDefinition().name().equals(decision.argmax()))
@@ -105,7 +103,7 @@ public class WattAiToolSelector implements ToolSelector {
         }
     }
 
-    private record Decision(String argmax, double confidence, Map<String, Double> probs) {
+    private record Decision(String argmax, double confidence) {
     }
 
     private Decision callDecisionModel(String userText, List<ToolCallback> allTools) throws Exception {
@@ -137,31 +135,6 @@ public class WattAiToolSelector implements ToolSelector {
         if (argmaxNode.isMissingNode()) {
             throw new IllegalStateException("wattai response missing argmax");
         }
-        Map<String, Double> probs = new LinkedHashMap<>();
-        JsonNode optionNodes = result.path("options");
-        JsonNode probNodes = result.path("probs");
-        for (int i = 0; i < optionNodes.size(); i++) {
-            probs.put(optionNodes.get(i).asText(), probNodes.path(i).asDouble());
-        }
-        return new Decision(argmaxNode.asText(), result.path("confidence").asDouble(), probs);
-    }
-
-    /** 低置信兜底：按模型给的概率排序，取前 topK 个真实存在的工具。 */
-    private List<ToolCallback> topKByProbability(List<ToolCallback> allTools, Decision decision) {
-        List<String> ranked = decision.probs().entrySet().stream()
-                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
-                .map(Map.Entry::getKey)
-                .toList();
-        List<ToolCallback> picked = new ArrayList<>();
-        for (String name : ranked) {
-            allTools.stream()
-                    .filter(t -> t.getToolDefinition().name().equals(name))
-                    .findFirst()
-                    .ifPresent(picked::add);
-            if (picked.size() >= topK) {
-                break;
-            }
-        }
-        return picked.isEmpty() ? allTools : picked;
+        return new Decision(argmaxNode.asText(), result.path("confidence").asDouble());
     }
 }

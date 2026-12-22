@@ -17,6 +17,11 @@ public interface AgentEventListener {
 
     void toolResult(String tool, String summary);
 
+    /** 带结构化状态的工具结果：isError=失败，denied=权限不足被拒。默认委托旧方法，飞书等消费者可忽略。 */
+    default void toolResult(String tool, String summary, boolean isError, boolean denied) {
+        toolResult(tool, summary);
+    }
+
     /** 敏感操作确认请求：消费者负责展示确认入口，并把结果提交给 ConfirmManager。 */
     void confirmRequest(String token, String message);
 

@@ -198,8 +198,8 @@ class AgentSelfHealingTest {
 
         // 两次工具调用：第一次带回 500 观察，第二次带回成功结果——循环未被单点失败中断
         verify(events, times(2)).toolCall(eq("create_booking"), contains("roomId"));
-        verify(events).toolResult(eq("create_booking"), contains("500"));
-        verify(events).toolResult(eq("create_booking"), contains("\"id\":7"));
+        verify(events).toolResult(eq("create_booking"), contains("500"), eq(true), eq(false));
+        verify(events).toolResult(eq("create_booking"), contains("\"id\":7"), eq(false), eq(false));
         verify(events, never()).error(anyString());
         verify(events).answer("已改到 15:00，预订成功，编号 7");
 

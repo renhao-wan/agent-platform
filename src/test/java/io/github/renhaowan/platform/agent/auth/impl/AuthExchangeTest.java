@@ -52,8 +52,9 @@ class AuthExchangeTest {
     @BeforeEach
     void setUp() {
         org.mockito.Mockito.lenient().when(feishuProvider.provider()).thenReturn("feishu");
-        service = new AuthServiceImpl(userMapper, jwtService, rbacService, new LoginThrottle(),
-                apiClientService, userIdentityService, List.of(feishuProvider));
+        PasswordAuthenticator passwordAuthenticator = new PasswordAuthenticator(userMapper, new LoginThrottle());
+        service = new AuthServiceImpl(jwtService, rbacService, apiClientService,
+                userIdentityService, List.of(feishuProvider), passwordAuthenticator);
     }
 
     private ExchangeRequest request() {

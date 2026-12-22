@@ -8,6 +8,7 @@ import io.github.renhaowan.platform.common.ApiResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,7 +27,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiresPermission("admin:models")
 public class AiModelAdminController {
 
-    public record UpdateModelRequest(@NotBlank String baseUrl, @NotBlank String model, String apiKey) {
+    public record UpdateModelRequest(@NotBlank String baseUrl, @NotBlank String model, String apiKey,
+                                     Map<String, Object> extraBody) {
     }
 
     private final AiModelConfigService configService;
@@ -40,6 +42,6 @@ public class AiModelAdminController {
     public ApiResponse<ModelView> update(@PathVariable String capability,
             @RequestBody @Valid UpdateModelRequest request) {
         return ApiResponse.ok(configService.update(capability,
-                new UpdateCommand(request.baseUrl(), request.model(), request.apiKey())));
+                new UpdateCommand(request.baseUrl(), request.model(), request.apiKey(), request.extraBody())));
     }
 }

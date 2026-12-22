@@ -1,10 +1,11 @@
 package io.github.renhaowan.platform.agent.loop.impl;
 
 import io.github.renhaowan.platform.agent.loop.Planner;
+import io.github.renhaowan.platform.aimodel.AiModelConfigService;
+import io.github.renhaowan.platform.aimodel.AiModelConfigService.ModelConfig;
 
 import java.util.List;
 import java.util.Map;
-import io.github.renhaowan.platform.aimodel.AiModelConfigService;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -17,10 +18,8 @@ import org.springframework.stereotype.Component;
  * 关键：internalToolExecutionEnabled(false) 关闭框架内隐式工具执行，
  * 每轮只取回模型的 toolCalls 决策，执行权在 AgentRunner（插桩：SSE 事件、确认、步数上限）。
  * <p>
- * 兼容性：各家"思考开关"的字段形态不同，统一走 extraBody 透传，互不影响。
- * qwen3 非流式调用强制 enable_thinking=false；DeepSeek 的 thinking 默认开启，必须显式关闭——
- * 它带 tools 时要求把每轮 reasoning_content 回传并拼进上下文，而本循环手动构造
- * ToolResponseMessage，不保留该字段；thinking 模式下 temperature 参数也会被静默忽略。
+ * 兼容性：各家模型供应商的额外请求字段（如思考开关）不写死在平台代码里，
+ * 由管理员在模型配置的 {@code extra_body} 中维护，这里原样透传给 OpenAI 兼容请求体。
  */
 @Component
 public class OpenAiPlanner implements Planner {
@@ -75,14 +74,13 @@ public class OpenAiPlanner implements Planner {
      */
     @Override
     public ChatResponse decide(List<Message> history, List<ToolCallback> tools) {
-        String modelName = modelName();
+        ModelConfig config = configService.chat();
         OpenAiChatOptions.Builder options = OpenAiChatOptions.builder()
                 .toolCallbacks(tools)
                 .internalToolExecutionEnabled(false);
-        if (modelName != null && modelName.startsWith("qwen3")) {
-            options.extraBody(Map.of("enable_thinking", false));
-        } else if (modelName != null && modelName.startsWith("deepseek")) {
-            options.extraBody(Map.of("thinking", Map.of("type", "disabled")));
+        Map<String, Object> extraBody = config.extraBody();
+        if (extraBody != null && !extraBody.isEmpty()) {
+            options.extraBody(extraBody);
         }
         return chatClient().prompt()
                 .messages(history)

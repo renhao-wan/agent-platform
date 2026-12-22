@@ -53,13 +53,15 @@ public class OAuthTokenClient {
                             new String(res.getBody().readNBytes(MAX_RESPONSE_BYTES), StandardCharsets.UTF_8)));
             if (response.status() < 200 || response.status() >= 300) {
                 log.warn("来源 {} OAuth 换取令牌返回 HTTP {}", sourceKey, response.status());
-                throw new UserTokenVerificationException("授权换取令牌失败，请稍后重试");
+                throw new UserTokenVerificationException("授权换取令牌失败，请稍后重试",
+                        UserTokenVerificationException.Kind.UPSTREAM);
             }
             JsonNode root = objectMapper.readTree(response.body());
             String accessToken = JsonPathReader.readText(root, "access_token");
             if (accessToken == null) {
                 log.warn("来源 {} OAuth 令牌响应缺少 access_token", sourceKey);
-                throw new UserTokenVerificationException("授权响应缺少令牌，请联系管理员");
+                throw new UserTokenVerificationException("授权响应缺少令牌，请联系管理员",
+                        UserTokenVerificationException.Kind.UPSTREAM);
             }
             String refreshToken = JsonPathReader.readText(root, "refresh_token");
             return new TokenResponse(accessToken, refreshToken);
@@ -67,7 +69,8 @@ public class OAuthTokenClient {
             throw e;
         } catch (Exception e) {
             log.warn("来源 {} OAuth 换取令牌请求失败：{}", sourceKey, e.getClass().getSimpleName());
-            throw new UserTokenVerificationException("无法连接授权服务，请稍后重试");
+            throw new UserTokenVerificationException("无法连接授权服务，请稍后重试",
+                    UserTokenVerificationException.Kind.UPSTREAM);
         }
     }
 

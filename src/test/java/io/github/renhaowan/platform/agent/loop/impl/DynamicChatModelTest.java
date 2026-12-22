@@ -20,7 +20,7 @@ class DynamicChatModelTest {
     @Test
     void unconfiguredKeyFailsWithActionableMessage() {
         AiModelConfigService service = mock(AiModelConfigService.class);
-        when(service.chat()).thenReturn(new ModelConfig("chat", "https://api.deepseek.com", "", "deepseek-flash"));
+        when(service.chat()).thenReturn(new ModelConfig("chat", "https://api.deepseek.com", "", "deepseek-flash", java.util.Map.of()));
         DynamicChatModel model = new DynamicChatModel(service, new AgentProperties());
 
         assertThatThrownBy(() -> model.call(new Prompt("你好")))
@@ -32,8 +32,8 @@ class DynamicChatModelTest {
     void defaultOptionsFollowCurrentModelConfig() {
         AiModelConfigService service = mock(AiModelConfigService.class);
         when(service.chat()).thenReturn(
-                new ModelConfig("chat", "https://api.deepseek.com", "k", "deepseek-flash"),
-                new ModelConfig("chat", "https://api.deepseek.com", "k", "deepseek-chat"));
+                new ModelConfig("chat", "https://api.deepseek.com", "k", "deepseek-flash", java.util.Map.of()),
+                new ModelConfig("chat", "https://api.deepseek.com", "k", "deepseek-chat", java.util.Map.of()));
         DynamicChatModel model = new DynamicChatModel(service, new AgentProperties());
 
         assertThat(model.getDefaultOptions().getModel()).isEqualTo("deepseek-flash");
@@ -57,7 +57,7 @@ class DynamicChatModelTest {
         try {
             AiModelConfigService service = mock(AiModelConfigService.class);
             when(service.chat()).thenReturn(new ModelConfig("chat",
-                    "http://localhost:" + slow.getAddress().getPort(), "test-key", "test-model"));
+                    "http://localhost:" + slow.getAddress().getPort(), "test-key", "test-model", java.util.Map.of()));
             AgentProperties properties = new AgentProperties();
             properties.setLlmReadTimeoutMs(200);
             DynamicChatModel model = new DynamicChatModel(service, properties);

@@ -47,7 +47,8 @@ public class UserTokenVerifier {
         String usernamePath = connection.getUserTokenUsernameJsonPath();
         if (verifyUrl == null || verifyUrl.isBlank() || usernamePath == null || usernamePath.isBlank()) {
             throw new UserTokenVerificationException(
-                    "系统 " + sourceKey + " 的个人令牌绑定配置不完整，请联系管理员");
+                    "系统 " + sourceKey + " 的个人令牌绑定配置不完整，请联系管理员",
+                    UserTokenVerificationException.Kind.CONFIG_INCOMPLETE);
         }
         String headerName = connection.getUserTokenHeaderName() == null
                 || connection.getUserTokenHeaderName().isBlank()
@@ -63,24 +64,28 @@ public class UserTokenVerifier {
                             new String(res.getBody().readNBytes(MAX_RESPONSE_BYTES), StandardCharsets.UTF_8)));
             if (response.status() == 401 || response.status() == 403) {
                 log.warn("来源 {} 个人令牌校验被拒绝：HTTP {}", sourceKey, response.status());
-                throw new UserTokenVerificationException("个人令牌无效或已过期，请检查后重试");
+                throw new UserTokenVerificationException("个人令牌无效或已过期，请检查后重试",
+                        UserTokenVerificationException.Kind.TOKEN_INVALID);
             }
             if (response.status() < 200 || response.status() >= 300) {
                 log.warn("来源 {} 个人令牌校验返回 HTTP {}", sourceKey, response.status());
-                throw new UserTokenVerificationException("无法校验个人令牌，请稍后重试");
+                throw new UserTokenVerificationException("无法校验个人令牌，请稍后重试",
+                    UserTokenVerificationException.Kind.UPSTREAM);
             }
             JsonNode root = objectMapper.readTree(response.body());
             String username = JsonPathReader.readText(root, usernamePath);
             if (username == null) {
                 log.warn("来源 {} 个人令牌校验响应缺少用户名", sourceKey);
-                throw new UserTokenVerificationException("个人令牌校验失败，请联系管理员");
+                throw new UserTokenVerificationException("个人令牌校验失败，请联系管理员",
+                        UserTokenVerificationException.Kind.UPSTREAM);
             }
             return username;
         } catch (UserTokenVerificationException e) {
             throw e;
         } catch (Exception e) {
             log.warn("来源 {} 个人令牌校验请求失败：{}", sourceKey, e.getClass().getSimpleName());
-            throw new UserTokenVerificationException("无法校验个人令牌，请稍后重试");
+            throw new UserTokenVerificationException("无法校验个人令牌，请稍后重试",
+                    UserTokenVerificationException.Kind.UPSTREAM);
         }
     }
 

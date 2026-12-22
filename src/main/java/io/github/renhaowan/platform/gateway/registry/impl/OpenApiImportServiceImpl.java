@@ -15,9 +15,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 /** OpenApiImportService 接口实现。 */
+@Slf4j
 @Service
 public class OpenApiImportServiceImpl implements OpenApiImportService {
 
@@ -95,6 +97,7 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
             String ref = node.get("$ref").asText();
             JsonNode target = dereference(ref, root);
             if (target == null || visiting.contains(ref)) {
+                log.warn("契约 $ref 无法展开或存在循环引用：{}，已降级为宽松 object", ref);
                 // 指不到或绕回自身：留一个宽松的 object 骨架，模型仍能构造参数，且不会无限展开
                 ObjectNode fallback = MAPPER.createObjectNode();
                 fallback.put("type", "object");

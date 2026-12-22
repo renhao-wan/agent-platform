@@ -3,6 +3,7 @@ package io.github.renhaowan.platform.agent.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.renhaowan.platform.agent.auth.impl.PasswordAuthenticator;
 import io.jsonwebtoken.JwtException;
 import org.junit.jupiter.api.Test;
 
@@ -12,22 +13,22 @@ class JwtServiceTest {
 
     @Test
     void issueThenParseRoundTripsUid() {
-        String token = jwtService.issue(42L);
+        String token = jwtService.issue(42L, "console");
 
-        assertThat(jwtService.parseUid(token)).isEqualTo(42L);
+        assertThat(jwtService.parse(token)).isEqualTo(new JwtService.TokenClaims(42L, "console"));
     }
 
     @Test
     void parseRejectsTokenSignedWithForeignSecret() {
         String token = new JwtService("another-secret-0123456789abcdef0123456789abcdef")
-                .issue(1L);
+                .issue(1L, "console");
 
-        assertThatThrownBy(() -> jwtService.parseUid(token)).isInstanceOf(JwtException.class);
+        assertThatThrownBy(() -> jwtService.parse(token)).isInstanceOf(JwtException.class);
     }
 
     @Test
     void parseRejectsGarbageInput() {
-        assertThatThrownBy(() -> jwtService.parseUid("not-a-jwt")).isInstanceOf(JwtException.class);
+        assertThatThrownBy(() -> jwtService.parse("not-a-jwt")).isInstanceOf(JwtException.class);
     }
 
     @Test
@@ -47,9 +48,9 @@ class JwtServiceTest {
     @Test
     void tokenCarriesNoRoleClaim() {
         // 角色是服务端可变状态，token 只证明身份；旧 token 里残留的 role claim 也必须被忽略
-        String token = jwtService.issue(9L);
+        String token = jwtService.issue(9L, "console");
 
-        assertThat(jwtService.parseUid(token)).isEqualTo(9L);
+        assertThat(jwtService.parse(token).uid()).isEqualTo(9L);
         assertThat(token.split("\\.")).hasSize(3);
     }
 
@@ -62,7 +63,9 @@ class JwtServiceTest {
     }
 
     @Test
-    void defaultIssueUsesConsoleCaller() {
-        assertThat(jwtService.parse(jwtService.issue(42L)).clientId()).isEqualTo("console");
+    void blankCallerIdIsRejectedOnIssue() {
+        assertThatThrownBy(() -> jwtService.issue(42L, " "))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("cid");
     }
 }
