@@ -14,6 +14,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import io.github.renhaowan.platform.gateway.credential.SourceCredentialChangedEvent;
 import io.github.renhaowan.platform.gateway.forward.ForwardProperties;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -24,6 +28,7 @@ class FormLoginTokenAuthStrategyTest {
 
     private WireMockServer server;
     private int port;
+    private MutableClock clock;
     private DynamicTokenCache cache;
     private FormLoginTokenAuthStrategy strategy;
 
@@ -32,7 +37,8 @@ class FormLoginTokenAuthStrategyTest {
         server = new WireMockServer(options().dynamicPort());
         server.start();
         port = server.port();
-        cache = new DynamicTokenCache();
+        clock = new MutableClock(Instant.parse("2026-12-22T10:00:00Z"));
+        cache = new DynamicTokenCache(clock);
         strategy = new FormLoginTokenAuthStrategy(new ForwardProperties(), cache);
     }
 
@@ -257,6 +263,78 @@ class FormLoginTokenAuthStrategyTest {
     }
 
     @Test
+    void refreshAheadWindowUsesRefreshEndpointInsteadOfLoggingIn() {
+        Map<String, String> publicConfig = publicConfig(
+                FormLoginTokenAuthStrategy.CONFIG_TOKEN_TTL_SECONDS, "100",
+                FormLoginTokenAuthStrategy.CONFIG_REFRESH_AHEAD_SECONDS, "60",
+                FormLoginTokenAuthStrategy.CONFIG_TOKEN_JSON_PATH, "data.access_token",
+                FormLoginTokenAuthStrategy.CONFIG_REFRESH_URL, url("/refresh"),
+                FormLoginTokenAuthStrategy.CONFIG_REFRESH_TOKEN_FIELD, "refresh_token",
+                FormLoginTokenAuthStrategy.CONFIG_REFRESH_TOKEN_JSON_PATH, "data.refresh_token");
+        server.stubFor(post(urlEqualTo("/login")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"data\":{\"access_token\":\"tok-1\",\"refresh_token\":\"ref-1\"}}")));
+        server.stubFor(post(urlEqualTo("/refresh"))
+                .withRequestBody(equalToJson("{\"refresh_token\":\"ref-1\"}"))
+                .willReturn(aResponse().withStatus(200).withBody(
+                        "{\"data\":{\"access_token\":\"tok-2\",\"refresh_token\":\"ref-2\"}}")));
+        AuthContext context = context(publicConfig);
+        assertThat(strategy.apply(context).headers()).containsEntry("Authorization", "Bearer tok-1");
+
+        // TTL 100 秒、提前 60 秒刷新：40 秒后进入提前刷新窗口，应走刷新接口而不是重新登录
+        clock.advanceSeconds(41);
+        AuthResult renewed = strategy.apply(context);
+
+        assertThat(renewed.success()).isTrue();
+        assertThat(renewed.headers()).containsEntry("Authorization", "Bearer tok-2");
+        server.verify(1, postRequestedFor(urlEqualTo("/login")));
+        server.verify(1, postRequestedFor(urlEqualTo("/refresh")));
+        // 缓存中已换成刷新令牌 ref-2，再进入窗口时继续用新刷新令牌换新
+        server.stubFor(post(urlEqualTo("/refresh"))
+                .withRequestBody(equalToJson("{\"refresh_token\":\"ref-2\"}"))
+                .willReturn(aResponse().withStatus(200).withBody(
+                        "{\"data\":{\"access_token\":\"tok-3\",\"refresh_token\":\"ref-3\"}}")));
+        clock.advanceSeconds(41);
+        assertThat(strategy.apply(context).headers()).containsEntry("Authorization", "Bearer tok-3");
+        server.verify(2, postRequestedFor(urlEqualTo("/refresh")));
+        server.verify(1, postRequestedFor(urlEqualTo("/login")));
+    }
+
+    @Test
+    void refreshAheadFailureFailsClosedThenNextApplyLogsInAgain() {
+        Map<String, String> publicConfig = publicConfig(
+                FormLoginTokenAuthStrategy.CONFIG_TOKEN_TTL_SECONDS, "100",
+                FormLoginTokenAuthStrategy.CONFIG_REFRESH_AHEAD_SECONDS, "60",
+                FormLoginTokenAuthStrategy.CONFIG_REFRESH_URL, url("/refresh"),
+                FormLoginTokenAuthStrategy.CONFIG_REFRESH_TOKEN_JSON_PATH, "data.refreshToken");
+        server.stubFor(post(urlEqualTo("/login")).inScenario("relogin")
+                .whenScenarioStateIs("Started")
+                .willReturn(aResponse().withStatus(200).withBody(
+                        "{\"data\":{\"accessToken\":\"tok-1\",\"refreshToken\":\"ref-1\"}}"))
+                .willSetStateTo("second"));
+        server.stubFor(post(urlEqualTo("/login")).inScenario("relogin")
+                .whenScenarioStateIs("second")
+                .willReturn(aResponse().withStatus(200).withBody(
+                        "{\"data\":{\"accessToken\":\"tok-2\",\"refreshToken\":\"ref-2\"}}")));
+        server.stubFor(post(urlEqualTo("/refresh")).willReturn(aResponse().withStatus(401)));
+        AuthContext context = context(publicConfig);
+        assertThat(strategy.apply(context).headers()).containsEntry("Authorization", "Bearer tok-1");
+
+        clock.advanceSeconds(41);
+        AuthResult failed = strategy.apply(context);
+
+        assertThat(failed.success()).isFalse();
+        assertThat(failed.error()).contains("刷新失败");
+        server.verify(1, postRequestedFor(urlEqualTo("/refresh")));
+        // 刷新失败驱逐旧条目，下一次 apply 重新走登录
+        AuthResult relogged = strategy.apply(context);
+        assertThat(relogged.success()).isTrue();
+        assertThat(relogged.headers()).containsEntry("Authorization", "Bearer tok-2");
+        server.verify(2, postRequestedFor(urlEqualTo("/login")));
+        server.verify(1, postRequestedFor(urlEqualTo("/refresh")));
+    }
+
+    @Test
     void jsonPathReaderHandlesDottedAndIndexedPaths() throws Exception {
         var root = new ObjectMapper().readTree(
                 "{\"a\":{\"b\":\"x\"},\"list\":[{\"v\":1},{\"v\":\"two\"}],\"empty\":\"\"}");
@@ -269,5 +347,32 @@ class FormLoginTokenAuthStrategyTest {
         assertThat(FormLoginTokenAuthStrategy.readText(root, "a.missing")).isNull();
         assertThat(FormLoginTokenAuthStrategy.readText(root, "empty")).isNull();
         assertThat(FormLoginTokenAuthStrategy.readText(root, "a")).isNull();
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant instant;
+
+        private MutableClock(Instant instant) {
+            this.instant = instant;
+        }
+
+        private void advanceSeconds(long seconds) {
+            instant = instant.plusSeconds(seconds);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
     }
 }

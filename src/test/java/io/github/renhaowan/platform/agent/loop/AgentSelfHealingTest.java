@@ -44,6 +44,7 @@ import io.github.renhaowan.platform.gateway.mapping.UserMappingService;
 import io.github.renhaowan.platform.gateway.registry.ToolAccessService;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
+import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -86,6 +87,9 @@ class AgentSelfHealingTest {
     private SourceConnectionService connectionService;
 
     @Mock
+    private UserTokenService userTokenService;
+
+    @Mock
     private AgentSessionService sessionService;
 
     @Mock
@@ -124,7 +128,7 @@ class AgentSelfHealingTest {
     private AgentRunner runner() {
         var forwarder = new GenericHttpForwarder(new ForwardProperties(),
                 new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy(), new NoneAuthStrategy())),
-                connectionService);
+                connectionService, userTokenService);
         var toolAccess = new ToolAccessService(registryService, forwarder, userMappingService, connectionService);
         var toolGateway = new InProcessToolGateway(toolAccess, properties);
         return new AgentRunner(planner, new ToolSelectorChain(List.of(), Integer.MAX_VALUE),

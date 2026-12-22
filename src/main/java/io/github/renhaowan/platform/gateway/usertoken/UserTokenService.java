@@ -59,12 +59,7 @@ public interface UserTokenService {
 
     record BindCodeView(String sourceKey, String platformUsername,
                         String backendUsername, String status, LocalDateTime expiresAt,
-                        boolean oauthAvailable) {
-
-        public BindCodeView(String sourceKey, String platformUsername, String backendUsername,
-                            String status, LocalDateTime expiresAt) {
-            this(sourceKey, platformUsername, backendUsername, status, expiresAt, false);
-        }
+                        boolean oauthAvailable, String oauthError) {
     }
 
     record BindResult(String sourceKey, String backendUsername, String status, LocalDateTime boundAt) {

@@ -19,6 +19,7 @@ import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
 import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
+import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -51,7 +52,7 @@ class GenericHttpForwarderTest {
         forwarder = new GenericHttpForwarder(
                 new ForwardProperties(),
                 new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy(), new NoneAuthStrategy())),
-                connectionService);
+                connectionService, mock(UserTokenService.class));
 
         server = HttpServer.create(new InetSocketAddress(0), 0);
         port = server.getAddress().getPort();
@@ -368,7 +369,7 @@ class GenericHttpForwarderTest {
         GenericHttpForwarder customForwarder = new GenericHttpForwarder(
                 new ForwardProperties(),
                 new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy(), custom)),
-                connectionService);
+                connectionService, mock(UserTokenService.class));
         ToolDefinition tool = tool("GET", "http://localhost:" + port + "/custom-auth");
 
         var result = customForwarder.forward(tool, args("{\"room\":1}"), "emp-7");

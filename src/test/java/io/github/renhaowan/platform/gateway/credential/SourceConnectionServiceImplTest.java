@@ -120,6 +120,23 @@ class SourceConnectionServiceImplTest {
     }
 
     @Test
+    void inspectCredentialDistinguishesMissingAndOk() {
+        assertThat(service.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE).state())
+                .isEqualTo(SourceConnectionService.CredentialInspection.State.MISSING);
+        assertThat(service.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE).summary()).isNull();
+
+        service.saveCredential("booking", SourceConnectionService.PURPOSE_INVOKE, "static-header",
+                Map.of("headerName", "X-Service-Key"), Map.of("headerValue", "super-secret"));
+
+        SourceConnectionService.CredentialInspection inspection =
+                service.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE);
+        assertThat(inspection.state()).isEqualTo(SourceConnectionService.CredentialInspection.State.OK);
+        assertThat(inspection.summary().strategyType()).isEqualTo("static-header");
+        assertThat(inspection.summary().secretConfigured()).isTrue();
+        assertThat(inspection.toString()).doesNotContain("super-secret");
+    }
+
+    @Test
     void undecryptableSecretFailsClosedWithSafeMessage() {
         service.saveCredential("booking", SourceConnectionService.PURPOSE_INVOKE, "static-header",
                 Map.of("headerName", "X-Service-Key"), Map.of("headerValue", "super-secret"));
@@ -132,6 +149,8 @@ class SourceConnectionServiceImplTest {
                 .hasMessage("凭证无法解密")
                 .hasMessageNotContaining("other")
                 .hasMessageNotContaining(storedCredential.getSecretCiphertext());
+        assertThat(service.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE).state())
+                .isEqualTo(SourceConnectionService.CredentialInspection.State.CORRUPTED);
     }
 
     @Test
@@ -146,6 +165,8 @@ class SourceConnectionServiceImplTest {
         assertThatThrownBy(() -> service.credentialSummary("booking", SourceConnectionService.PURPOSE_INVOKE))
                 .isInstanceOf(CredentialUnavailableException.class)
                 .hasMessage("凭证配置损坏");
+        assertThat(service.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE).state())
+                .isEqualTo(SourceConnectionService.CredentialInspection.State.CORRUPTED);
     }
 
     @Test

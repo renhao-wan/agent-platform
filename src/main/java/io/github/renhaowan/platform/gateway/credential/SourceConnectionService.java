@@ -44,6 +44,12 @@ public interface SourceConnectionService {
     Optional<CredentialSummary> credentialSummary(String sourceKey, String purpose);
 
     /**
+     * 读取管理端/绑定页展示用的凭证状态：缺失、正常、损坏/无法解密分开返回，
+     * 不把配置损坏伪装成未配置。只读取公开配置与密文可解密性，不返回敏感值。
+     */
+    CredentialInspection inspectCredential(String sourceKey, String purpose);
+
+    /**
      * 取得解密后的凭证供调用使用；不存在返回 empty，解密/解析失败抛
      * {@link CredentialUnavailableException}（fail-closed）。
      */
@@ -51,6 +57,25 @@ public interface SourceConnectionService {
 
     record CredentialSummary(String strategyType, Map<String, String> publicConfig,
                              boolean secretConfigured) {
+    }
+
+    record CredentialInspection(State state, CredentialSummary summary) {
+
+        public enum State {
+            MISSING, OK, CORRUPTED
+        }
+
+        public static CredentialInspection missing() {
+            return new CredentialInspection(State.MISSING, null);
+        }
+
+        public static CredentialInspection ok(CredentialSummary summary) {
+            return new CredentialInspection(State.OK, summary);
+        }
+
+        public static CredentialInspection corrupted() {
+            return new CredentialInspection(State.CORRUPTED, null);
+        }
     }
 
     record ResolvedCredential(String strategyType, Map<String, String> publicConfig,

@@ -59,14 +59,15 @@
 - 凭证只放 `source_credential`；工具表不再保存鉴权列。
 - 切换策略必须重新提供敏感值；同策略编辑时敏感值留空表示保留旧密文。
 - 管理接口只返回策略类型、公开配置与“是否已配置敏感值”，不返回原文或密文。
+- 读取凭证摘要时区分「未配置」与「配置损坏/无法解密」；损坏状态会在管理端来源列表与绑定页明确提示，并允许管理员重新录入覆盖。
 
 ### `form-login-token` 动态令牌
 
 - 公开配置包含登录地址、请求格式（JSON / 表单）、账号字段名、密码字段名、用户名、令牌 JSON 位置、刷新接口、刷新令牌字段名与 JSON 位置、过期时间、提前刷新秒数、令牌前缀（默认 `Bearer `，空串表示原始令牌）。
 - 登录与刷新响应支持点路径与数组下标（如 `data.accessToken`、`data.items[0].token`）。
-- 令牌只在内存按 `sourceKey:purpose` 缓存，按来源单飞；到期前按 `refreshAheadSeconds` 主动换新。
+- 令牌只在内存按 `sourceKey:purpose` 缓存，按来源单飞；到期前按 `refreshAheadSeconds` 主动换新：配置了刷新接口且缓存中有刷新令牌时优先调用刷新接口，否则重新登录。
 - 来源凭证更新、来源禁用或删除时缓存立即失效（代数递增，在途旧结果不会回填）。
-- 登录或刷新失败 fail-closed 并丢弃旧令牌；刷新接口留空表示刷新即重新登录。
+- 登录或刷新失败 fail-closed 并丢弃旧令牌；401 刷新与提前换新共用该规则，刷新接口留空表示刷新即重新登录。
 
 ### 401 与刷新重试
 
@@ -123,7 +124,7 @@
    - 校验并原子消费 state，无效、过期或重放一律拒绝；
    - provider 返回 `error` 或缺少授权码时安全失败；
    - 用授权码向 `tokenUrl` POST 表单：`grant_type=authorization_code`、`code`、`redirect_uri`、`client_id`、`client_secret`，解析 `access_token` 与可选 `refresh_token`；
-   - 复用 `UserTokenVerifier` 校验 access token 并读取后台用户名；
+   - 复用 `UserTokenVerifier` 校验 access token 并读取后台用户名；校验失败按错误分类处理：配置不完整或上游暂不可用保留原因并提示稍后重试/联系管理员，只有令牌本身无效才提示重新发起绑定；
    - 原子消费绑定码（令牌校验失败不消耗绑定码）；
    - 加密保存 access token 与 refresh token；
    - 成功 302 回 `/bind-token?oauth=success&sourceKey=...&username=...`；失败回 `/bind-token?oauth=error&message=...`，文案不含内部地址、客户端密钥、授权码或令牌。

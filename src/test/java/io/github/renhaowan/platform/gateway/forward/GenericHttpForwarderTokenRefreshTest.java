@@ -23,6 +23,7 @@ import io.github.renhaowan.platform.gateway.forward.auth.FormLoginTokenAuthStrat
 import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
+import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -59,7 +60,7 @@ class GenericHttpForwarderTokenRefreshTest {
                         new NoneAuthStrategy(),
                         new StaticHeaderAuthStrategy(),
                         new FormLoginTokenAuthStrategy(new ForwardProperties(), cache))),
-                connectionService);
+                connectionService, mock(UserTokenService.class));
     }
 
     @AfterEach

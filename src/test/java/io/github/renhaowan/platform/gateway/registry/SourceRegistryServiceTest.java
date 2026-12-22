@@ -3,6 +3,7 @@ package io.github.renhaowan.platform.gateway.registry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
@@ -13,7 +14,6 @@ import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.agent.AgentProperties;
 import io.github.renhaowan.platform.gateway.GatewayProperties;
-import io.github.renhaowan.platform.gateway.credential.CredentialUnavailableException;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
 import io.github.renhaowan.platform.gateway.credential.SourceCredentialChangedEvent;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
@@ -45,6 +45,8 @@ class SourceRegistryServiceTest {
     void setUp() {
         agentProperties.setGatewayId("gw1");
         when(sourceMapper.selectList(any())).thenReturn(List.of());
+        when(connectionService.inspectCredential(anyString(), anyString()))
+                .thenReturn(SourceConnectionService.CredentialInspection.missing());
     }
 
     private SourceRegistryService service() {
@@ -452,8 +454,8 @@ class SourceRegistryServiceTest {
         ToolSource source = row("booking", ToolSource.ORIGIN_ADMIN);
         SourceConnection connection = SourceConnection.defaultFor("booking");
         ContractSyncService.SourceView view = ContractSyncService.SourceView.of(source, connection,
-                new SourceConnectionService.CredentialSummary("static-header",
-                        Map.of("headerName", "X-Service-Key"), true), null);
+                SourceConnectionService.CredentialInspection.ok(new SourceConnectionService.CredentialSummary(
+                        "static-header", Map.of("headerName", "X-Service-Key"), true)), null);
 
         assertThat(view.invokeCredentialConfigured()).isTrue();
         assertThat(view.invokeStrategyType()).isEqualTo("static-header");
@@ -473,10 +475,11 @@ class SourceRegistryServiceTest {
         connection.setIdentityMode(SourceConnectionService.IDENTITY_PER_USER_TOKEN);
         ContractSyncService.SourceView view = ContractSyncService.SourceView.of(source, connection,
                 null, null,
-                new SourceConnectionService.CredentialSummary("oauth2-code",
+                SourceConnectionService.CredentialInspection.ok(new SourceConnectionService.CredentialSummary(
+                        "oauth2-code",
                         Map.of("authorizeUrl", "https://iot.local/authorize",
                                 "tokenUrl", "https://iot.local/token",
-                                "clientId", "iot-client", "scope", "openid"), true));
+                                "clientId", "iot-client", "scope", "openid"), true)));
 
         assertThat(view.userTokenOAuth().configured()).isTrue();
         assertThat(view.userTokenOAuth().authorizeUrl()).isEqualTo("https://iot.local/authorize");
@@ -524,8 +527,8 @@ class SourceRegistryServiceTest {
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         when(connectionService.findConnection("booking"))
                 .thenReturn(Optional.of(SourceConnection.defaultFor("booking")));
-        when(connectionService.credentialSummary("booking", SourceConnectionService.PURPOSE_CONTRACT_FETCH))
-                .thenReturn(Optional.empty());
+        when(connectionService.inspectCredential("booking", SourceConnectionService.PURPOSE_CONTRACT_FETCH))
+                .thenReturn(SourceConnectionService.CredentialInspection.missing());
 
         assertThatThrownBy(() -> service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
@@ -540,8 +543,8 @@ class SourceRegistryServiceTest {
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         when(connectionService.findConnection("booking"))
                 .thenReturn(Optional.of(SourceConnection.defaultFor("booking")));
-        when(connectionService.credentialSummary("booking", SourceConnectionService.PURPOSE_CONTRACT_FETCH))
-                .thenReturn(Optional.empty());
+        when(connectionService.inspectCredential("booking", SourceConnectionService.PURPOSE_CONTRACT_FETCH))
+                .thenReturn(SourceConnectionService.CredentialInspection.missing());
 
         service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
@@ -593,10 +596,11 @@ class SourceRegistryServiceTest {
         stored.setUserTokenVerifyUrl("http://iot.local/me");
         stored.setUserTokenUsernameJsonPath("data.username");
         when(connectionService.findConnection("iot")).thenReturn(Optional.of(stored));
-        when(connectionService.credentialSummary("iot", SourceConnectionService.PURPOSE_OAUTH_CLIENT))
-                .thenReturn(Optional.of(new SourceConnectionService.CredentialSummary("oauth2-code",
-                        Map.of("authorizeUrl", "http://iot.local/authorize",
-                                "tokenUrl", "http://iot.local/token", "clientId", "iot-client"), true)));
+        when(connectionService.inspectCredential("iot", SourceConnectionService.PURPOSE_OAUTH_CLIENT))
+                .thenReturn(SourceConnectionService.CredentialInspection.ok(
+                        new SourceConnectionService.CredentialSummary("oauth2-code",
+                                Map.of("authorizeUrl", "http://iot.local/authorize",
+                                        "tokenUrl", "http://iot.local/token", "clientId", "iot-client"), true)));
 
         service().update("iot", new SourceRegistryService.SourceCommand(
                 "iot", "http://iot.local/openapi.json", null, true,
@@ -824,9 +828,10 @@ class SourceRegistryServiceTest {
         ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         Map<String, String> oldPublic = validFormLoginPublic();
-        when(connectionService.credentialSummary("booking", SourceConnectionService.PURPOSE_INVOKE))
-                .thenReturn(Optional.of(new SourceConnectionService.CredentialSummary(
-                        FormLoginTokenAuthStrategy.TYPE, oldPublic, true)));
+        when(connectionService.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE))
+                .thenReturn(SourceConnectionService.CredentialInspection.ok(
+                        new SourceConnectionService.CredentialSummary(
+                                FormLoginTokenAuthStrategy.TYPE, oldPublic, true)));
         Map<String, String> newPublic = validFormLoginPublic();
         newPublic.put(FormLoginTokenAuthStrategy.CONFIG_LOGIN_URL, "http://auth2.local/login");
 
@@ -847,9 +852,10 @@ class SourceRegistryServiceTest {
     void updateSwitchingStrategyRequiresNewSecretInsteadOfReusingOtherStrategySecret() {
         ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
         when(sourceMapper.selectById("booking")).thenReturn(existing);
-        when(connectionService.credentialSummary("booking", SourceConnectionService.PURPOSE_INVOKE))
-                .thenReturn(Optional.of(new SourceConnectionService.CredentialSummary(
-                        "static-header", Map.of("headerName", "X-Service-Key"), true)));
+        when(connectionService.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE))
+                .thenReturn(SourceConnectionService.CredentialInspection.ok(
+                        new SourceConnectionService.CredentialSummary(
+                                "static-header", Map.of("headerName", "X-Service-Key"), true)));
 
         assertThatThrownBy(() -> service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,
@@ -866,8 +872,8 @@ class SourceRegistryServiceTest {
     void updateCanOverwriteCredentialWhenStoredSummaryIsCorrupted() {
         ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
         when(sourceMapper.selectById("booking")).thenReturn(existing);
-        when(connectionService.credentialSummary("booking", SourceConnectionService.PURPOSE_INVOKE))
-                .thenThrow(new CredentialUnavailableException("凭证配置损坏"));
+        when(connectionService.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE))
+                .thenReturn(SourceConnectionService.CredentialInspection.corrupted());
 
         service().update("booking", new SourceRegistryService.SourceCommand(
                 "booking", "http://booking.local/openapi.json", null, true,

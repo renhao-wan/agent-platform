@@ -27,7 +27,6 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -66,12 +65,6 @@ public class GenericHttpForwarder {
     private final UserTokenService userTokenService;
 
     public GenericHttpForwarder(ForwardProperties properties, AuthStrategyRegistry authStrategyRegistry,
-                                SourceConnectionService connectionService) {
-        this(properties, authStrategyRegistry, connectionService, null);
-    }
-
-    @Autowired
-    public GenericHttpForwarder(ForwardProperties properties, AuthStrategyRegistry authStrategyRegistry,
                                 SourceConnectionService connectionService,
                                 UserTokenService userTokenService) {
         HttpClient httpClient = HttpClient.newBuilder()
@@ -83,7 +76,7 @@ public class GenericHttpForwarder {
         this.restClient = RestClient.builder().requestFactory(factory).build();
         this.authStrategyRegistry = authStrategyRegistry;
         this.connectionService = connectionService;
-        this.userTokenService = userTokenService;
+        this.userTokenService = java.util.Objects.requireNonNull(userTokenService, "userTokenService");
     }
 
     public record ForwardResult(boolean success, int status, String body, String error, boolean unknown) {
@@ -127,7 +120,7 @@ public class GenericHttpForwarder {
                         "系统 " + sourceKey + " 未配置连接凭证，请联系管理员", false);
             }
         } else {
-            if (userTokenService == null || userId == null) {
+            if (userId == null) {
                 return new ForwardResult(false, 0, null, userTokenMissing(sourceKey), false);
             }
             UserTokenService.Resolution resolution = userTokenService.resolveForInvocation(sourceKey, userId);

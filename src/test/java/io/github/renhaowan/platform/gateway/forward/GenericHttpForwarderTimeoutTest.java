@@ -18,6 +18,7 @@ import io.github.renhaowan.platform.gateway.forward.auth.AuthStrategyRegistry;
 import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
+import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -69,7 +70,7 @@ class GenericHttpForwarderTimeoutTest {
         properties.setReadTimeoutMs(readMs);
         return new GenericHttpForwarder(properties,
                 new AuthStrategyRegistry(List.of(new StaticHeaderAuthStrategy(), new NoneAuthStrategy())),
-                connectionService);
+                connectionService, mock(UserTokenService.class));
     }
 
     private ToolDefinition tool(String method, String path) {

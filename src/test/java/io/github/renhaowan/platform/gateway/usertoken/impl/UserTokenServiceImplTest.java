@@ -14,6 +14,7 @@ import io.github.renhaowan.platform.agent.auth.entity.AppUser;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
 import io.github.renhaowan.platform.common.credential.CredentialAad;
 import io.github.renhaowan.platform.common.credential.CredentialEncryption;
+import io.github.renhaowan.platform.gateway.credential.CredentialUnavailableException;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
@@ -185,6 +186,66 @@ class UserTokenServiceImplTest {
         UserTokenService.BindCodeView view = service.inspectBindCode("code-123");
 
         assertThat(view.oauthAvailable()).isTrue();
+    }
+
+    @Test
+    void inspectBindCodeReportsUnreadableOAuthCredentialInsteadOfHidingIt() {
+        UserTokenBindCode row = bindCode("code-123", LocalDateTime.now(CLOCK).plusMinutes(5));
+        when(bindCodeMapper.selectOne(any())).thenReturn(row);
+        when(connectionService.resolveCredential(SOURCE, SourceConnectionService.PURPOSE_OAUTH_CLIENT))
+                .thenThrow(new CredentialUnavailableException("凭证无法解密"));
+
+        UserTokenService.BindCodeView view = service.inspectBindCode("code-123");
+
+        assertThat(view.oauthAvailable()).isFalse();
+        assertThat(view.oauthError()).contains("凭据无法解密");
+    }
+
+    @Test
+    void startOAuthReportsInvalidAndUnreadableOAuthConfigExplicitly() {
+        UserTokenBindCode row = bindCode("code-123", LocalDateTime.now(CLOCK).plusMinutes(5));
+        when(bindCodeMapper.selectOne(any())).thenReturn(row);
+        when(connectionService.resolveCredential(SOURCE, SourceConnectionService.PURPOSE_OAUTH_CLIENT))
+                .thenReturn(Optional.of(new SourceConnectionService.ResolvedCredential(
+                        OAuthClientConfig.STRATEGY_TYPE,
+                        Map.of(OAuthClientConfig.CONFIG_AUTHORIZE_URL, "https://iot.example.com/oauth/authorize",
+                                OAuthClientConfig.CONFIG_TOKEN_URL, "https://iot.example.com/oauth/token"),
+                        Map.of(OAuthClientConfig.CONFIG_CLIENT_SECRET, "client-secret"))));
+        assertThatThrownBy(() -> service.startOAuth("code-123"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("配置不完整或无效");
+
+        when(connectionService.resolveCredential(SOURCE, SourceConnectionService.PURPOSE_OAUTH_CLIENT))
+                .thenThrow(new CredentialUnavailableException("凭证无法解密"));
+        assertThatThrownBy(() -> service.startOAuth("code-123"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("凭据无法解密");
+        verify(oauthStateMapper, never()).insert(any(UserTokenOAuthState.class));
+    }
+
+    @Test
+    void completeOAuthPreservesUpstreamVerificationFailureKindAndMessage() {
+        UserTokenBindCode bindRow = bindCode("code-123", LocalDateTime.now(CLOCK).plusMinutes(5));
+        when(oauthStateMapper.selectOne(any())).thenReturn(oauthState(bindRow.getId()));
+        when(oauthStateMapper.update(any(), any())).thenReturn(1);
+        when(connectionService.resolveCredential(SOURCE, SourceConnectionService.PURPOSE_OAUTH_CLIENT))
+                .thenReturn(Optional.of(oauthCredential()));
+        OAuthClientConfig config = OAuthClientConfig.parse(oauthCredential());
+        when(oauthTokenClient.exchange(config, "auth-code",
+                "https://platform.example.com/api/v1/user-tokens/oauth/callback", SOURCE))
+                .thenReturn(new OAuthTokenClient.TokenResponse("oauth-access", null));
+        when(verifier.verify(connection, "oauth-access"))
+                .thenThrow(new UserTokenVerificationException("业务系统暂时不可用，请稍后重试",
+                        UserTokenVerificationException.Kind.UPSTREAM));
+
+        assertThatThrownBy(() -> service.completeOAuth("state-1", "auth-code", null))
+                .isInstanceOf(UserTokenVerificationException.class)
+                .hasMessage("业务系统暂时不可用，请稍后重试")
+                .satisfies(error -> assertThat(((UserTokenVerificationException) error).kind())
+                        .isEqualTo(UserTokenVerificationException.Kind.UPSTREAM));
+
+        verify(bindCodeMapper, never()).update(any(), any());
+        verify(tokenMapper, never()).insert(any(UserToken.class));
     }
 
     @Test

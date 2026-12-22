@@ -95,8 +95,11 @@ public class FormLoginTokenAuthStrategy implements AuthStrategy {
         }
         String sourceKey = safeSourceKey(context);
         DynamicTokenCache.TokenResult result = tokenCache.getOrFetch(
-                sourceKey, context.purpose(), config.ttlSeconds(), config.refreshAheadSeconds(),
-                () -> fetchToken(context, sourceKey, config, false, null));
+                sourceKey, context.purpose(), config.ttlSeconds(), config.refreshAheadSeconds(), existing -> {
+                    boolean canRefresh = existing != null && config.refreshUrl() != null
+                            && existing.refreshToken() != null && !existing.refreshToken().isBlank();
+                    return fetchToken(context, sourceKey, config, canRefresh, canRefresh ? existing : null);
+                });
         return toAuthResult(result, config);
     }
 

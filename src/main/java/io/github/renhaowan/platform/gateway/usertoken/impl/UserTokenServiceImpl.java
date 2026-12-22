@@ -9,6 +9,7 @@ import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.common.QueryKeywords;
 import io.github.renhaowan.platform.common.credential.CredentialAad;
 import io.github.renhaowan.platform.common.credential.CredentialEncryption;
+import io.github.renhaowan.platform.gateway.credential.CredentialUnavailableException;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
@@ -37,6 +38,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -162,12 +164,13 @@ public class UserTokenServiceImpl implements UserTokenService {
         UserTokenBindCode row = requireUsableCode(code);
         AppUser user = appUserMapper.selectById(row.getUserId());
         UserToken existing = findToken(row.getSourceKey(), row.getUserId());
+        OAuthResolution oauth = inspectOAuthForBind(row.getSourceKey());
         return new BindCodeView(row.getSourceKey(),
                 user == null ? null : user.getUsername(),
                 existing == null ? null : existing.getBackendUsername(),
                 existing == null ? null : existing.getStatus(),
                 row.getExpiresAt(),
-                isOAuthAvailable(row.getSourceKey()));
+                oauth.config() != null, oauth.error());
     }
 
     @Override
@@ -211,9 +214,10 @@ public class UserTokenServiceImpl implements UserTokenService {
         if (!SourceConnectionService.IDENTITY_PER_USER_TOKEN.equals(connection.getIdentityMode())) {
             throw new IllegalArgumentException("该系统未启用个人令牌模式，请联系管理员");
         }
-        OAuthClientConfig config = resolveOAuthConfig(bindRow.getSourceKey());
-        if (config == null) {
-            throw new IllegalArgumentException("该系统未配置 OAuth 授权登录，请直接粘贴个人令牌");
+        OAuthResolution oauth = inspectOAuthConfig(bindRow.getSourceKey());
+        if (oauth.config() == null) {
+            throw new IllegalArgumentException(oauth.error() != null ? oauth.error()
+                    : "该系统未配置 OAuth 授权登录，请直接粘贴个人令牌");
         }
         String state = randomCode();
         LocalDateTime now = now();
@@ -232,7 +236,7 @@ public class UserTokenServiceImpl implements UserTokenService {
         stateRow.setCreatedAt(now);
         stateRow.setExpiresAt(expiresAt);
         oauthStateMapper.insert(stateRow);
-        return buildAuthorizeUrl(config, state);
+        return buildAuthorizeUrl(oauth.config(), state);
     }
 
     @Override
@@ -267,18 +271,20 @@ public class UserTokenServiceImpl implements UserTokenService {
         if (!SourceConnectionService.IDENTITY_PER_USER_TOKEN.equals(connection.getIdentityMode())) {
             throw new IllegalArgumentException("该系统未启用个人令牌模式，请联系管理员");
         }
-        OAuthClientConfig config = resolveOAuthConfig(row.getSourceKey());
-        if (config == null) {
-            throw new IllegalArgumentException("OAuth 授权配置不可用，请联系管理员");
+        OAuthResolution oauth = inspectOAuthConfig(row.getSourceKey());
+        if (oauth.config() == null) {
+            throw new IllegalArgumentException(oauth.error() != null ? oauth.error()
+                    : "OAuth 授权配置不可用，请联系管理员");
         }
-        OAuthTokenClient.TokenResponse tokens = oauthTokenClient.exchange(config, code.trim(),
+        OAuthTokenClient.TokenResponse tokens = oauthTokenClient.exchange(oauth.config(), code.trim(),
                 oauthRedirectUri(), row.getSourceKey());
         String backendUsername;
         try {
             backendUsername = verifier.verify(connection, tokens.accessToken());
         } catch (UserTokenVerificationException e) {
-            log.warn("来源 {} 的 OAuth 授权令牌校验失败：{}", row.getSourceKey(), e.getMessage());
-            if (e.kind() == UserTokenVerificationException.Kind.CONFIG_INCOMPLETE) {
+            log.warn("来源 {} 的 OAuth 授权令牌校验失败：{} ({})",
+                    row.getSourceKey(), e.getMessage(), e.kind());
+            if (e.kind() != UserTokenVerificationException.Kind.TOKEN_INVALID) {
                 throw e;
             }
             throw new UserTokenVerificationException("授权令牌校验失败，请重新发起绑定",
@@ -332,27 +338,46 @@ public class UserTokenServiceImpl implements UserTokenService {
         return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8);
     }
 
-    private boolean isOAuthAvailable(String sourceKey) {
+    private OAuthResolution inspectOAuthForBind(String sourceKey) {
+        SourceConnection connection = connectionService.findConnection(sourceKey).orElse(null);
+        if (connection == null
+                || !SourceConnectionService.IDENTITY_PER_USER_TOKEN.equals(connection.getIdentityMode())
+                || !hasVerifyConfig(connection)) {
+            return OAuthResolution.none();
+        }
+        return inspectOAuthConfig(sourceKey);
+    }
+
+    private OAuthResolution inspectOAuthConfig(String sourceKey) {
         try {
-            SourceConnection connection = connectionService.findConnection(sourceKey).orElse(null);
-            return connection != null
-                    && SourceConnectionService.IDENTITY_PER_USER_TOKEN.equals(connection.getIdentityMode())
-                    && hasVerifyConfig(connection)
-                    && resolveOAuthConfig(sourceKey) != null;
-        } catch (RuntimeException e) {
-            log.warn("来源 {} 的 OAuth 配置不可用：{}", sourceKey, e.getClass().getSimpleName());
-            return false;
+            Optional<SourceConnectionService.ResolvedCredential> resolved = connectionService
+                    .resolveCredential(sourceKey, SourceConnectionService.PURPOSE_OAUTH_CLIENT);
+            if (resolved.isEmpty()) {
+                return OAuthResolution.none();
+            }
+            OAuthClientConfig config = OAuthClientConfig.parse(resolved.get());
+            if (config == null) {
+                log.warn("来源 {} 的 OAuth 客户端配置不完整或无效", sourceKey);
+                return OAuthResolution.error("OAuth 客户端配置不完整或无效，请联系管理员");
+            }
+            return OAuthResolution.of(config);
+        } catch (CredentialUnavailableException e) {
+            log.warn("来源 {} 的 OAuth 客户端凭据无法解密：{}", sourceKey, e.getClass().getSimpleName());
+            return OAuthResolution.error("OAuth 客户端凭据无法解密，请联系管理员");
         }
     }
 
-    private OAuthClientConfig resolveOAuthConfig(String sourceKey) {
-        try {
-            return connectionService.resolveCredential(sourceKey, SourceConnectionService.PURPOSE_OAUTH_CLIENT)
-                    .map(OAuthClientConfig::parse)
-                    .orElse(null);
-        } catch (RuntimeException e) {
-            log.warn("来源 {} 的 OAuth 客户端配置无法解密：{}", sourceKey, e.getClass().getSimpleName());
-            return null;
+    private record OAuthResolution(OAuthClientConfig config, String error) {
+        static OAuthResolution none() {
+            return new OAuthResolution(null, null);
+        }
+
+        static OAuthResolution of(OAuthClientConfig config) {
+            return new OAuthResolution(config, null);
+        }
+
+        static OAuthResolution error(String error) {
+            return new OAuthResolution(null, error);
         }
     }
 

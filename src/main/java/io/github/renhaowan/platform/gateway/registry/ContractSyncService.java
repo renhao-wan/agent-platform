@@ -3,6 +3,8 @@ package io.github.renhaowan.platform.gateway.registry;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService.CredentialInspection;
+import io.github.renhaowan.platform.gateway.credential.SourceConnectionService.CredentialSummary;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
 import java.time.LocalDateTime;
@@ -50,7 +52,9 @@ public interface ContractSyncService {
                       boolean contractFetchCredentialConfigured,
                       String userTokenHeaderName, String userTokenPrefix,
                       String userTokenVerifyUrl, String userTokenUsernameJsonPath,
-                      UserTokenOAuthView userTokenOAuth) {
+                      UserTokenOAuthView userTokenOAuth,
+                      String invokeCredentialError, String contractFetchCredentialError,
+                      String oauthClientError) {
 
         /** OAuth 客户端公开配置与是否已配置客户端密钥（不返回密钥原文）。 */
         record UserTokenOAuthView(boolean configured, String authorizeUrl, String tokenUrl,
@@ -61,21 +65,23 @@ public interface ContractSyncService {
                 new com.fasterxml.jackson.databind.ObjectMapper();
 
         public static SourceView of(ToolSource source, SourceConnection connection,
-                                    SourceConnectionService.CredentialSummary invoke,
-                                    SourceConnectionService.CredentialSummary fetch) {
+                                    CredentialInspection invoke,
+                                    CredentialInspection fetch) {
             return of(source, connection, invoke, fetch, null);
         }
 
         public static SourceView of(ToolSource source, SourceConnection connection,
-                                    SourceConnectionService.CredentialSummary invoke,
-                                    SourceConnectionService.CredentialSummary fetch,
-                                    SourceConnectionService.CredentialSummary oauth) {
+                                    CredentialInspection invoke,
+                                    CredentialInspection fetch,
+                                    CredentialInspection oauth) {
             String identityMode = connection == null || connection.getIdentityMode() == null
                     ? SourceConnectionService.IDENTITY_DELEGATION_HEADER : connection.getIdentityMode();
             String headerName = connection == null || connection.getOnBehalfHeaderName() == null
                     ? SourceConnectionService.DEFAULT_ON_BEHALF_HEADER : connection.getOnBehalfHeaderName();
             String fetchMode = connection == null || connection.getContractFetchMode() == null
                     ? SourceConnectionService.FETCH_NONE : connection.getContractFetchMode();
+            CredentialSummary invokeSummary = summaryOf(invoke);
+            CredentialSummary fetchSummary = summaryOf(fetch);
             return new SourceView(source.getSourceKey(), source.getGatewayId(), source.getContractUrl(),
                     source.getBaseUrl(), source.getOrigin(),
                     source.getEnabled() == null || source.getEnabled() == 1,
@@ -86,12 +92,12 @@ public interface ContractSyncService {
                     parseList(source.getLastBreakingChanges(), ToolRegistryService.BreakingChange.class),
                     source.getLastAttemptAt(), source.getLastSuccessAt(), source.getLastError(),
                     identityMode, headerName, fetchMode,
-                    invoke == null ? null : invoke.strategyType(),
-                    invoke == null ? Map.of() : invoke.publicConfig(),
-                    invoke != null && invoke.secretConfigured(),
-                    fetch == null ? null : fetch.strategyType(),
-                    fetch == null ? Map.of() : fetch.publicConfig(),
-                    fetch != null && fetch.secretConfigured(),
+                    invokeSummary == null ? null : invokeSummary.strategyType(),
+                    invokeSummary == null ? Map.of() : invokeSummary.publicConfig(),
+                    invokeSummary != null && invokeSummary.secretConfigured(),
+                    fetchSummary == null ? null : fetchSummary.strategyType(),
+                    fetchSummary == null ? Map.of() : fetchSummary.publicConfig(),
+                    fetchSummary != null && fetchSummary.secretConfigured(),
                     connection == null || connection.getUserTokenHeaderName() == null
                             ? SourceConnectionService.DEFAULT_USER_TOKEN_HEADER
                             : connection.getUserTokenHeaderName(),
@@ -100,10 +106,21 @@ public interface ContractSyncService {
                             : connection.getUserTokenPrefix(),
                     connection == null ? null : connection.getUserTokenVerifyUrl(),
                     connection == null ? null : connection.getUserTokenUsernameJsonPath(),
-                    oauthView(oauth));
+                    oauthView(summaryOf(oauth)),
+                    errorOf(invoke), errorOf(fetch), errorOf(oauth));
         }
 
-        private static UserTokenOAuthView oauthView(SourceConnectionService.CredentialSummary oauth) {
+        private static CredentialSummary summaryOf(CredentialInspection inspection) {
+            return inspection != null && inspection.state() == CredentialInspection.State.OK
+                    ? inspection.summary() : null;
+        }
+
+        private static String errorOf(CredentialInspection inspection) {
+            return inspection != null && inspection.state() == CredentialInspection.State.CORRUPTED
+                    ? "凭证配置损坏或无法解密，请重新录入" : null;
+        }
+
+        private static UserTokenOAuthView oauthView(CredentialSummary oauth) {
             if (oauth == null) {
                 return new UserTokenOAuthView(false, null, null, null, null, false);
             }

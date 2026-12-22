@@ -129,22 +129,50 @@ public class SourceConnectionServiceImpl implements SourceConnectionService {
             return Optional.empty();
         }
         Map<String, String> publicConfig = readPublicConfig(row.getPublicConfig());
-        Map<String, String> secretConfig = new LinkedHashMap<>();
-        if (row.getSecretCiphertext() != null && !row.getSecretCiphertext().isBlank()) {
-            try {
-                String json = encryption.decrypt(row.getSecretCiphertext(), aad(sourceKey, purpose));
-                Map<String, String> parsed = objectMapper.readValue(json, MAP_TYPE);
-                if (parsed != null) {
-                    secretConfig.putAll(parsed);
-                }
-            } catch (Exception e) {
-                // 不把密文、密钥或原始异常带进上层/日志
-                log.warn("来源 {} 的 {} 凭证无法解密或解析：{}", sourceKey, purpose,
-                        e.getClass().getSimpleName());
-                throw new CredentialUnavailableException("凭证无法解密");
-            }
-        }
+        Map<String, String> secretConfig = decryptSecret(row, sourceKey, purpose);
         return Optional.of(new ResolvedCredential(row.getStrategyType(), publicConfig, secretConfig));
+    }
+
+    @Override
+    public CredentialInspection inspectCredential(String sourceKey, String purpose) {
+        SourceCredential row = findRow(sourceKey, purpose);
+        if (row == null) {
+            return CredentialInspection.missing();
+        }
+        try {
+            Map<String, String> publicConfig = readPublicConfig(row.getPublicConfig());
+            if (row.getSecretCiphertext() != null && !row.getSecretCiphertext().isBlank()) {
+                decryptSecret(row, sourceKey, purpose);
+            }
+            boolean secretConfigured = row.getSecretCiphertext() != null
+                    && !row.getSecretCiphertext().isBlank();
+            return CredentialInspection.ok(new CredentialSummary(
+                    row.getStrategyType(), publicConfig, secretConfigured));
+        } catch (CredentialUnavailableException e) {
+            log.warn("来源 {} 的 {} 凭证配置不可读：{}", sourceKey, purpose, e.getMessage());
+            return CredentialInspection.corrupted();
+        }
+    }
+
+    /** 解密失败或密文内容无法解析时抛 CredentialUnavailableException，不泄露密文与原文。 */
+    private Map<String, String> decryptSecret(SourceCredential row, String sourceKey, String purpose) {
+        Map<String, String> secretConfig = new LinkedHashMap<>();
+        if (row.getSecretCiphertext() == null || row.getSecretCiphertext().isBlank()) {
+            return secretConfig;
+        }
+        try {
+            String json = encryption.decrypt(row.getSecretCiphertext(), aad(sourceKey, purpose));
+            Map<String, String> parsed = objectMapper.readValue(json, MAP_TYPE);
+            if (parsed != null) {
+                secretConfig.putAll(parsed);
+            }
+        } catch (Exception e) {
+            // 不把密文、密钥或原始异常带进上层/日志
+            log.warn("来源 {} 的 {} 凭证无法解密或解析：{}", sourceKey, purpose,
+                    e.getClass().getSimpleName());
+            throw new CredentialUnavailableException("凭证无法解密");
+        }
+        return secretConfig;
     }
 
     private SourceCredential findRow(String sourceKey, String purpose) {

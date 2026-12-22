@@ -48,6 +48,16 @@ public class DynamicTokenCache {
     /** 缓存未过期且尚未进入提前刷新窗口时返回令牌，否则单飞获取新令牌。 */
     public TokenResult getOrFetch(String sourceKey, String purpose, long ttlSeconds, long refreshAheadSeconds,
                                   Supplier<TokenResult> loader) {
+        return getOrFetch(sourceKey, purpose, ttlSeconds, refreshAheadSeconds, existing -> loader.get());
+    }
+
+    /**
+     * 缓存未过期且尚未进入提前刷新窗口时返回令牌，否则单飞获取新令牌。
+     * loader 会收到当前已过期或进入提前刷新窗口的旧条目（首次获取时为 null），
+     * 供有刷新接口的策略在提前换新时使用刷新令牌，而不是无条件重新登录。
+     */
+    public TokenResult getOrFetch(String sourceKey, String purpose, long ttlSeconds, long refreshAheadSeconds,
+                                  Function<CachedToken, TokenResult> loader) {
         String key = key(sourceKey, purpose);
         long generation = currentGeneration(sourceKey);
         CachedToken cached = validEntry(key, generation);
@@ -60,9 +70,12 @@ public class DynamicTokenCache {
             if (again != null) {
                 return TokenResult.ok(again.accessToken(), again.refreshToken());
             }
-            TokenResult result = loader.get();
+            CachedToken existing = rawEntry(key, current);
+            TokenResult result = loader.apply(existing);
             if (result != null && result.success()) {
                 store(key, sourceKey, result, ttlSeconds, refreshAheadSeconds, current);
+            } else if (existing != null) {
+                evictIfCurrent(key, current);
             }
             return result == null ? TokenResult.failure("令牌获取失败") : result;
         });
@@ -91,10 +104,14 @@ public class DynamicTokenCache {
                 store(key, sourceKey, result, ttlSeconds, refreshAheadSeconds, current);
             } else if (result != null) {
                 // 刷新失败时丢弃已失效的旧令牌，下一次请求重新走完整登录
-                entries.computeIfPresent(key, (k, entry) -> entry.generation() == current ? null : entry);
+                evictIfCurrent(key, current);
             }
             return result == null ? TokenResult.failure("令牌刷新失败") : result;
         });
+    }
+
+    private void evictIfCurrent(String key, long generation) {
+        entries.computeIfPresent(key, (k, entry) -> entry.generation() == generation ? null : entry);
     }
 
     /** 来源凭证变更、删除、来源禁用/下线时调用：旧令牌立即失效，在途旧代数结果不再写入缓存。 */

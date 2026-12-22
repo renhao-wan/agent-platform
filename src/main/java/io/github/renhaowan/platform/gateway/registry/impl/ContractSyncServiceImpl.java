@@ -133,31 +133,10 @@ public class ContractSyncServiceImpl implements ContractSyncService {
                 return failed(spec, ToolSource.STATUS_FAILED, e);
             }
 
+            ToolRegistryService.SnapshotResult applied;
             try {
-                ToolRegistryService.SnapshotResult applied = registryService.applySnapshot(
+                applied = registryService.applySnapshot(
                         agentProperties.getGatewayId(), spec.sourceKey(), tools);
-                String contractHash = ContractHashes.ofAll(tools);
-                recordSuccess(spec, contractHash, tools.size(), applied);
-                if (applied.added() + applied.updated() + applied.stale() > 0) {
-                    publishChanged(spec);
-                }
-                if (!applied.breakingChanges().isEmpty()) {
-                    applied.breakingChanges().forEach(change -> Counter.builder("platform.contract.breaking")
-                            .description("契约破坏性变更（只告警，不阻断对账）")
-                            .tag("source", spec.sourceKey())
-                            .tag("type", change.type())
-                            .register(meterRegistry)
-                            .increment());
-                    log.warn("契约 {} 存在 {} 项破坏性变更：{}", spec.sourceKey(),
-                            applied.breakingChanges().size(), applied.breakingChanges());
-                }
-                log.info("契约 {} 对账完成：新增 {}、更新 {}、下线 {}、未变 {}",
-                        spec.sourceKey(), applied.added(), applied.updated(), applied.stale(), applied.unchanged());
-                result[0] = ToolSource.STATUS_OK;
-                return new SyncReport(spec.sourceKey(), ToolSource.STATUS_OK, contractHash,
-                        applied.added(), applied.updated(), applied.unchanged(), applied.stale(),
-                        applied.breakingChanges().size(), applied.staleNames(), applied.breakingChanges(),
-                        null, LocalDateTime.now());
             } catch (IllegalStateException e) {
                 // 同名工具仍被别的来源声明、或同一契约里工具名重复：整份放弃，保留上一版
                 result[0] = ToolSource.STATUS_CONFLICT;
@@ -165,6 +144,44 @@ public class ContractSyncServiceImpl implements ContractSyncService {
             } catch (Exception e) {
                 return failed(spec, ToolSource.STATUS_FAILED, e);
             }
+
+            String contractHash;
+            try {
+                contractHash = ContractHashes.ofAll(tools);
+            } catch (Exception e) {
+                return failed(spec, ToolSource.STATUS_FAILED, e);
+            }
+            try {
+                recordSuccess(spec, contractHash, tools.size(), applied);
+            } catch (RuntimeException e) {
+                // 工具快照已经落库，但对账状态写不进去时不能对调用方谎报 OK
+                log.error("契约 {} 的工具已对账，但写入来源状态失败", spec.sourceKey(), e);
+                return new SyncReport(spec.sourceKey(), ToolSource.STATUS_FAILED, contractHash,
+                        applied.added(), applied.updated(), applied.unchanged(), applied.stale(),
+                        applied.breakingChanges().size(), applied.staleNames(), applied.breakingChanges(),
+                        truncate("对账状态写入失败：" + e.getMessage()), LocalDateTime.now());
+            }
+
+            if (applied.added() + applied.updated() + applied.stale() > 0) {
+                publishChanged(spec);
+            }
+            if (!applied.breakingChanges().isEmpty()) {
+                applied.breakingChanges().forEach(change -> Counter.builder("platform.contract.breaking")
+                        .description("契约破坏性变更（只告警，不阻断对账）")
+                        .tag("source", spec.sourceKey())
+                        .tag("type", change.type())
+                        .register(meterRegistry)
+                        .increment());
+                log.warn("契约 {} 存在 {} 项破坏性变更：{}", spec.sourceKey(),
+                        applied.breakingChanges().size(), applied.breakingChanges());
+            }
+            log.info("契约 {} 对账完成：新增 {}、更新 {}、下线 {}、未变 {}",
+                    spec.sourceKey(), applied.added(), applied.updated(), applied.stale(), applied.unchanged());
+            result[0] = ToolSource.STATUS_OK;
+            return new SyncReport(spec.sourceKey(), ToolSource.STATUS_OK, contractHash,
+                    applied.added(), applied.updated(), applied.unchanged(), applied.stale(),
+                    applied.breakingChanges().size(), applied.staleNames(), applied.breakingChanges(),
+                    null, LocalDateTime.now());
         } finally {
             // syncAll 会以可重入方式嵌套调用本方法；这里只释放本次 tryLock 的配额
             syncLock.unlock();
@@ -217,18 +234,11 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     private SourceView viewOf(ToolSource source) {
         return SourceView.of(source,
                 connectionService.findConnection(source.getSourceKey()).orElse(null),
-                safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_INVOKE),
-                safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_CONTRACT_FETCH),
-                safeSummary(source.getSourceKey(), SourceConnectionService.PURPOSE_OAUTH_CLIENT));
-    }
-
-    private SourceConnectionService.CredentialSummary safeSummary(String sourceKey, String purpose) {
-        try {
-            return connectionService.credentialSummary(sourceKey, purpose).orElse(null);
-        } catch (RuntimeException e) {
-            log.warn("读取来源 {} 的 {} 凭证摘要失败：{}", sourceKey, purpose, e.getClass().getSimpleName());
-            return null;
-        }
+                connectionService.inspectCredential(source.getSourceKey(), SourceConnectionService.PURPOSE_INVOKE),
+                connectionService.inspectCredential(source.getSourceKey(),
+                        SourceConnectionService.PURPOSE_CONTRACT_FETCH),
+                connectionService.inspectCredential(source.getSourceKey(),
+                        SourceConnectionService.PURPOSE_OAUTH_CLIENT));
     }
 
     /**
@@ -270,9 +280,16 @@ public class ContractSyncServiceImpl implements ContractSyncService {
 
     private SyncReport failed(SourceSpec spec, String status, Exception error) {
         log.warn("契约 {} 对账失败（{}）：{}", spec.sourceKey(), status, error.toString());
-        recordFailure(spec, status, error);
+        String errorText = error.toString();
+        try {
+            recordFailure(spec, status, error);
+        } catch (RuntimeException persistError) {
+            // 状态表不可写时仍返回失败报告，不让定时/启动对账因观测写入异常而中断
+            log.error("契约 {} 写入来源状态失败", spec.sourceKey(), persistError);
+            errorText = truncate(errorText + "（状态写入失败：" + persistError.getMessage() + "）");
+        }
         return new SyncReport(spec.sourceKey(), status, null, 0, 0, 0, 0, 0,
-                List.of(), List.of(), error.toString(), LocalDateTime.now());
+                List.of(), List.of(), errorText, LocalDateTime.now());
     }
 
     private SyncReport busyReport(String sourceKey) {
@@ -338,15 +355,10 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     }
 
     private ToolSource loadOrNew(SourceSpec spec) {
-        try {
-            ToolSource existing = sourceMapper.selectOne(new QueryWrapper<ToolSource>()
-                    .eq("source_key", spec.sourceKey()));
-            if (existing != null) {
-                return existing;
-            }
-        } catch (Exception e) {
-            // 数据库不可用时也要让启动流程继续：对账状态是观测信息，不是主流程前置条件
-            log.warn("读取来源 {} 状态失败：{}", spec.sourceKey(), e.toString());
+        ToolSource existing = sourceMapper.selectOne(new QueryWrapper<ToolSource>()
+                .eq("source_key", spec.sourceKey()));
+        if (existing != null) {
+            return existing;
         }
         ToolSource created = new ToolSource();
         created.setSourceKey(spec.sourceKey());
@@ -365,18 +377,14 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     }
 
     private void persist(ToolSource source, SourceSpec spec) {
-        try {
-            if (source.getContractUrl() == null) {
-                source.setContractUrl(spec.contractUrl());
-            }
-            boolean exists = sourceMapper.selectById(source.getSourceKey()) != null;
-            if (exists) {
-                sourceMapper.updateById(source);
-            } else {
-                sourceMapper.insert(source);
-            }
-        } catch (Exception e) {
-            log.warn("写入来源 {} 的对账状态失败：{}", spec.sourceKey(), e.toString());
+        if (source.getContractUrl() == null) {
+            source.setContractUrl(spec.contractUrl());
+        }
+        boolean exists = sourceMapper.selectById(source.getSourceKey()) != null;
+        if (exists) {
+            sourceMapper.updateById(source);
+        } else {
+            sourceMapper.insert(source);
         }
     }
 

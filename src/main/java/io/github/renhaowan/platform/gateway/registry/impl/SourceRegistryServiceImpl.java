@@ -381,13 +381,8 @@ public class SourceRegistryServiceImpl implements SourceRegistryService {
     }
 
     private SourceConnectionService.CredentialSummary summaryOrNull(String sourceKey, String purpose) {
-        try {
-            return connectionService.credentialSummary(sourceKey, purpose).orElse(null);
-        } catch (RuntimeException e) {
-            // 凭证配置损坏时仍允许管理员通过更新重新录入覆盖
-            log.warn("读取来源 {} 的 {} 凭证摘要失败：{}", sourceKey, purpose, e.getClass().getSimpleName());
-            return null;
-        }
+        // 缺失与损坏都返回 null：编辑时允许管理员重新录入覆盖损坏配置；损坏告警由 inspectCredential 记录
+        return connectionService.inspectCredential(sourceKey, purpose).summary();
     }
 
     private void retireRow(ToolSource source) {

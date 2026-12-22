@@ -41,7 +41,8 @@ class UserTokenBindControllerTest {
     @Test
     void inspectReturnsDisplayInfoWithoutToken() throws Exception {
         when(service.inspectBindCode("code-1")).thenReturn(new UserTokenService.BindCodeView(
-                "iot", "staff01", "zhang", "ACTIVE", LocalDateTime.of(2026, 12, 20, 10, 10)));
+                "iot", "staff01", "zhang", "ACTIVE", LocalDateTime.of(2026, 12, 20, 10, 10),
+                false, null));
 
         mvc.perform(get("/api/v1/user-tokens/bind/code-1"))
                 .andExpect(status().isOk())

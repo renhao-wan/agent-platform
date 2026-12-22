@@ -253,10 +253,11 @@ class ToolSourceAdminControllerTest {
         connection.setIdentityMode(SourceConnectionService.IDENTITY_PER_USER_TOKEN);
         ContractSyncService.SourceView oauthView = ContractSyncService.SourceView.of(iot, connection,
                 null, null,
-                new SourceConnectionService.CredentialSummary("oauth2-code",
+                SourceConnectionService.CredentialInspection.ok(new SourceConnectionService.CredentialSummary(
+                        "oauth2-code",
                         Map.of("authorizeUrl", "https://iot.local/authorize",
                                 "tokenUrl", "https://iot.local/token",
-                                "clientId", "iot-client"), true));
+                                "clientId", "iot-client"), true)));
         PageQuery page = PageQuery.of(1, 10);
         when(sync.pageSources(page, null, null, null))
                 .thenReturn(PageResult.of(List.of(view("booking"), oauthView), 2, page));
@@ -302,8 +303,8 @@ class ToolSourceAdminControllerTest {
 
     private static ContractSyncService.SourceView view(String key) {
         return ContractSyncService.SourceView.of(source(key), SourceConnection.defaultFor(key),
-                new SourceConnectionService.CredentialSummary("static-header",
-                        Map.of("headerName", "X-Service-Key"), true),
+                SourceConnectionService.CredentialInspection.ok(new SourceConnectionService.CredentialSummary(
+                        "static-header", Map.of("headerName", "X-Service-Key"), true)),
                 null);
     }
 }

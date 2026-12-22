@@ -130,6 +130,39 @@ class ContractSyncServiceTest {
     }
 
     @Test
+    void successWithStatusWriteFailureReportsFailedInsteadOfOk() {
+        firstSyncWritesNewSource();
+        when(registryService.applySnapshot(any(), any(), any())).thenReturn(
+                new ToolRegistryService.SnapshotResult(1, 0, 0, 0, List.of(), List.of()));
+        when(sourceMapper.insert(any(ToolSource.class)))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"));
+
+        ContractSyncService.SyncReport report = service().sync(
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
+
+        assertThat(report.status()).isEqualTo(ToolSource.STATUS_FAILED);
+        assertThat(report.error()).contains("对账状态写入失败").contains("db down");
+        assertThat(report.added()).isEqualTo(1);
+        assertThat(report.contractHash()).isNotBlank();
+        verify(events, never()).publishEvent(any(ToolCatalogChangedEvent.class));
+    }
+
+    @Test
+    void failureWithStatusWriteFailureStillReturnsFailedReportWithoutThrowing() {
+        when(sourceMapper.selectOne(any()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"));
+        fetcher = url -> {
+            throw new IllegalStateException("connection refused");
+        };
+
+        ContractSyncService.SyncReport report = service().sync(
+                new ContractSyncService.SourceSpec("booking", "http://source.local/openapi.json", null));
+
+        assertThat(report.status()).isEqualTo(ToolSource.STATUS_FAILED);
+        assertThat(report.error()).contains("connection refused").contains("状态写入失败").contains("db down");
+    }
+
+    @Test
     void explicitBaseUrlOverridesContractOrigin() {
         firstSyncWritesNewSource();
 
