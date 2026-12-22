@@ -26,10 +26,10 @@
 
 ## 2. 平台如何接入
 
-1. 业务系统暴露 OpenAPI JSON（Spring Boot 加 springdoc 默认路径 `/v3/api-docs`）。
-2. 平台登记一个来源：契约地址、调用基地址、用户身份模式、连接凭证与契约拉取认证方式（`none` / `reuse` / `dedicated`，见 §3.9）。
+1. 准备 OpenAPI JSON 契约：能改源码的业务系统（如 Spring Boot 加 springdoc 默认路径 `/v3/api-docs`）可直接暴露；**不能改源码的存量后台（或契约端点未开放时），由接入方手工维护一份接口文档，上传到部署侧由 nginx 静态托管**（如 `http://gateway/contracts/<来源>.json`），不要求后台暴露或可达 OpenAPI 端点。
+2. 平台登记一个来源：契约地址、调用基地址、用户身份模式、连接凭证与契约拉取认证方式（`none` / `reuse` / `dedicated`，见 §3.9）。契约静态托管时，调用基地址必须显式填真实后台地址（契约 URL 的 origin 是 nginx，不是业务后台）。
    - 启动种子：`platform.gateway.sources`（`application.yml`；敏感值仅本地演示明文配置，启动落库时加密）。
-   - 运行时增删改：`POST/PUT/DELETE /admin/sources`（需要 `admin:source` 权限）；凭证只写不回显，数据库存密文。
+   - 运行时增删改：`POST/PUT/DELETE /admin/sources`（需要 `admin:sources` 权限）；凭证只写不回显，数据库存密文。
 3. 平台立即抓取并做快照对账，把契约中的 operation 登记为工具（新工具默认禁用）；此后默认每 5 分钟对一次，也可 `POST /admin/sources/sync` 手工触发。
 4. 管理员在工具目录启用需要的工具，并按需配置权限要求与人工确认（可跟随契约声明或显式覆盖）。
 5. 员工在对话中让模型调用工具时，平台按生效的治理策略做执行点鉴权与确认，再转发给业务系统。

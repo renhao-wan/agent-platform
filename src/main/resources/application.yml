@@ -19,8 +19,8 @@ spring:
       # 对话模型客户端由平台自建（配置存数据库、管理后台「模型配置」维护，见 DynamicChatModel），
       # 关闭 Spring AI 的 OpenAI 自动配置，不再从环境变量绑定模型参数。
       chat: none
+      # 其余 OpenAI 能力（嵌入/语音/图片/审核）本项目均不使用；不关闭会因缺少 spring.ai.openai.api-key 启动失败
       embedding: none
-      # 其余 OpenAI 能力（语音/图片/审核）本项目均不使用；不关闭会因缺少 spring.ai.openai.api-key 启动失败
       image: none
       moderation: none
       audio:

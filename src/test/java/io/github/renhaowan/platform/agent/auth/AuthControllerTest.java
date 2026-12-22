@@ -25,7 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.util.Set;
 
 /**
- * 登录端到端（HTTP 层）：成功签发 {token, role, permissions}；密码错误/用户不存在 → 401。
+ * 登录端到端（HTTP 层）：成功签发 {token, roles, permissions}；密码错误/用户不存在 → 401。
  */
 @SpringBootTest(properties = {
         "spring.sql.init.mode=never",

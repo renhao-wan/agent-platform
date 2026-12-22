@@ -56,6 +56,7 @@ cd ../agent-platform-deploy && cp .env.example .env
 #    对话模型（地址/模型/API Key）在启动后到管理后台「模型配置」填写，存数据库即时生效
 #    需要飞书机器人门面/身份交换时填 FEISHU_APP_ID / FEISHU_APP_SECRET；留空则飞书门面不装配
 #    每用户令牌绑定链接的根地址可选填 PLATFORM_PUBLIC_BASE_URL（生产填用户可达域名，默认 http://localhost）
+#    DB_PASSWORD 必填（compose 用 :? 校验）：生产用强密码 openssl rand -base64 24；PostgreSQL 5433 只绑回环
 #    GRAFANA_ADMIN_PASSWORD 必填（compose 会校验全部服务，即使暂不启用监控）：用作 Grafana 管理员 admin 的密码
 
 # 3. 起 PostgreSQL(5433，业务库 agent_platform) + agent-platform(8000，仅回环)
@@ -85,7 +86,7 @@ cd ../business-systems && docker compose up -d --build
 # 来源本身可在运行时增删改：POST/PUT/DELETE /admin/sources（yml 里的 sources 只是启动种子）
 ```
 
-演示环境部署方案（当前未启用）：后端、前端、部署编排分属三个仓库（`agent-platform`、`agent-platform-admin-ui`、`agent-platform-deploy`），应用仓库由 Actions 测试并推送镜像到 GHCR，部署仓库手动触发、按版本 tag 拉取镜像并同步运行时配置，见部署仓库 `agent-platform-deploy` 的 `README.md`。
+部署方案（服务器尚未上线）：后端、前端、部署编排分属三个仓库（`agent-platform`、`agent-platform-admin-ui`、`agent-platform-deploy`），应用仓库由 Actions 测试并推送镜像到 GHCR，部署仓库手动触发、按版本 tag 拉取镜像并同步运行时配置，见部署仓库 `agent-platform-deploy` 的 `README.md`。
 
 ## 设计决策记录
 
@@ -124,7 +125,7 @@ Java 17 · Spring Boot 3.4 · Spring AI 1.1（OpenAI 兼容协议）· MyBatis-P
 ## 测试
 
 ```bash
-mvn test    # 527 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、凭证加密与轮换重加密（含用户令牌/刷新令牌）、来源连接与身份模式（代表用户头 / 共享服务账号 / 每用户令牌）、契约拉取认证（none / reuse / dedicated）、表单登录换令牌策略（登录缓存 / 刷新接口 / 并发单飞 / 事件失效 / 失败 fail-closed）、401 刷新重试一次与 403 不刷新、每用户令牌（绑定校验 / 一次性绑定码摘要与过期 / 令牌加密与失效 / 401 标记失效 / 403 不标记 / 不回退连接凭证 / 管理端不可见令牌 / 飞书 /bind 指令 / OAuth2 授权码回调与一次性 state / 令牌端点表单与脱敏失败）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、工具治理策略（新工具默认禁用、管理员覆盖与契约建议、同步不覆盖治理状态）、RBAC（身份加载 / 权限映射 / /admin URI 判定 / 用户管理自锁与最后管理员保护）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数、飞书门面（事件去重与限流 / 会话映射 / 消息接入 / 流式卡片节流与 sequence / 确认卡片回调 / SDK endpoint 与请求体）
+mvn test    # 572 项，覆盖：转发拼装与网络三态（未送达 / 结果未知 / 调用未发出）、凭证加密与轮换重加密（含用户令牌/刷新令牌）、来源连接与身份模式（代表用户头 / 共享服务账号 / 每用户令牌）、契约拉取认证（none / reuse / dedicated）、表单登录换令牌策略（登录缓存 / 刷新接口 / 并发单飞 / 事件失效 / 失败 fail-closed）、401 刷新重试一次与 403 不刷新、每用户令牌（绑定校验 / 一次性绑定码摘要与过期 / 令牌加密与失效 / 401 标记失效 / 403 不标记 / 不回退连接凭证 / 管理端不可见令牌 / 飞书 /bind 指令 / OAuth2 授权码回调与一次性 state / 令牌端点表单与脱敏失败）、OpenAPI 解析与 $ref 展开、参数约束保真、契约自动注册、来源注册表与快照对账、工具治理策略（新工具默认禁用、管理员覆盖与契约建议、同步不覆盖治理状态）、RBAC（身份加载 / 权限映射 / /admin URI 判定 / 用户管理自锁与最后管理员保护）、密码哈希与登录限流、出站映射（无映射 fail-closed / CSV 导入）、调用方隔离（凭证摘要 / JWT cid / 按调用方查会话用量）、身份交换信任边界（无效凭证 / 未绑定 / 停用 / 飞书 OAuth code 验签）、裁剪策略、循环三态（执行 / 同意 / 拒绝 / 超步数）、越权拦截、工具路由责任链、SSE 保活与消息校验、端到端自愈、会话锁、traceId 贯通（过滤器 / SSE 事件 / chat_message / 出站头）与业务指标计数、飞书门面（事件去重与限流 / 会话映射 / 消息接入 / 流式卡片节流与 sequence / 确认卡片回调 / SDK endpoint 与请求体）
 
 cd ../agent-platform-admin-ui && npm ci && npm run build    # 管理后台生产构建（独立前端仓库，仅验证编译与打包）
 ```

@@ -7,7 +7,7 @@
 平台出问题时，使用者/值班人通常先看到一条用户反馈：「刚才对话报错了」或「预订工具查不到数据」。
 
 1. 用户从管理后台对话调试页的会话栏（或错误信息）拿到一串 `trace`（16 位十六进制），例如 `11ffd88221c607d7`。
-2. 用它在 Grafana Explore 或 Loki 里过滤日志：`{service="agent-platform"} |= "11ffd88221c607d7"`，能看到这次请求在平台内做过的每一步（鉴权、契约、检索、工具转发等日志）。
+2. 用它在 Grafana Explore 或 Loki 里过滤日志：`{service="agent-platform"} |= "11ffd88221c607d7"`，能看到这次请求在平台内做过的每一步（鉴权、契约、记忆召回、工具转发等日志）。
 3. 数据库里按 `chat_message.trace_id` 能查到这次对话落库的用户消息、模型回答与工具结果；出站请求头 `X-Trace-Id` 可让业务系统的访问日志与平台对齐。
 4. 不需要等用户反馈：Prometheus 规则发现异常后会经 Alertmanager → 转发器把消息发到飞书群（配好 `FEISHU_WEBHOOK_URL` 后），值班人按告警名和说明定位。
 
@@ -128,7 +128,7 @@ docker exec agent-platform-postgres psql -U postgres -d agent_platform \
 | `HighApiLatency` | 非 `/api/v1/chat` 接口 P95 > 2s 持续 5m | warning | 对比宿主资源、DB 慢查询、外部调用 |
 | `ChatExecutorSaturated` | 5m 内 `platform_chat_rejected_total{reason="executor_saturated"}` 增长 | warning | 线程池 8 + 队列 64 已满：慢请求堆积或突发流量，看 `platform_chat_duration` 与历史日志 |
 | `ChatErrorRateHigh` | 对话回合 error 占比 > 20%（近 5m 且流量 > 0.005 turn/s）持续 2m | warning | 先看同期的 `LlmFailureSpike`，再看日志 |
-| `LlmFailureSpike` | 5m 内 `platform_llm_calls_total{result="failure"}` ≥ 3 | warning | 检查 `LLM_API_KEY`、余额/配额、供应商状态；日志里有具体异常 |
+| `LlmFailureSpike` | 5m 内 `platform_llm_calls_total{result="failure"}` ≥ 3 | warning | 检查管理后台「模型配置」中的 API Key、余额/配额、供应商状态；日志里有具体异常 |
 | `ContractSyncFailing` | 15m 内 `platform_contract_sync_total{result=~"FAILED\|CONFLICT"}` ≥ 2 | warning | 业务系统是否可达、契约地址是否正确；失败时工具表保留 last-known-good（决策 08） |
 
 告警恢复（`resolved`）同样会推送（`send_resolved: true`）。阈值是初值，可按真实流量调整 `alerts.yml` 后 `docker compose restart prometheus`（或 `POST /-/reload` 需开启 lifecycle）。
@@ -138,7 +138,7 @@ docker exec agent-platform-postgres psql -U postgres -d agent_platform \
 逐项制造故障，按「看板/告警发现 → 命令行细查 → 日志定位」走一遍：
 
 1. **停业务后台**：停掉 `business-systems`（或让 8090 不可达）→ 等下一轮对账（默认 5 分钟）或 `POST /admin/sources/sync`，`platform_contract_sync_total{result="FAILED"}` 增长；15 分钟内 ≥ 2 次触发 `ContractSyncFailing`；同时 `GET /admin/sources` 可看到来源状态 FAILED 但 `tool_definition` 仍保留 last-known-good 工具。
-2. **错 LLM Key**：把 `.env` 的 `LLM_API_KEY` 改成错误值并重启平台，连续发 3 条对话 → `platform_llm_calls_total{result="failure"}` 增长、告警 `LlmFailureSpike`（及 `ChatErrorRateHigh`）；访问日志里对应 traceId 有完整异常。
+2. **错模型 API Key**：在管理后台「模型配置」把 API Key 改成错误值并保存（下一次请求生效），连续发 3 条对话 → `platform_llm_calls_total{result="failure"}` 增长、告警 `LlmFailureSpike`（及 `ChatErrorRateHigh`）；访问日志里对应 traceId 有完整异常。
 3. **压 SSE / 线程池拒绝**：并发发起足够多（>72 个挂起中）的对话请求 → 后续请求收到「系统繁忙，请稍后重试」SSE 错误事件，`platform_chat_rejected_total{reason="executor_saturated"}` 增长并触发 `ChatExecutorSaturated`。
 4. **慢请求 / 高延迟**：让业务系统 WireMock 或真实后端延迟返回（读超时 10s 内）→ `platform_llm_duration` / `http_server_requests` 延迟上升，看板 P95 面板可见。
 5. **确认挂起被重启清空**：发起需要确认的敏感操作（如取消预订）进入 `confirm_request` 等待，重启平台 → 挂起项随内存丢失按拒绝处理（`ConfirmManager` 单实例内存语义安全）；从日志中能看到重启前 traceId 的 confirm 记录与重启后的会话行为。

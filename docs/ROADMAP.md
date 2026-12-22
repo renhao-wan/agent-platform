@@ -24,7 +24,7 @@
 | 阶段 | 内容 | 依赖 | 主要产出 |
 |---|---|---|---|
 | 0 | 外部条件确认（并行前置） | — | 真实后台四问答案、飞书应用 + 长连接卡片回调实测结论 |
-| 1 | 数据库统一 MySQL → PostgreSQL | — | 单一 PG 实例两库，删 MySQL 容器 |
+| 1 | 数据库统一 MySQL → PostgreSQL | — | 单一 PG 实例单库 `agent_platform`，删 MySQL 容器（知识库模块后已移除） |
 | 2 | 中间件三前提 | 阶段 1 | `user_mapping` / `api_client` / `user_identity`、交换接口、决策 11 |
 | 3 | 可观测性 | — | traceId、Prometheus/Alertmanager → 飞书告警、Loki、Grafana |
 | 4 | 飞书门面 | 阶段 0、2、3 | `feishu/` 适配、流式卡片、确认卡片 |
@@ -66,6 +66,8 @@
 ---
 
 ## 阶段 1：数据库统一（MySQL → PostgreSQL）
+
+> 历史存档说明：本阶段完成时平台主库与知识库合并为同一 PG 实例的两库（`agent_platform`、`knowledge`）；知识库 RAG 模块已于 2026-12-21 整体移除（`90de2fe refactor(platform): 移除知识库 RAG 模块与 embedding 模型配置`），当前仅保留单库 `agent_platform`。以下涉及 `knowledge` / pgvector / `KnowledgeJdbc` 的内容为当时实施记录。
 
 **目标**：平台主库迁到 PostgreSQL，与知识库/pgvector 合并到同一 PG 实例（两个 database：`agent_platform`、`knowledge`），删掉 MySQL 容器。
 
@@ -111,7 +113,7 @@
 - 验收：
   - [ ] `mvn test` 全绿（单测本来裸跑不依赖中间件）
   - [ ] `docker compose up -d --build` 一次起全套（PG + 平台）
-  - [ ] 登录、聊天、工具调用（booking/stub）、知识库检索跑通
+  - [ ] 登录、聊天、工具调用（booking/stub）跑通（当时还包含知识库检索；知识库后已移除）
   - [ ] 重启幂等建表、种子不重复
 - 文档：`CLAUDE.md` 端口表/命令/schema 说明、`README.md` 技术栈、`docs/求职/*` 与 `agent-platform/docs/*` 里的 MySQL 字样、决策文档、compose 命令 `mysql pgvector` → 新服务名。
 
@@ -157,7 +159,7 @@
 2. **指标与告警**：Prometheus 抓取 Actuator `8081/actuator/prometheus`（与平台同 compose 网络，用服务名抓；8081 不对外发布）。Alertmanager 规则：错误率、延迟、SSE 线程池拒绝、契约同步失败、LLM 失败等。
    - **告警 → 飞书机器人 webhook**：Alertmanager 原生 webhook 与飞书格式不兼容，独立写一个小转发器容器（**不塞进平台进程**——告警系统要独立于被监控对象）。飞书自定义机器人若开「关键词/签名」校验，转发器需带上关键词或做签名。
 3. **日志**：Loki + Promtail（或 Alloy）采集容器日志 + Grafana 数据源/看板（指标 + 日志下钻）。
-4. **演练验收**：人为制造故障（停业务后台、错 LLM key、压 SSE、慢请求），走通「看板发现异常 → 命令行细查（curl 指标 / docker compose logs / logcli）→ 日志定位」；加确认挂起被重启清空、契约同步失败保留 last-known-good 的告警/日志演练。
+4. **演练验收**：人为制造故障（停业务后台、错模型 API Key、压 SSE、慢请求），走通「看板发现异常 → 命令行细查（curl 指标 / docker compose logs / logcli）→ 日志定位」；加确认挂起被重启清空、契约同步失败保留 last-known-good 的告警/日志演练。
 5. **资源**：监控组件放 compose 的可选 profile；4G 紧张时 Grafana 可停、用命令行兜底；Grafana/Prometheus/Actuator 不暴露公网，SSH 隧道访问。
    - 内存粗算：PG(300–400M) + 平台 JVM(512M–1G) + Prometheus(200–300M) + Loki(200–300M) + Promtail(50M) + Alertmanager(50M) + Grafana(200–300M) + 系统(~500M) ≈ 2.5–3G。
 
@@ -181,9 +183,9 @@
 
 ## 阶段 5：真实后台接入（已有系统，另一台服务器）
 
-1. **落实阶段 0.1 的结论**：OpenAPI 可达性、网络、鉴权、用户号来源。
-2. **契约**：确认契约地址（`/v3/api-docs` 或平台可访问的 OpenAPI 文件地址）可拉取，`@Operation` 描述合格；`x-required-permission`、`x-require-confirm` 是可选的建议声明。**若后台不能改源码**：平台全量登记契约后新工具默认禁用，由管理员在工具目录启用需要的工具并配置权限要求与人工确认（管理员设置优先于契约声明），不需要为权限改后台代码，也不需要在来源上配兜底或白名单。
-3. **网络与身份通道**：防火墙只放通平台 → 后台必要端口；后台不暴露公网。若鉴权不是静态服务凭证（OAuth2 client credentials / SSO / 需换 token），在 `GenericHttpForwarder` 之上留 `AuthStrategy` 扩展点（换 token + 缓存 + 过期刷新），与用户映射解耦；凭证走环境变量/配置注入，不写代码。
+1. **契约由人工维护、nginx 运行时挂载托管（不直连后台）**（静态托管已落地：gateway `/contracts/` 只读挂载 `./contracts`，契约 JSON 作为运行时文件放在服务器 `/opt/idtp/agent-platform/contracts/`，不进 git、发布 rsync 排除，说明见 `agent-platform-deploy/contracts/README.md`；本地样例 `contracts/iot-pillot.json` 已生成未入库）：真实后台不改源码、不要求它暴露 `/openapi.json` / `/v3/api-docs`，也不需要平台直连它拉文档。手工维护一份接口文档（OpenAPI 3 或兼容的 Swagger 2.0，按后台接口手写或从其 Swagger 页面导出后修订），上传到服务器 `contracts/` 目录（与 `.env`、证书同类的运行时文件），由 nginx 静态托管（`gateway/nginx` 的 `/contracts/` location 提供只读 GET、仅内网来源、不挂 Basic Auth，平台容器经 compose 内网用 `http://gateway/contracts/<name>.json` 拉取；替换文件下一次请求即生效）。文档要求：`operationId` 稳定唯一、`summary` 写成动作句；`x-required-permission`、`x-require-confirm` 可选，不写时管理员在工具目录配置。
+2. **来源登记**：管理后台「契约来源」填该 nginx 静态地址，契约拉取认证选 `none`；**调用基地址必须显式配置为真实后台地址**（静态契约的 URL origin 是 nginx 而不是后台，不能靠默认取 origin），并配置身份模式与连接凭证（如 `shared-service-account` + `form-login-token` / `delegated-header` / `per-user-token` 视后台鉴权而定）。平台立即抓取并按快照对账，新工具默认禁用；管理员在工具目录启用需要的工具并配置权限要求与人工确认（管理员设置优先于契约声明），不需要为权限改后台代码，也不需要在来源上配兜底或白名单。更新契约文件后重新上传，手动触发同步或等下一次 5 分钟对账，不必重启平台。
+3. **网络与身份通道**：防火墙只放通平台 → 后台的必要调用端口；后台不暴露公网、不需要暴露 OpenAPI。按后台实际鉴权配置 `AuthStrategy` 与凭证（凭证在管理后台加密入库，不写代码）；用户映射与身份通道解耦。
 4. **用户映射**：把平台用户 ↔ 真实后台用户号绑定（管理端导入或脚本）；验证无映射 fail-closed。
 5. **联调验收**：查询 + 写操作落库真实记录；越权被闸门 2 拦；敏感操作弹确认；失败/超时不中断循环（三态：未送达 vs 结果未知）；traceId 只到平台出站边界。
 
@@ -191,14 +193,14 @@
 
 ## 阶段 6：部署上线（全新 4C4G 服务器）
 
-> 服务器为全新机器，无历史部署与升级路径。仓库已有 `.github/workflows/deploy.yml`（手动触发、Actions 测试 + 构建镜像推 ghcr、服务器只 pull + rsync 配置）、`deploy/Caddyfile`（prod profile、Basic Auth、SSE `flush_interval -1`）、`docker-compose.yml` 的 `caddy` 服务；**入口已定改为 nginx 管理后台角色，Caddy 退场**（见文末待补项 A「管理后台与入口方案」），本阶段按 nginx 方案编排。
+> 服务器为全新机器，无历史部署与升级路径。部署编排已在独立仓库 `agent-platform-deploy/`：`gateway`（官方 nginx 镜像）为唯一公网入口（TLS / Basic Auth / 反代 `/api/`、`/admin/` / SSE 不缓冲），入口方案已落地（决策 14，Caddy 已删除）；发布为手动触发的 `deploy.yml`，按 `platform_tag` / `admin_ui_tag` 拉取 GHCR 镜像并 rsync 配置。本阶段按该方案上线。
 
 1. **服务器初始化**：建用户、装 Docker、SSH 密钥登录 + 禁用密码、防火墙只放 22/80/443（及必要内网端口）。若阶段 0 验证出卡片回调必须走公网，则 443 入站同时服务飞书回调；否则只需出站访问飞书 Open API。
-2. **编排上线**：`agent-platform/docker-compose.yml`（PG + 平台 + 管理后台 nginx + 可选 monitoring profile）；PG 初始化脚本建 `agent_platform` 库、两个库用不同最小权限账号；`.env`（LLM key、JWT secret、embedding key、PG 密码、域名/证书/TLS 配置）。**不部署 business-systems**（真实后台替代演示 stub）。
-3. **CI/发布**：更新已有 `deploy.yml` 同步新增文件（初始化脚本等）；**不在服务器上构建**（4G 上 `mvn package` + docker build 容易 OOM），沿用 GitHub Actions 构建推 ghcr、服务器 pull。
+2. **编排上线**：在 `agent-platform-deploy/docker-compose.yml` 启动 postgres(16，单库 `agent_platform`) + agent-platform + admin-ui + gateway，可选 monitoring profile；按 `.env.example` 填 `.env`（必填 `JWT_SECRET` / `CREDENTIAL_ENCRYPTION_KEY` / `DB_PASSWORD` / `GRAFANA_ADMIN_PASSWORD`，按需填 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `PLATFORM_PUBLIC_BASE_URL` 及域名 / TLS 配置；`.env` 属主 `chmod 600` 且不与备份同目录）；**模型配置（接口地址 / 模型名 / API Key）在管理后台「模型配置」页维护，不放 `.env`**。**不部署 business-systems**（真实后台替代演示 stub）。
+3. **CI/发布**：应用仓库（agent-platform / agent-platform-admin-ui）只在推 `v*` tag 时测试并构建镜像推 GHCR；本部署仓库手动触发 `deploy.yml`（填两个版本 tag）。**不在服务器上构建**（4G 上 `mvn package` + docker build 容易 OOM），服务器只 pull 镜像并同步运行时配置。
 4. **4G 资源调优**：JVM `-Xmx`/`MaxRAMPercentage`、PG `shared_buffers`/`work_mem`、compose `mem_limit`、swap 2G、日志轮转；内存预算目标 < 3.5G。
-5. **入口与安全**：nginx 唯一公网入口（80/443，TLS 用 certbot / acme.sh 自动续期；无域名先 IP + HTTP + Basic Auth）；管理后台静态资源 + `/api/`、`/admin/` 反代到 `agent-platform:8000` 并保证 SSE 不缓冲；Grafana/Prometheus/Actuator 不暴露公网（SSH 隧道）；若飞书回调走公网，nginx 放行回调路径。平台出站长连接访问飞书 Open API。
-6. **备份**：定时 `pg_dump` 两个库 + 保留策略（如 7 天）+ 异地/下载；恢复演练。
+5. **入口与安全**：gateway nginx 唯一公网入口（80/443，TLS 用 certbot / acme.sh 自动续期；无域名先 IP + HTTP + Basic Auth）；管理后台静态资源 + `/api/`、`/admin/` 反代到 `agent-platform:8000` 并保证 SSE 不缓冲；Grafana/Prometheus/Actuator 不暴露公网（SSH 隧道）；平台出站长连接访问飞书 Open API，不需要公网回调路径。
+6. **备份**：定时 `pg_dump` 单库 `agent_platform` + 保留策略（如 7 天）+ 异地/下载；恢复演练。
 7. **验收**：`docker compose up -d` 一次起全；飞书门面 → 平台 → 真实后台端到端跑通；重启后数据不丢、种子幂等。
 
 ---
@@ -225,10 +227,10 @@
 | PG 宿主机端口是 5433，不是 5432 | 1 | 默认连接串写 `localhost:5433` |
 | `TINYINT → BOOLEAN` 与实体 `Integer` 冲突 | 1 | 用 `SMALLINT`，或同步改实体为 `Boolean` |
 | `input_schema` 是 `JSON` 列但实体是 `String` | 1 | 列改 `TEXT`（或连接串加 `stringtype=unspecified`） |
-| 第二库需 init 脚本，且只在空卷执行 | 1 | 加 `docker-entrypoint-initdb.d` 脚本；本地删卷重建 |
+| 第二库需 init 脚本，且只在空卷执行 | 1 | 历史记录：当时加 `docker-entrypoint-initdb.d` 脚本；知识库移除后为单库（`POSTGRES_DB` 直接创建） |
 | `data.sql` 的 `FROM DUAL` 是 MySQL 语法 | 1 | 改 `ON CONFLICT ... DO NOTHING` |
 | `HistoryRecallTool` 两处 `.like()` 在 PG 区分大小写 | 1 | 改 `ILIKE` |
-| `KnowledgeJdbc` 私有连接池看似可合并 | 1 | 保留（`@ConditionalOnSingleCandidate` 坑仍在） |
+| `KnowledgeJdbc` 私有连接池看似可合并 | 1 | 历史记录：知识库模块已移除，当前单库无需私有连接池 |
 | exchange 接口裸信 open_id 可冒充用户 | 2 | 信任模型写死：仅已验签来源 + client 凭证 |
 | `external_user_id` 设计成数字 | 2 | 用 `VARCHAR`，`forward` 签名 `Long → String` |
 | 云上重演进程内自环 HTTP | 4 | 抽内部事件流接口，飞书与 SSE 都是消费者 |
@@ -263,7 +265,9 @@
 - 映射批量生成：真实后台导出用户号 → CSV 导入；若两边共用同一套工号/账号中心，按工号自动对应；
 - 阶段 0.1 先问清真实后台的用户号怎么取、能否批量导出，决定走导入还是自动生成。
 
-**管理后台与入口方案（2026-12-20 定）**：
+**管理后台与入口方案（2026-12-20 定；已落地，见决策 14）**：
+
+> 实施结果与当时方案的差异：前端工程已独立为 `agent-platform-admin-ui` 仓库（不在平台仓库 `admin-ui/` 下），部署编排与 gateway nginx 已独立为 `agent-platform-deploy` 仓库；入口为官方 `nginx:1.27-alpine` 的 `gateway` 容器，Caddy 已删除。以下保留当时的方案记录。
 
 - **定位**：只保留一个**管理后台**（管理员 + 运维 + 对话调试），不再维护面向终端用户的网页客户端——用户侧用飞书机器人测试/使用即可。管理后台内保留一个**对话调试页**（复用 `/api/v1/chat` 的 SSE），覆盖本地开发、无飞书应用凭证或无外网时的调试与演示。
 - **技术栈**：Vue 3 + Vite + Element Plus（或 React，按熟悉度）单页应用；前端工程放 `agent-platform/admin-ui/`（与平台同仓库），构建产物 `dist/`。后端不再托管页面：删除 `src/main/resources/static/` 旧控制台（`index.html` / `js/*` / `styles.css`）。
