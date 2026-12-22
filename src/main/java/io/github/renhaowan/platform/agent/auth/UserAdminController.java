@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 平台用户管理（管理后台，admin:users）：列表、创建、启停、分配多角色。
+ * 平台用户管理（管理后台，admin:users）：列表、创建、启停、分配多角色、重置密码。
  */
 @RequiredArgsConstructor
 @RestController
@@ -36,6 +36,11 @@ public class UserAdminController {
     }
 
     public record RolesRequest(@NotEmpty(message = "角色不能为空") Set<String> roles) {
+    }
+
+    public record PasswordResetRequest(
+            @NotBlank(message = "密码不能为空")
+            @Size(min = 8, max = 128, message = "密码长度需在 8-128 字符之间") String password) {
     }
 
     private final AppUserAdminService userAdminService;
@@ -72,6 +77,15 @@ public class UserAdminController {
             @PathVariable long id, @RequestBody @Valid RolesRequest request) {
         long actorUid = currentUid();
         return userAdminService.setRoles(id, request.roles(), actorUid)
+                .map(view -> ResponseEntity.ok(ApiResponse.ok(view)))
+                .orElseGet(() -> ResponseEntity.status(404).body(ApiResponse.error(404, "用户不存在：" + id)));
+    }
+
+    @PutMapping("/{id}/password")
+    public ResponseEntity<ApiResponse<AppUserAdminService.UserView>> resetPassword(
+            @PathVariable long id, @RequestBody @Valid PasswordResetRequest request) {
+        long actorUid = currentUid();
+        return userAdminService.resetPassword(id, request.password(), actorUid)
                 .map(view -> ResponseEntity.ok(ApiResponse.ok(view)))
                 .orElseGet(() -> ResponseEntity.status(404).body(ApiResponse.error(404, "用户不存在：" + id)));
     }

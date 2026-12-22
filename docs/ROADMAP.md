@@ -308,6 +308,8 @@
 
 ### C. 管理接口直连体验（暂缓，2026-12-20 记录）
 
+> **状态（2026-12-22）**：已补本人修改密码（`PUT /api/v1/me/password`，校验原密码，失败返回 400 不触发登录态清理）与管理员重置他人密码（`PUT /admin/users/{id}/password`，`admin:users`，禁止重置自己）；管理后台右上角「修改密码」与用户管理页「重置密码」入口已接，审计记为 `user.password.change` / `user.password.reset`。管理接口 OpenAPI 文档、服务账号 API Key、CLI 仍未做。
+
 **现状**：
 
 - 管理后台只是管理接口的前端包装，管理动作全部可通过 `/api/v1/**`、`/admin/**` 直接调用，不强制先登录管理界面；但平台尚未接入 Swagger/OpenAPI 文档页，接口清单只能看代码或 README，直接操作时没有在线调试入口。

@@ -94,9 +94,7 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
             throw new IllegalArgumentException("用户名只允许字母、数字、点、下划线和连字符，长度 3-32");
         }
         String password = command.password();
-        if (password == null || password.length() < MIN_PASSWORD_LENGTH || password.length() > MAX_PASSWORD_LENGTH) {
-            throw new IllegalArgumentException("密码长度需在 8-128 字符之间");
-        }
+        validatePassword(password);
         Set<String> roles = requireRoles(command.roles());
         AppUser existing = userMapper.selectOne(new QueryWrapper<AppUser>().eq("username", username));
         if (existing != null) {
@@ -176,6 +174,31 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
                 "修改用户 " + user.getUsername() + " 的角色",
                 RbacAuditService.diff(before, normalized));
         return Optional.of(AppUserAdminService.view(user, normalized, roleNames()));
+    }
+
+    @Override
+    @Transactional
+    public Optional<UserView> resetPassword(long userId, String password, long actorUid) {
+        AppUser user = userMapper.selectById(userId);
+        if (user == null) {
+            return Optional.empty();
+        }
+        if (userId == actorUid) {
+            throw new IllegalArgumentException("修改本人密码请使用「修改密码」入口");
+        }
+        validatePassword(password);
+        user.setPasswordHash(PasswordHasher.hash(password));
+        userMapper.updateById(user);
+        auditService.record("user.password.reset", "user", String.valueOf(userId),
+                "管理员重置用户 " + user.getUsername() + " 的密码", null);
+        Set<String> roles = rolesOf(List.of(userId)).getOrDefault(userId, Set.of());
+        return Optional.of(AppUserAdminService.view(user, roles, roleNames()));
+    }
+
+    private static void validatePassword(String password) {
+        if (password == null || password.length() < MIN_PASSWORD_LENGTH || password.length() > MAX_PASSWORD_LENGTH) {
+            throw new IllegalArgumentException("密码长度需在 8-128 字符之间");
+        }
     }
 
     private Set<String> requireRoles(Set<String> roleCodes) {

@@ -35,6 +35,9 @@ public interface AppUserAdminService {
     /** 覆盖式设置用户角色集合；用户不存在返回 empty。 */
     Optional<UserView> setRoles(long userId, Set<String> roles, long actorUid);
 
+    /** 管理员重置他人密码（不能重置自己）；用户不存在返回 empty。 */
+    Optional<UserView> resetPassword(long userId, String password, long actorUid);
+
     static UserView view(AppUser user, Set<String> roles, Map<String, String> roleNames) {
         Set<String> roleCodes = roles == null ? Set.of() : new LinkedHashSet<>(roles);
         Set<String> names = new LinkedHashSet<>();

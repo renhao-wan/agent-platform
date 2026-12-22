@@ -86,4 +86,23 @@ class UserAdminControllerTest {
         assertThat(missing.getStatusCode().value()).isEqualTo(404);
         verify(service).setRoles(eq(2L), eq(Set.of("reviewer")), eq(1L));
     }
+
+    @Test
+    void resetPasswordUsesCurrentUserAsActorAnd404WhenMissing() {
+        UserContext.set(new UserPrincipal(1L, "admin", Set.of("admin"), Set.of("*")));
+        AppUserAdminService.UserView v = view(2L, Set.of("STAFF"), true);
+        when(service.resetPassword(2L, "newpass123", 1L)).thenReturn(Optional.of(v));
+        when(service.resetPassword(9L, "newpass123", 1L)).thenReturn(Optional.empty());
+
+        ResponseEntity<ApiResponse<AppUserAdminService.UserView>> ok = controller.resetPassword(
+                2L, new UserAdminController.PasswordResetRequest("newpass123"));
+        assertThat(ok.getStatusCode().value()).isEqualTo(200);
+        assertThat(ok.getBody().data()).isEqualTo(v);
+
+        ResponseEntity<ApiResponse<AppUserAdminService.UserView>> missing = controller.resetPassword(
+                9L, new UserAdminController.PasswordResetRequest("newpass123"));
+        assertThat(missing.getStatusCode().value()).isEqualTo(404);
+        verify(service).resetPassword(eq(2L), eq("newpass123"), eq(1L));
+        verify(service).resetPassword(eq(9L), eq("newpass123"), eq(1L));
+    }
 }

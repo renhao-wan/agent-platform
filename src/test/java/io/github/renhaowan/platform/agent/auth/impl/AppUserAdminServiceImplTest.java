@@ -183,4 +183,35 @@ class AppUserAdminServiceImplTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("不能修改当前登录账号的角色");
     }
+
+    @Test
+    void resetPasswordHashesNewPasswordAndAudits() {
+        AppUser user = user(2L, "staff01", AppUser.STATUS_ENABLED);
+        when(userMapper.selectById(2L)).thenReturn(user);
+        when(userRoleMapper.selectList(any())).thenReturn(List.of(binding(2L, "STAFF")));
+        when(roleMapper.selectList(any())).thenReturn(List.of(role("STAFF", "员工")));
+
+        Optional<AppUserAdminService.UserView> result = service().resetPassword(2L, "newpassword123", 1L);
+
+        assertThat(result).isPresent();
+        ArgumentCaptor<AppUser> captor = ArgumentCaptor.forClass(AppUser.class);
+        verify(userMapper).updateById(captor.capture());
+        assertThat(PasswordHasher.matches("newpassword123", captor.getValue().getPasswordHash())).isTrue();
+        verify(auditService).record(eq("user.password.reset"), eq("user"), eq("2"), any(), eq(null));
+    }
+
+    @Test
+    void resetPasswordRejectsSelfMissingAndTooShort() {
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "admin", AppUser.STATUS_ENABLED));
+        assertThatThrownBy(() -> service().resetPassword(1L, "newpassword123", 1L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("修改本人密码");
+        when(userMapper.selectById(9L)).thenReturn(null);
+        assertThat(service().resetPassword(9L, "newpassword123", 1L)).isEmpty();
+        when(userMapper.selectById(2L)).thenReturn(user(2L, "staff01", AppUser.STATUS_ENABLED));
+        assertThatThrownBy(() -> service().resetPassword(2L, "short", 1L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("密码长度需在 8-128 字符之间");
+        verify(userMapper, never()).updateById(any(AppUser.class));
+    }
 }
