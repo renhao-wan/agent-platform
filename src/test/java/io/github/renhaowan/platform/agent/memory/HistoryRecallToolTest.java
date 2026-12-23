@@ -62,7 +62,7 @@ class HistoryRecallToolTest {
     void descriptorAdvertisesRecallHistoryWithCommonSchema() {
         ToolDescriptor descriptor = ToolDescriptor.builtin(tool());
 
-        assertThat(descriptor.name()).isEqualTo("recallHistory");
+        assertThat(descriptor.name()).isEqualTo("platform__recall_history");
         assertThat(descriptor.description()).contains("检索");
         assertThat(descriptor.inputSchema()).contains("keyword");
         assertThat(descriptor.origin()).isEqualTo(io.github.renhaowan.platform.agent.tool.ToolOrigin.BUILTIN);

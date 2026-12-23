@@ -27,6 +27,8 @@ class ToolRegistryServiceTest {
         ToolDefinition tool = new ToolDefinition();
         tool.setGatewayId("gw1");
         tool.setName(name);
+        tool.setOperationKey("GET /api/" + name);
+        tool.setOperationId(name);
         tool.setHttpMethod("GET");
         tool.setUrlTemplate("http://h/" + name);
         tool.setDescription("查询 " + name);
@@ -41,6 +43,8 @@ class ToolRegistryServiceTest {
         ToolDefinition old = tool(desired.getName());
         old.setId(42L);
         old.setSourceKey(sourceKey);
+        old.setOperationKey(desired.getOperationKey());
+        old.setOperationId(desired.getOperationId());
         old.setContractRequiredPermission(desired.getContractRequiredPermission());
         old.setContractRequireConfirm(desired.getContractRequireConfirm());
         old.setContractHash(ContractHashes.of(desired));
@@ -55,7 +59,11 @@ class ToolRegistryServiceTest {
     }
 
     private void stubSelects(List<ToolDefinition> existingForSource) {
-        when(mapper.selectList(any(QueryWrapper.class))).thenReturn(existingForSource);
+        stubSelects(existingForSource, List.of());
+    }
+
+    private void stubSelects(List<ToolDefinition> existingForSource, List<ToolDefinition> activeWithDesiredNames) {
+        when(mapper.selectList(any(QueryWrapper.class))).thenReturn(existingForSource, activeWithDesiredNames);
     }
 
     @Test
@@ -152,27 +160,42 @@ class ToolRegistryServiceTest {
     }
 
     @Test
-    void nameOwnedByAnotherLiveSourceAbortsWholeSnapshot() {
-        ToolDefinition desired = tool("cancel_booking");
-        ToolDefinition other = stored(desired, "expense");
-        when(mapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(), List.of(other));
+    void sameOperationIdFromDifferentSourcesCoexists() {
+        ToolDefinition desired = tool("booking__cancel");
+        desired.setOperationKey("POST /api/bookings/{}/cancel");
+        desired.setHttpMethod("POST");
+        ToolDefinition other = tool("expense__cancel");
+        other.setId(43L);
+        other.setSourceKey("expense");
+        other.setOperationKey("POST /api/bookings/{}/cancel");
+        other.setPresent(1);
+        stubSelects(List.of(), List.of());
 
-        assertThatThrownBy(() -> service.applySnapshot("gw1", "booking", List.of(desired)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("cancel_booking")
-                .hasMessageContaining("expense");
+        ToolRegistryService.SnapshotResult result =
+                service.applySnapshot("gw1", "booking", List.of(desired));
 
-        verify(mapper, never()).insert(any(ToolDefinition.class));
-        verify(mapper, never()).updateById(any(ToolDefinition.class));
+        assertThat(result.added()).isEqualTo(1);
+        ArgumentCaptor<ToolDefinition> captor = ArgumentCaptor.forClass(ToolDefinition.class);
+        verify(mapper).insert(captor.capture());
+        assertThat(captor.getValue().getName()).isEqualTo("booking__cancel");
+        assertThat(captor.getValue().getOperationKey()).isEqualTo("POST /api/bookings/{}/cancel");
     }
 
     @Test
-    void staleToolFromAnotherSourceCanBeTakenOver() {
-        ToolDefinition desired = tool("cancel_booking");
-        ToolDefinition retired = stored(desired, "expense");
-        retired.setPresent(0);
-        when(mapper.selectList(any(QueryWrapper.class)))
-                .thenReturn(List.of(retired), List.of(retired));
+    void operationIdRenameUpdatesModelNameAndKeepsGovernanceState() {
+        ToolDefinition old = tool("booking__search_rooms");
+        old.setId(42L);
+        old.setSourceKey("booking");
+        old.setOperationKey("GET /api/v1/rooms");
+        old.setContractHash(ContractHashes.of(old));
+        old.setEnabled(1);
+        old.setPermissionOverridden(1);
+        old.setRequiredPermission("booking:read");
+        old.setPresent(1);
+        ToolDefinition desired = tool("booking__search_available_rooms");
+        desired.setOperationKey("GET /api/v1/rooms");
+        desired.setOperationId("searchAvailableRooms");
+        stubSelects(List.of(old), List.of());
 
         ToolRegistryService.SnapshotResult result =
                 service.applySnapshot("gw1", "booking", List.of(desired));
@@ -180,16 +203,74 @@ class ToolRegistryServiceTest {
         assertThat(result.updated()).isEqualTo(1);
         ArgumentCaptor<ToolDefinition> captor = ArgumentCaptor.forClass(ToolDefinition.class);
         verify(mapper).updateById(captor.capture());
-        assertThat(captor.getValue().getSourceKey()).isEqualTo("booking");
+        assertThat(captor.getValue().getId()).isEqualTo(42L);
+        assertThat(captor.getValue().getName()).isEqualTo("booking__search_available_rooms");
+        assertThat(captor.getValue().getEnabled()).isEqualTo(1);
+        assertThat(captor.getValue().getPermissionOverridden()).isEqualTo(1);
+        assertThat(captor.getValue().getRequiredPermission()).isEqualTo("booking:read");
+    }
+
+    @Test
+    void activeNameOwnedByAnotherSourceStillRejectedToProtectGlobalModelUniqueness() {
+        ToolDefinition desired = tool("booking__cancel");
+        ToolDefinition other = stored(desired, "expense");
+        stubSelects(List.of(), List.of(other));
+
+        assertThatThrownBy(() -> service.applySnapshot("gw1", "booking", List.of(desired)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("booking__cancel")
+                .hasMessageContaining("expense");
+
+        verify(mapper, never()).insert(any(ToolDefinition.class));
+        verify(mapper, never()).updateById(any(ToolDefinition.class));
+    }
+
+    @Test
+    void retiredOperationWithSameIdentityIsReactivatedPreservingGovernance() {
+        ToolDefinition desired = tool("booking__search_rooms");
+        ToolDefinition old = stored(desired, "booking");
+        old.setPresent(0);
+        old.setEnabled(1);
+        old.setPermissionOverridden(1);
+        old.setRequiredPermission("booking:read");
+        stubSelects(List.of(old), List.of());
+
+        ToolRegistryService.SnapshotResult result =
+                service.applySnapshot("gw1", "booking", List.of(desired));
+
+        assertThat(result.updated()).isEqualTo(1);
+        ArgumentCaptor<ToolDefinition> captor = ArgumentCaptor.forClass(ToolDefinition.class);
+        verify(mapper).updateById(captor.capture());
+        assertThat(captor.getValue().getId()).isEqualTo(42L);
         assertThat(captor.getValue().getPresent()).isEqualTo(1);
+        assertThat(captor.getValue().getEnabled()).isEqualTo(1);
+        assertThat(captor.getValue().getRequiredPermission()).isEqualTo("booking:read");
+    }
+
+    @Test
+    void duplicateOperationKeyInsideOneContractIsRejectedBeforeAnyWrite() {
+        ToolDefinition first = tool("booking__first");
+        ToolDefinition second = tool("booking__second");
+        second.setOperationKey(first.getOperationKey());
+        stubSelects(List.of());
+
+        assertThatThrownBy(() -> service.applySnapshot("gw1", "booking",
+                List.of(first, second)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("接口身份重复");
+
+        verify(mapper, never()).insert(any(ToolDefinition.class));
     }
 
     @Test
     void duplicateNameInsideOneContractIsRejectedBeforeAnyWrite() {
-        when(mapper.selectList(any(QueryWrapper.class))).thenReturn(List.of());
+        ToolDefinition first = tool("booking__search");
+        ToolDefinition second = tool("booking__search");
+        second.setOperationKey("GET /api/other");
+        stubSelects(List.of());
 
         assertThatThrownBy(() -> service.applySnapshot("gw1", "booking",
-                List.of(tool("search_rooms"), tool("search_rooms"))))
+                List.of(first, second)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("契约内工具名重复");
 
@@ -198,13 +279,13 @@ class ToolRegistryServiceTest {
 
     @Test
     void reservedPlatformToolNameAbortsWholeSnapshot() {
-        when(mapper.selectList(any(QueryWrapper.class))).thenReturn(List.of());
+        stubSelects(List.of());
 
         assertThatThrownBy(() -> service.applySnapshot("gw1", "booking",
-                List.of(tool("recallHistory"))))
+                List.of(tool("platform__recall_history"))))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("recallHistory")
-                .hasMessageContaining("保留名");
+                .hasMessageContaining("platform__recall_history")
+                .hasMessageContaining("保留");
 
         verify(mapper, never()).insert(any(ToolDefinition.class));
     }

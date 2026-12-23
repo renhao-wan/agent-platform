@@ -35,7 +35,7 @@ public class ContextTrimmerImpl implements ContextTrimmer {
                 .count();
         String summary = "【历史压缩】早期对话共 " + (keepFrom - systemCount)
                 + " 条消息（含 " + toolCalls + " 次工具调用）已移出上下文；"
-                + "如需具体细节，可调用 recallHistory 按关键词检索。";
+                + "如需具体细节，可调用 platform__recall_history 按关键词检索。";
 
         List<Message> result = new java.util.ArrayList<>(head);
         result.add(new SystemMessage(summary));

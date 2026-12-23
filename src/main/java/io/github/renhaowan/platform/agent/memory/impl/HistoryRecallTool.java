@@ -21,7 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 /**
- * 平台自有内部工具：会话记忆调回（recallHistory）——热/温/冷三层记忆的"冷层"取回通道（决策 05）。
+ * 平台自有内部工具：会话记忆调回（platform__recall_history）——热/温/冷三层记忆的"冷层"取回通道（决策 05）。
  * <p>
  * 上下文裁剪（决策 03）把早期对话压成确定性摘要，具体结论不可还原；业务事实可经业务工具重查，
  * 但"只存在于对话中"的信息（口头偏好、临时约束）会随裁剪丢失。本工具让模型自主判断何时
@@ -54,7 +54,7 @@ public class HistoryRecallTool implements BuiltinTool {
             {"type":"object","properties":{"keyword":{"type":"string","description":"检索关键词，用具体名词（房间名、标题、日期、编号等），不要传整句"},"limit":{"type":"integer","description":"最多返回条数，默认 8，最大 20"}},"required":["keyword"]}""";
 
     static final String USAGE_HINT =
-            "recallHistory 参数无效：请传 JSON 对象 {\"keyword\":\"具体关键词\",\"limit\":8}，keyword 必填且不能为空。";
+            "platform__recall_history 参数无效：请传 JSON 对象 {\"keyword\":\"具体关键词\",\"limit\":8}，keyword 必填且不能为空。";
 
     private final ChatMessageMapper chatMessageMapper;
     private final CheckpointMapper checkpointMapper;
@@ -124,7 +124,7 @@ public class HistoryRecallTool implements BuiltinTool {
             }
             return BuiltinToolResult.ok(out.toString().strip());
         } catch (Exception e) {
-            log.warn("recallHistory failed, session {}: {}", sessionKey, e.getMessage());
+            log.warn("platform__recall_history failed, session {}: {}", sessionKey, e.getMessage());
             return BuiltinToolResult.error("历史检索暂不可用，请直接向用户确认相关信息。");
         }
     }

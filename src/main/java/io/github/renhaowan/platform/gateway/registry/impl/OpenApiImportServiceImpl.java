@@ -5,16 +5,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.renhaowan.platform.gateway.registry.OpenApiImportService;
+import io.github.renhaowan.platform.gateway.registry.ToolNaming;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -24,11 +24,11 @@ import org.springframework.stereotype.Service;
 public class OpenApiImportServiceImpl implements OpenApiImportService {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final Pattern PATH_PARAM = Pattern.compile("\\{(\\w+)}");
     private static final Set<String> HTTP_METHODS = Set.of("get", "post", "put", "delete", "patch");
 
     @Override
-    public List<ToolDefinition> parse(String gatewayId, String openApiJson, String baseUrlOverride) {
+    public List<ToolDefinition> parse(String gatewayId, String sourceKey,
+                                      String openApiJson, String baseUrlOverride) {
         List<ToolDefinition> tools = new ArrayList<>();
         JsonNode root;
         try {
@@ -56,19 +56,27 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
                 if (!HTTP_METHODS.contains(method)) {
                     continue;
                 }
-                tools.add(buildTool(gatewayId, baseUrl, path, method, methodEntry.getValue(), root));
+                tools.add(buildTool(gatewayId, sourceKey, baseUrl, path, method,
+                        methodEntry.getValue(), root));
             }
         }
+        disambiguateModelNames(sourceKey, tools);
         return tools;
     }
 
-    private ToolDefinition buildTool(String gatewayId, String baseUrl,
+    private ToolDefinition buildTool(String gatewayId, String sourceKey, String baseUrl,
                                      String path, String method, JsonNode operation, JsonNode root) {
         ToolDefinition tool = new ToolDefinition();
         tool.setGatewayId(gatewayId);
-        tool.setName(operation.hasNonNull("operationId")
-                ? operation.get("operationId").asText()
-                : slug(method + "_" + path));
+        tool.setSourceKey(sourceKey);
+        String operationKey = ToolNaming.operationKey(method, path);
+        String operationId = operation.hasNonNull("operationId")
+                && !operation.get("operationId").asText().isBlank()
+                ? operation.get("operationId").asText().trim()
+                : null;
+        tool.setOperationKey(operationKey);
+        tool.setOperationId(operationId);
+        tool.setName(ToolNaming.modelName(sourceKey, operationKey, operationId, method, path));
         tool.setDescription(firstText(operation.path("summary"), operation.path("description"),
                 method.toUpperCase() + " " + path));
         tool.setHttpMethod(method.toUpperCase());
@@ -82,6 +90,19 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
         tool.setInputSchema(buildInputSchema(operation, root).toString());
         tool.setCreatedAt(LocalDateTime.now());
         return tool;
+    }
+
+    /** 同一契约内归一化重名（如 searchRooms/search_rooms）统一追加稳定哈希，避免依赖遍历顺序。 */
+    private void disambiguateModelNames(String sourceKey, List<ToolDefinition> tools) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (ToolDefinition tool : tools) {
+            counts.merge(tool.getName(), 1, Integer::sum);
+        }
+        for (ToolDefinition tool : tools) {
+            if (counts.getOrDefault(tool.getName(), 0) > 1) {
+                tool.setName(ToolNaming.disambiguate(tool.getName(), sourceKey, tool.getOperationKey()));
+            }
+        }
     }
 
     /**
@@ -283,11 +304,5 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
             return second.asText();
         }
         return fallback;
-    }
-
-    private String slug(String raw) {
-        Matcher matcher = PATH_PARAM.matcher(raw);
-        String cleaned = matcher.replaceAll("$1");
-        return cleaned.replaceAll("[^a-zA-Z0-9]+", "_").replaceAll("^_+|_+$", "").toLowerCase();
     }
 }

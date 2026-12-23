@@ -136,7 +136,7 @@ class AgentRunnerTest {
     void recallToolRunsLocallyAndNeverTouchesBusinessSystems() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
         when(planner.decide(anyList(), any()))
-                .thenReturn(toolCallResponse("c1", "recallHistory", "{\"keyword\":\"B305\"}"),
+                .thenReturn(toolCallResponse("c1", "platform__recall_history", "{\"keyword\":\"B305\"}"),
                         answerResponse("你之前查过 B305，当时还有空位"));
         when(toolRegistry.descriptors()).thenReturn(List.of());
         ChatMessage hit = new ChatMessage();
@@ -153,9 +153,9 @@ class AgentRunnerTest {
         verify(toolGateway, never()).callToolWithStatus(anyString(), anyString(), any());
         verify(planner, atLeast(1)).decide(anyList(), argThat(tools -> tools.stream()
                 .anyMatch(t -> HistoryRecallTool.TOOL_NAME.equals(t.getToolDefinition().name()))));
-        verify(events).toolCall(eq("recallHistory"), contains("B305"));
+        verify(events).toolCall(eq("platform__recall_history"), contains("B305"));
         verify(sessionService).appendMessage(eq("s1"), eq(ChatMessage.ROLE_TOOL),
-                contains("B305"), eq("recallHistory"), any());
+                contains("B305"), eq("platform__recall_history"), any());
         verify(events).answer("你之前查过 B305，当时还有空位");
     }
 

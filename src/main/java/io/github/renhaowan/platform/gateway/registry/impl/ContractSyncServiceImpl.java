@@ -165,7 +165,7 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     private StageResult<List<ToolDefinition>> parseContract(SourceSpec spec, String contract) {
         try {
             List<ToolDefinition> tools = importService.parse(
-                    agentProperties.getGatewayId(), contract, baseUrlOf(spec));
+                    agentProperties.getGatewayId(), spec.sourceKey(), contract, baseUrlOf(spec));
             return StageResult.success(tools);
         } catch (RuntimeException e) {
             return StageResult.failure(ToolSource.STATUS_FAILED, e);
@@ -178,7 +178,7 @@ public class ContractSyncServiceImpl implements ContractSyncService {
             return StageResult.success(registryService.applySnapshot(
                     agentProperties.getGatewayId(), spec.sourceKey(), tools));
         } catch (IllegalStateException e) {
-            // 同名工具仍被别的来源声明、或同一契约里工具名重复：整份放弃，保留上一版
+            // 契约内接口身份/模型名冲突等结构性问题：整份放弃，保留上一版
             return StageResult.failure(ToolSource.STATUS_CONFLICT, e);
         } catch (RuntimeException e) {
             return StageResult.failure(ToolSource.STATUS_FAILED, e);

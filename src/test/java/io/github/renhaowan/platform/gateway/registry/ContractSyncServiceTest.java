@@ -120,7 +120,9 @@ class ContractSyncServiceTest {
         assertThat(report.status()).isEqualTo(ToolSource.STATUS_OK);
         assertThat(report.added()).isEqualTo(1);
         ToolDefinition tool = appliedTools().get(0);
-        assertThat(tool.getName()).isEqualTo("cancel_thing");
+        assertThat(tool.getName()).isEqualTo("booking__cancel_thing");
+        assertThat(tool.getOperationKey()).isEqualTo("POST /api/v1/things/{}/cancel");
+        assertThat(tool.getOperationId()).isEqualTo("cancel_thing");
         assertThat(tool.getContractRequiredPermission()).isEqualTo("booking:cancel");
         assertThat(tool.getContractRequireConfirm()).isEqualTo(1);
         // 契约自称的 host 不可信：既然从 source.local 拉到，就发回 source.local

@@ -26,7 +26,7 @@ public class GetMyTokenUsageTool implements BuiltinTool {
             {"type":"object","properties":{"period":{"type":"string","enum":["current_session","today","7d","30d"],"description":"统计范围：current_session=当前会话，today=今天，7d=最近7天（含今天），30d=最近30天（含今天）；默认 today"}}}""";
 
     private static final String USAGE_HINT =
-            "getMyTokenUsage 参数无效：period 只能是 current_session、today、7d 或 30d。";
+            "platform__get_my_token_usage 参数无效：period 只能是 current_session、today、7d 或 30d。";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

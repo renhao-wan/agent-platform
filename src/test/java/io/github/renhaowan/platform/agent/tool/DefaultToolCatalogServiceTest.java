@@ -25,31 +25,31 @@ class DefaultToolCatalogServiceTest {
 
     @Test
     void mergesBusinessAndBuiltinDescriptorsAndFindsByName() {
-        ToolDescriptor business = new ToolDescriptor("search_rooms", "查询可用会议室",
+        ToolDescriptor business = new ToolDescriptor("booking__search_rooms", "查询可用会议室",
                 "{\"type\":\"object\"}", ToolOrigin.BUSINESS, null);
-        BuiltinTool builtin = builtin("getMyCapabilities", "查看权限");
+        BuiltinTool builtin = builtin("platform__get_my_capabilities", "查看权限");
         when(dynamicToolRegistry.descriptors()).thenReturn(List.of(business));
         when(builtinToolRegistry.tools()).thenReturn(List.of(builtin));
 
         ToolCatalogService catalog = new DefaultToolCatalogService(dynamicToolRegistry, builtinToolRegistry);
 
         assertThat(catalog.candidates()).extracting(ToolDescriptor::name)
-                .containsExactly("search_rooms", "getMyCapabilities");
-        assertThat(catalog.find("getMyCapabilities")).map(ToolDescriptor::origin)
+                .containsExactly("booking__search_rooms", "platform__get_my_capabilities");
+        assertThat(catalog.find("platform__get_my_capabilities")).map(ToolDescriptor::origin)
                 .contains(ToolOrigin.BUILTIN);
         assertThat(catalog.find("missing")).isEmpty();
     }
 
     @Test
     void callbackMaterializesModelDescriptionAndNeverExecutes() {
-        ToolDescriptor business = new ToolDescriptor("cancel_booking", "取消指定预订",
+        ToolDescriptor business = new ToolDescriptor("booking__cancel_booking", "取消指定预订",
                 "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}",
                 ToolOrigin.BUSINESS, "booking:cancel");
         ToolCatalogService catalog = new DefaultToolCatalogService(dynamicToolRegistry, builtinToolRegistry);
 
         ToolCallback callback = catalog.callbackOf(business);
 
-        assertThat(callback.getToolDefinition().name()).isEqualTo("cancel_booking");
+        assertThat(callback.getToolDefinition().name()).isEqualTo("booking__cancel_booking");
         assertThat(callback.getToolDefinition().description())
                 .isEqualTo("取消指定预订（此操作需要 booking:cancel 权限）");
         assertThat(callback.getToolDefinition().inputSchema()).contains("id");
@@ -59,12 +59,12 @@ class DefaultToolCatalogServiceTest {
 
     @Test
     void confirmFlagDelegatesToBusinessRegistryOnly() {
-        when(dynamicToolRegistry.requireConfirm("cancel_booking")).thenReturn(true);
-        when(dynamicToolRegistry.requireConfirm("recallHistory")).thenReturn(false);
+        when(dynamicToolRegistry.requireConfirm("booking__cancel_booking")).thenReturn(true);
+        when(dynamicToolRegistry.requireConfirm("platform__recall_history")).thenReturn(false);
         ToolCatalogService catalog = new DefaultToolCatalogService(dynamicToolRegistry, builtinToolRegistry);
 
-        assertThat(catalog.requireConfirm("cancel_booking")).isTrue();
-        assertThat(catalog.requireConfirm("recallHistory")).isFalse();
+        assertThat(catalog.requireConfirm("booking__cancel_booking")).isTrue();
+        assertThat(catalog.requireConfirm("platform__recall_history")).isFalse();
         assertThat(catalog.requireConfirm(null)).isFalse();
     }
 

@@ -24,12 +24,12 @@ class DefaultToolSelectionServiceTest {
 
     @Test
     void exposesAllCandidatesInOneUnifiedChannel() {
-        ToolDescriptor business = new ToolDescriptor("search_rooms", "查询会议室",
+        ToolDescriptor business = new ToolDescriptor("booking__search_rooms", "查询会议室",
                 "{\"type\":\"object\"}", ToolOrigin.BUSINESS, null);
-        ToolDescriptor builtin = new ToolDescriptor("getMyCapabilities", "查看权限",
+        ToolDescriptor builtin = new ToolDescriptor("platform__get_my_capabilities", "查看权限",
                 "{\"type\":\"object\"}", ToolOrigin.BUILTIN, null);
-        ToolCallback businessCallback = callback("search_rooms");
-        ToolCallback builtinCallback = callback("getMyCapabilities");
+        ToolCallback businessCallback = callback("booking__search_rooms");
+        ToolCallback builtinCallback = callback("platform__get_my_capabilities");
         when(toolCatalog.candidates()).thenReturn(List.of(business, builtin));
         when(toolCatalog.callbackOf(business)).thenReturn(businessCallback);
         when(toolCatalog.callbackOf(builtin)).thenReturn(builtinCallback);
@@ -38,7 +38,7 @@ class DefaultToolSelectionServiceTest {
 
         assertThat(selected)
                 .extracting(t -> t.getToolDefinition().name())
-                .containsExactly("search_rooms", "getMyCapabilities");
+                .containsExactly("booking__search_rooms", "platform__get_my_capabilities");
     }
 
     @Test

@@ -16,11 +16,11 @@ class BuiltinToolRegistryImplTest {
                 stub(PlatformToolNames.RECALL_HISTORY, "ok"),
                 stub(PlatformToolNames.GET_MY_CAPABILITIES, "cap")));
 
-        assertThat(registry.handles("recallHistory")).isTrue();
+        assertThat(registry.handles("platform__recall_history")).isTrue();
         assertThat(registry.handles("create")).isFalse();
         assertThat(registry.tools()).extracting(BuiltinTool::name)
-                .containsExactly("getMyCapabilities", "recallHistory");
-        assertThat(registry.execute("getMyCapabilities", new BuiltinToolContext("s1", null), "{}").text())
+                .containsExactly("platform__get_my_capabilities", "platform__recall_history");
+        assertThat(registry.execute("platform__get_my_capabilities", new BuiltinToolContext("s1", null), "{}").text())
                 .isEqualTo("cap");
     }
 
@@ -49,7 +49,7 @@ class BuiltinToolRegistryImplTest {
                     }
                 }));
 
-        BuiltinToolResult result = registry.execute("recallHistory", new BuiltinToolContext("s1", null), "{}");
+        BuiltinToolResult result = registry.execute("platform__recall_history", new BuiltinToolContext("s1", null), "{}");
 
         assertThat(result.isError()).isTrue();
         assertThat(result.text()).contains("暂不可用").doesNotContain("db password");

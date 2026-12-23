@@ -16,6 +16,8 @@ public final class ContractHashes {
     public static String of(ToolDefinition tool) {
         StringBuilder canonical = new StringBuilder();
         append(canonical, tool.getName());
+        append(canonical, tool.getOperationKey());
+        append(canonical, tool.getOperationId());
         append(canonical, tool.getHttpMethod());
         append(canonical, tool.getUrlTemplate());
         append(canonical, tool.getDescription());

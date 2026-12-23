@@ -48,12 +48,14 @@ class OpenApiImportServiceTest {
 
     @Test
     void parsesToolsWithOperationIdAndSchema() {
-        var tools = service.parse("gw1", OPENAPI, null);
+        var tools = service.parse("gw1", "booking", OPENAPI, null);
 
         assertThat(tools).hasSize(3);
 
         ToolDefinition search = tools.get(0);
-        assertThat(search.getName()).isEqualTo("search_rooms");
+        assertThat(search.getName()).isEqualTo("booking__search_rooms");
+        assertThat(search.getOperationKey()).isEqualTo("GET /api/v1/rooms");
+        assertThat(search.getOperationId()).isEqualTo("search_rooms");
         assertThat(search.getHttpMethod()).isEqualTo("GET");
         assertThat(search.getUrlTemplate()).isEqualTo("http://localhost:8090/api/v1/rooms");
         assertThat(search.getContractRequireConfirm()).isZero();
@@ -81,22 +83,66 @@ class OpenApiImportServiceTest {
                  "paths":{"/api/v1/bookings/{id}":{"get":{"summary":"详情",
                    "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}]}}}}
                 """;
-        var tools = service.parse("gw1", openapi, null);
+        var tools = service.parse("gw1", "booking", openapi, null);
 
-        assertThat(tools.get(0).getName()).isEqualTo("get_api_v1_bookings_id");
+        assertThat(tools.get(0).getName()).isEqualTo("booking__get_api_v1_bookings_id");
+        assertThat(tools.get(0).getOperationKey()).isEqualTo("GET /api/v1/bookings/{}");
         assertThat(json(tools.get(0).getInputSchema()).get("required").toString()).contains("id");
     }
 
     @Test
+    void sameOperationIdFromDifferentSourcesGetsDifferentNamesAndSameOperationKey() {
+        String openapi = """
+                {"openapi":"3.0.0","servers":[{"url":"http://h"}],
+                 "paths":{"/api/v1/items":{"post":{"operationId":"create","summary":"创建"}}}}
+                """;
+        var booking = service.parse("gw1", "booking", openapi, null);
+        var expense = service.parse("gw1", "expense", openapi, null);
+
+        assertThat(booking.get(0).getName()).isEqualTo("booking__create");
+        assertThat(expense.get(0).getName()).isEqualTo("expense__create");
+        assertThat(booking.get(0).getOperationKey()).isEqualTo(expense.get(0).getOperationKey());
+    }
+
+    @Test
+    void operationKeyIgnoresPathParameterName() {
+        String openapi = """
+                {"openapi":"3.0.0","servers":[{"url":"http://h"}],
+                 "paths":{"/api/v1/bookings/{bookingId}":{"get":{"operationId":"get_booking","summary":"详情"}}}}
+                """;
+        var tools = service.parse("gw1", "booking", openapi, null);
+
+        assertThat(tools.get(0).getOperationKey()).isEqualTo("GET /api/v1/bookings/{}");
+    }
+
+    @Test
+    void normalizedNameCollisionsInsideOneContractAreDisambiguatedDeterministically() {
+        String openapi = """
+                {"openapi":"3.0.0","servers":[{"url":"http://h"}],
+                 "paths":{
+                   "/api/v1/rooms":{"get":{"operationId":"searchRooms","summary":"查会议室"}},
+                   "/api/v1/spaces":{"get":{"operationId":"search_rooms","summary":"查场地"}}
+                 }}
+                """;
+        var tools = service.parse("gw1", "booking", openapi, null);
+
+        assertThat(tools).hasSize(2);
+        assertThat(tools).extracting(ToolDefinition::getName)
+                .doesNotHaveDuplicates()
+                .allSatisfy(name -> assertThat(name).startsWith("booking__search_rooms_")
+                        .hasSizeLessThanOrEqualTo(64).matches("[a-z0-9_]+"));
+    }
+
+    @Test
     void baseUrlOverrideWinsOverServers() {
-        var tools = service.parse("gw1", OPENAPI, "http://override:9999");
+        var tools = service.parse("gw1", "booking", OPENAPI, "http://override:9999");
 
         assertThat(tools.get(0).getUrlTemplate()).startsWith("http://override:9999/api/v1/rooms");
     }
 
     @Test
     void invalidJsonThrowsIllegalArgument() {
-        assertThatThrownBy(() -> service.parse("gw1", "{not-json", null))
+        assertThatThrownBy(() -> service.parse("gw1", "booking", "{not-json", null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -110,7 +156,7 @@ class OpenApiImportServiceTest {
                    "summary":"取消指定预订","description":"退订后不可恢复",
                    "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}]}}}}
                 """;
-        var tools = service.parse("gw1", openapi, null);
+        var tools = service.parse("gw1", "booking", openapi, null);
 
         assertThat(tools.get(0).getHttpMethod()).isEqualTo("POST");
         assertThat(tools.get(0).getContractRequireConfirm()).isZero();
@@ -125,7 +171,7 @@ class OpenApiImportServiceTest {
                    "summary":"取消指定预订",
                    "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}]}}}}
                 """;
-        var tools = service.parse("gw1", openapi, null);
+        var tools = service.parse("gw1", "booking", openapi, null);
 
         assertThat(tools.get(0).getHttpMethod()).isEqualTo("POST");
         assertThat(tools.get(0).getContractRequireConfirm()).isEqualTo(1);
@@ -141,14 +187,14 @@ class OpenApiImportServiceTest {
                    "get":{"operationId":"get_booking","summary":"查询预订详情",
                      "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}]}}}}
                 """;
-        var tools = service.parse("gw1", openapi, null);
+        var tools = service.parse("gw1", "booking", openapi, null);
 
         assertThat(tools).extracting(ToolDefinition::getName)
-                .containsExactlyInAnyOrder("cancel_booking", "get_booking");
+                .containsExactlyInAnyOrder("booking__cancel_booking", "booking__get_booking");
         // 权限声明绑在具体 operation 上，不是整份文档的全局属性
-        assertThat(tools).filteredOn(t -> "cancel_booking".equals(t.getName()))
+        assertThat(tools).filteredOn(t -> "booking__cancel_booking".equals(t.getName()))
                 .allSatisfy(t -> assertThat(t.getContractRequiredPermission()).isEqualTo("booking:cancel"));
-        assertThat(tools).filteredOn(t -> "get_booking".equals(t.getName()))
+        assertThat(tools).filteredOn(t -> "booking__get_booking".equals(t.getName()))
                 .allSatisfy(t -> assertThat(t.getContractRequiredPermission()).isNull());
     }
 
@@ -161,7 +207,7 @@ class OpenApiImportServiceTest {
                    "x-required-permission":{"value":"expense:approve"},
                    "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}]}}}}
                 """;
-        var tools = service.parse("gw1", openapi, null);
+        var tools = service.parse("gw1", "booking", openapi, null);
 
         assertThat(tools.get(0).getContractRequiredPermission()).isEqualTo("expense:approve");
     }
@@ -173,7 +219,7 @@ class OpenApiImportServiceTest {
                  "paths":{"/api/v1/rooms":{"get":{"operationId":"search_rooms","summary":"查询",
                    "x-required-permission":"   ","x-require-confirm":"false"}}}}
                 """;
-        var tools = service.parse("gw1", openapi, null);
+        var tools = service.parse("gw1", "booking", openapi, null);
 
         assertThat(tools.get(0).getContractRequiredPermission()).isNull();
         assertThat(tools.get(0).getContractRequireConfirm()).isZero();
@@ -192,7 +238,7 @@ class OpenApiImportServiceTest {
                    "summary":"创建预订","requestBody":{"required":true,"content":{"application/json":
                      {"schema":{"$ref":"#/components/schemas/CreateBookingRequest"}}}}}}}}
                 """;
-        var tools = service.parse("gw1", openapi, null);
+        var tools = service.parse("gw1", "booking", openapi, null);
 
         JsonNode body = json(tools.get(0).getInputSchema()).get("properties").get("body");
         assertThat(body.has("$ref")).isFalse();
@@ -213,7 +259,7 @@ class OpenApiImportServiceTest {
                    "requestBody":{"content":{"application/json":{
                      "schema":{"$ref":"#/components/schemas/Booking"}}}}}}}}
                 """;
-        var tools = service.parse("gw1", openapi, null);
+        var tools = service.parse("gw1", "booking", openapi, null);
 
         JsonNode room = json(tools.get(0).getInputSchema())
                 .get("properties").get("body").get("properties").get("room");
@@ -231,7 +277,7 @@ class OpenApiImportServiceTest {
                    "requestBody":{"content":{"application/json":{
                      "schema":{"$ref":"#/components/schemas/Node"}}}}}}}}
                 """;
-        var tools = service.parse("gw1", openapi, null);
+        var tools = service.parse("gw1", "booking", openapi, null);
 
         JsonNode body = json(tools.get(0).getInputSchema()).get("properties").get("body");
         // 首层展开、再往下绕回自身时截断成宽松的 object，既不报错也不无限展开
@@ -246,7 +292,7 @@ class OpenApiImportServiceTest {
                  "paths":{"/api/v1/bookings":{"get":{"operationId":"list","summary":"查询预订",
                    "parameters":[{"name":"pageSize","in":"query","schema":{"$ref":"#/components/schemas/PageSize"}}]}}}}
                 """;
-        var tools = service.parse("gw1", openapi, null);
+        var tools = service.parse("gw1", "booking", openapi, null);
 
         JsonNode pageSize = json(tools.get(0).getInputSchema()).get("properties").get("pageSize");
         assertThat(pageSize.get("type").asText()).isEqualTo("integer");
@@ -264,7 +310,7 @@ class OpenApiImportServiceTest {
                      {"name":"roomIds","in":"query","schema":{"type":"array","items":{"type":"integer"}}},
                      {"name":"page","in":"query","schema":{"type":"integer","minimum":1,"default":1}}]}}}}
                 """;
-        JsonNode props = json(service.parse("gw1", openapi, null).get(0).getInputSchema()).get("properties");
+        JsonNode props = json(service.parse("gw1", "booking", openapi, null).get(0).getInputSchema()).get("properties");
 
         assertThat(props.get("status").get("enum").toString()).contains("BOOKED", "CANCELLED");
         assertThat(props.get("status").get("default").asText()).isEqualTo("BOOKED");
@@ -282,7 +328,7 @@ class OpenApiImportServiceTest {
                      "content":{"application/json":{"schema":{"type":"object",
                        "properties":{"roomId":{"type":"integer"}}}}}}]}}}}
                 """;
-        JsonNode filter = json(service.parse("gw1", openapi, null).get(0).getInputSchema())
+        JsonNode filter = json(service.parse("gw1", "booking", openapi, null).get(0).getInputSchema())
                 .get("properties").get("filter");
 
         assertThat(filter.get("type").asText()).isEqualTo("object");
@@ -302,7 +348,7 @@ class OpenApiImportServiceTest {
                      "schema":{"$ref":"#/definitions/request.LoginReq"}}]}}}}
                 """;
 
-        var tools = service.parse("gw1", swagger2, null);
+        var tools = service.parse("gw1", "booking", swagger2, null);
 
         assertThat(tools).hasSize(1);
         ToolDefinition login = tools.get(0);
@@ -324,7 +370,7 @@ class OpenApiImportServiceTest {
                      {"name":"status","in":"query","type":"string","enum":["open","done"]}]}}}}
                 """;
 
-        JsonNode props = json(service.parse("gw1", swagger2, null).get(0).getInputSchema())
+        JsonNode props = json(service.parse("gw1", "booking", swagger2, null).get(0).getInputSchema())
                 .get("properties");
 
         assertThat(props.get("page").get("type").asText()).isEqualTo("integer");
@@ -341,7 +387,7 @@ class OpenApiImportServiceTest {
                   "x-required-permission":"iot:admin","x-require-confirm":true}}}}
                 """;
 
-        ToolDefinition tool = service.parse("gw1", swagger2, "http://localhost:8080").get(0);
+        ToolDefinition tool = service.parse("gw1", "booking", swagger2, "http://localhost:8080").get(0);
 
         assertThat(tool.getContractRequiredPermission()).isEqualTo("iot:admin");
         assertThat(tool.getContractRequireConfirm()).isEqualTo(1);

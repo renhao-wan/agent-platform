@@ -27,7 +27,15 @@ public class ToolDefinition {
 
     private String gatewayId;
 
+    /** 模型可见名称：{@code <来源命名空间>__<动作>}，网关内唯一 */
     private String name;
+
+    /** 稳定接口身份：{@code METHOD 归一化路径}，对账匹配与治理继承以此为准 */
+    private String operationKey;
+
+    /** 契约原始 operationId（可空，仅作展示与命名提示） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String operationId;
 
     /** 契约来源标识；工具只能由来源对账写入，因此非空 */
     private String sourceKey;

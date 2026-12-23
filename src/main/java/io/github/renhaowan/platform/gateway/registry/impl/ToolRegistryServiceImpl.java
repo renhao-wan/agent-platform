@@ -9,7 +9,6 @@ import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import io.github.renhaowan.platform.gateway.registry.mapper.ToolDefinitionMapper;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +74,9 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             String like = QueryKeywords.likePattern(k.toLowerCase());
             query.and(w -> w.apply("LOWER(name) LIKE {0}", like)
                     .or().apply("LOWER(description) LIKE {0}", like)
-                    .or().apply("LOWER(source_key) LIKE {0}", like));
+                    .or().apply("LOWER(source_key) LIKE {0}", like)
+                    .or().apply("LOWER(operation_key) LIKE {0}", like)
+                    .or().apply("LOWER(operation_id) LIKE {0}", like));
         }
         return query;
     }
@@ -83,11 +84,22 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
     @Override
     @Transactional
     public SnapshotResult applySnapshot(String gatewayId, String sourceKey, List<ToolDefinition> desired) {
+        Map<String, ToolDefinition> byOperationKey = new LinkedHashMap<>();
         Map<String, ToolDefinition> byName = new LinkedHashMap<>();
         for (ToolDefinition tool : desired) {
-            if (PlatformToolNames.RESERVED.contains(tool.getName())) {
+            if (tool.getName() == null || tool.getName().isBlank()) {
+                throw new IllegalStateException("工具缺少模型名称");
+            }
+            if (tool.getOperationKey() == null || tool.getOperationKey().isBlank()) {
+                throw new IllegalStateException("工具缺少接口身份：" + tool.getName());
+            }
+            if (PlatformToolNames.RESERVED.contains(tool.getName())
+                    || tool.getName().startsWith(PlatformToolNames.NAMESPACE + "__")) {
                 throw new IllegalStateException("工具名与平台内部工具冲突：" + tool.getName()
-                        + " 为保留名；请在契约中修改 operationId");
+                        + " 为平台保留名");
+            }
+            if (byOperationKey.putIfAbsent(tool.getOperationKey(), tool) != null) {
+                throw new IllegalStateException("契约内接口身份重复：" + tool.getOperationKey());
             }
             if (byName.putIfAbsent(tool.getName(), tool) != null) {
                 throw new IllegalStateException("契约内工具名重复：" + tool.getName());
@@ -97,27 +109,49 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
         List<ToolDefinition> existingForSource = mapper.selectList(new QueryWrapper<ToolDefinition>()
                 .eq("gateway_id", gatewayId)
                 .eq("source_key", sourceKey));
-        List<ToolDefinition> named = byName.isEmpty() ? List.of()
-                : mapper.selectList(new QueryWrapper<ToolDefinition>()
-                        .eq("gateway_id", gatewayId)
-                        .in("name", byName.keySet()));
-        Map<String, ToolDefinition> existingByName = new LinkedHashMap<>();
-        named.forEach(tool -> existingByName.put(tool.getName(), tool));
+        Map<String, ToolDefinition> existingByOperationKey = new LinkedHashMap<>();
+        for (ToolDefinition old : existingForSource) {
+            if (old.getOperationKey() != null && !old.getOperationKey().isBlank()) {
+                existingByOperationKey.put(old.getOperationKey(), old);
+            }
+        }
 
-        // 写入前先整体判冲突：同名工具仍由别的来源声明时，本次对账整份放弃，保留上一版状态
-        for (ToolDefinition tool : desired) {
-            ToolDefinition old = existingByName.get(tool.getName());
-            if (old != null && Integer.valueOf(1).equals(old.getPresent())
-                    && old.getSourceKey() != null && !old.getSourceKey().equals(sourceKey)) {
-                throw new IllegalStateException("工具名冲突：" + tool.getName()
-                        + " 已由来源 " + old.getSourceKey() + " 声明；请先从旧契约移除或改名");
+        // 模型函数名在网关内必须唯一：正常命名带来源命名空间不会冲突，这里兜底来源规范化撞名
+        if (!byName.isEmpty()) {
+            List<ToolDefinition> activeNamed = mapper.selectList(new QueryWrapper<ToolDefinition>()
+                    .eq("gateway_id", gatewayId)
+                    .eq("present", 1)
+                    .in("name", byName.keySet()));
+            for (ToolDefinition old : activeNamed) {
+                if (old.getSourceKey() != null && !old.getSourceKey().equals(sourceKey)) {
+                    throw new IllegalStateException("工具名冲突：" + old.getName()
+                            + " 已由来源 " + old.getSourceKey() + " 声明");
+                }
             }
         }
 
         int added = 0;
         int updated = 0;
         int unchanged = 0;
+        int stale = 0;
+        List<String> staleNames = new ArrayList<>();
         List<BreakingChange> breaking = new ArrayList<>();
+
+        // 先把本来源已不在契约中的条目软下线，避免新工具复用同一模型名时撞唯一索引
+        Set<String> desiredKeys = byOperationKey.keySet();
+        for (ToolDefinition old : existingForSource) {
+            String key = old.getOperationKey();
+            boolean stillDesired = key != null && desiredKeys.contains(key);
+            if (stillDesired || !Integer.valueOf(1).equals(old.getPresent())) {
+                continue;
+            }
+            old.setPresent(0);
+            old.setUpdatedAt(LocalDateTime.now());
+            mapper.updateById(old);
+            stale++;
+            staleNames.add(old.getName());
+            breaking.add(new BreakingChange(old.getName(), "REMOVED_ENDPOINT", "契约中已不存在"));
+        }
 
         for (ToolDefinition tool : desired) {
             String hash = ContractHashes.of(tool);
@@ -125,7 +159,7 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             tool.setContractHash(hash);
             tool.setPresent(1);
 
-            ToolDefinition old = existingByName.get(tool.getName());
+            ToolDefinition old = existingByOperationKey.get(tool.getOperationKey());
             if (old == null) {
                 // 全量导入不等于全量开放：新工具进入目录后默认禁用，由管理员挑选启用并配置治理策略
                 tool.setEnabled(0);
@@ -166,20 +200,7 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             updated++;
         }
 
-        Set<String> desiredNames = new HashSet<>(byName.keySet());
-        List<String> staleNames = new ArrayList<>();
-        for (ToolDefinition old : existingForSource) {
-            if (desiredNames.contains(old.getName()) || !Integer.valueOf(1).equals(old.getPresent())) {
-                continue;
-            }
-            old.setPresent(0);
-            old.setUpdatedAt(LocalDateTime.now());
-            mapper.updateById(old);
-            staleNames.add(old.getName());
-            breaking.add(new BreakingChange(old.getName(), "REMOVED_ENDPOINT", "契约中已不存在"));
-        }
-
-        return new SnapshotResult(added, updated, unchanged, staleNames.size(), staleNames, breaking);
+        return new SnapshotResult(added, updated, unchanged, stale, staleNames, breaking);
     }
 
     @Override

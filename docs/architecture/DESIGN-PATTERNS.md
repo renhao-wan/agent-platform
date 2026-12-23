@@ -93,7 +93,7 @@ ToolAccessService（闸门 2）→ 出站身份策略 → GenericHttpForwarder
 5. **2026-12-23：统一工具描述，工具选择层后置**
    - `ToolDescriptor` 收敛为一个记录（名称、描述、输入 Schema、来源类型、可选权限要求），不再拆分业务/内置描述子类型；`ToolCatalogService` 只提供统一候选清单与 `find` / `requireConfirm` / `callbackOf`；
    - `ToolSelectionService` 收口本轮工具清单，`DefaultToolSelectionService` 当前将全部启用工具放入同一候选通道全量下发；按类型拆链的词面选择、关键词字段、路由责任链及其工厂/配置全部删除，后续选择策略在统一通道上单独设计；
-   - `BuiltinTool` + `BuiltinToolRegistry` 保留统一声明与进程内只读执行，首批 `recallHistory`、`getMyCapabilities`、`listMySystems`、`getMyTokenUsage`；内置工具名称登记到 `PlatformToolNames.RESERVED`，不写工具表、不参与契约同步和来源凭证转发；
+   - `BuiltinTool` + `BuiltinToolRegistry` 保留统一声明与进程内只读执行，首批 `platform__recall_history`、`platform__get_my_capabilities`、`platform__list_my_systems`、`platform__get_my_token_usage`；内置工具名称登记到 `PlatformToolNames.RESERVED`，不写工具表、不参与契约同步和来源凭证转发；
    - 管理后台统一入口 `GET /admin/tools` 只返回公共字段（含统一 `updatedAt`，内置工具取注册表加载时间）与业务工具可选嵌套 `business` 详情；页面为统一列表（工具类型仅作筛选条件），内置工具与外置工具使用同一套展示组件与文案，详情与治理策略均用居中弹窗，不展示或搜索关键词。
 
 ## 5. 不变量与工程约定

@@ -79,6 +79,8 @@ class ProtocolAdminControllerTest {
                 .andExpect(jsonPath("$.data.items[0].business.confirmOverridden").value(true))
                 .andExpect(jsonPath("$.data.items[0].business.enabled").value(false))
                 .andExpect(jsonPath("$.data.items[0].business.sourceKey").value("booking"))
+                .andExpect(jsonPath("$.data.items[0].business.operationKey").value("POST /api/bookings/{}/cancel"))
+                .andExpect(jsonPath("$.data.items[0].business.operationId").value("cancel_booking"))
                 .andExpect(jsonPath("$.data.items[0].builtin").doesNotExist())
                 .andExpect(jsonPath("$.data.total").value(1));
     }
@@ -105,9 +107,9 @@ class ProtocolAdminControllerTest {
 
     @Test
     void listBuiltinUsesOnlyCommonFieldsWithoutBusinessDetail() throws Exception {
-        BuiltinTool capabilities = builtin("getMyCapabilities", "查看当前用户能力",
+        BuiltinTool capabilities = builtin("platform__get_my_capabilities", "查看当前用户能力",
                 "{\"type\":\"object\",\"properties\":{}}");
-        BuiltinTool usage = builtin("getMyTokenUsage", "查看 Token 用量",
+        BuiltinTool usage = builtin("platform__get_my_token_usage", "查看 Token 用量",
                 "{\"type\":\"object\",\"properties\":{\"period\":{\"type\":\"string\","
                         + "\"enum\":[\"today\",\"7d\"],\"description\":\"统计范围\"}},"
                         + "\"required\":[\"period\"]}");
@@ -117,7 +119,7 @@ class ProtocolAdminControllerTest {
                         .param("type", "builtin").param("keyword", "token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(1))
-                .andExpect(jsonPath("$.data.items[0].name").value("getMyTokenUsage"))
+                .andExpect(jsonPath("$.data.items[0].name").value("platform__get_my_token_usage"))
                 .andExpect(jsonPath("$.data.items[0].origin").value("builtin"))
                 .andExpect(jsonPath("$.data.items[0].parameters[0].name").value("period"))
                 .andExpect(jsonPath("$.data.items[0].parameters[0].required").value(true))
@@ -132,17 +134,16 @@ class ProtocolAdminControllerTest {
     @Test
     void listMergesAndSortsBothOriginsByName() throws Exception {
         ToolDefinition business = tool();
-        business.setName("cancel_booking");
         when(registry.listAll("gw1", null, null, null)).thenReturn(List.of(business));
         when(builtinTools.tools()).thenReturn(List.of(
-                builtin("getMyCapabilities", "查看当前用户能力", "{\"type\":\"object\"}")));
+                builtin("platform__get_my_capabilities", "查看当前用户能力", "{\"type\":\"object\"}")));
 
         mvc.perform(get("/admin/tools"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(2))
                 .andExpect(jsonPath("$.data.items[0].name").value("cancel_booking"))
                 .andExpect(jsonPath("$.data.items[0].origin").value("business"))
-                .andExpect(jsonPath("$.data.items[1].name").value("getMyCapabilities"))
+                .andExpect(jsonPath("$.data.items[1].name").value("platform__get_my_capabilities"))
                 .andExpect(jsonPath("$.data.items[1].origin").value("builtin"));
     }
 
@@ -150,7 +151,7 @@ class ProtocolAdminControllerTest {
     void builtinRowsExcludedWhenBusinessOnlyFiltersApplied() throws Exception {
         when(registry.listAll("gw1", null, "booking", null)).thenReturn(List.of(tool()));
         when(builtinTools.tools()).thenReturn(List.of(
-                builtin("getMyCapabilities", "查看当前用户能力", "{\"type\":\"object\"}")));
+                builtin("platform__get_my_capabilities", "查看当前用户能力", "{\"type\":\"object\"}")));
 
         mvc.perform(get("/admin/tools").param("sourceKey", "booking"))
                 .andExpect(status().isOk())
@@ -252,6 +253,8 @@ class ProtocolAdminControllerTest {
         tool.setDescription("取消指定预订");
         tool.setHttpMethod("POST");
         tool.setUrlTemplate("http://h/api/bookings/{id}/cancel");
+        tool.setOperationKey("POST /api/bookings/{}/cancel");
+        tool.setOperationId("cancel_booking");
         tool.setInputSchema("{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\","
                 + "\"description\":\"预订编号\"}},\"required\":[\"id\"]}");
         tool.setSourceKey("booking");

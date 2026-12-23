@@ -86,8 +86,8 @@ class ToolCatalogControllerTest {
         mockMvc.perform(get("/api/v1/tools")
                         .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.name == 'getMyCapabilities')]").isNotEmpty())
-                .andExpect(jsonPath("$[?(@.name == 'recallHistory')]").isNotEmpty());
+                .andExpect(jsonPath("$[?(@.name == 'platform__get_my_capabilities')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.name == 'platform__recall_history')]").isNotEmpty());
     }
 
     private static ToolDescriptor business(String name, String description, String requiredPermission) {

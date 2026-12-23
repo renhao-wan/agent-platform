@@ -61,7 +61,7 @@
 │  ② Agent 运行时【已实现】                                         │
 │     ReAct 显式循环：规划 → 工具调用 → 观察 → 反思 → 回答             │
 │     SSE 分阶段直播 · 上下文裁剪 · Token 打点 · 敏感操作挂起等确认     │
-│     平台内置工具进程内只读执行：recallHistory / 能力 / 可用系统 / Token 用量  │
+│     平台内置工具进程内只读执行：platform__recall_history / 能力 / 可用系统 / Token 用量  │
 │                    │ ToolGateway（进程内方法调用）                  │
 │  ③ 工具层【已实现】                                               │
 │     OpenAPI → Tool 自动注册                                       │
@@ -266,7 +266,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 
 | 决策 | 一句话理由 |
 |---|---|
-| 滑窗 + 计数压缩标记（决策 03） | 纯滑窗丢关键事实、纯 LLM 摘要成本翻倍；标记只留规模，细节靠 `recallHistory` 调回。裁剪收益与代价的实测数字见 [README 性能数据](../../README.md#性能数据) |
+| 滑窗 + 计数压缩标记（决策 03） | 纯滑窗丢关键事实、纯 LLM 摘要成本翻倍；标记只留规模，细节靠 `platform__recall_history` 调回。裁剪收益与代价的实测数字见 [README 性能数据](../../README.md#性能数据) |
 | 统一工具描述、选择策略后置（决策 04） | 业务工具与内置工具共用同一种 `ToolDescriptor`，不按类型拆分；关键词不进入工具模型、契约、工具表与管理页面；`ToolSelectionService` 当前全量下发，具体选择策略后续在统一候选通道上单独设计；业务治理与来源信息留在管理视图，见 [决策 04](../decisions/04-工具前置路由.md) |
 | 会话记忆用内部工具调回而非 RAG（决策 05） | 对话消息短碎、上下文依赖强，嵌入质量天然差；把 RAG 推迟到规模证明它必要的时刻 |
 | 进程内工具调用，删除 MCP 协议层与自环（决策 06） | 自环理由只有"预留拆分部署"且从未兑现，代价是每次调用多一跳网络、异常跨协议层 |
@@ -275,6 +275,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 | 调用方隔离与身份联邦（决策 11） | `cid` 是调用方身份不是授权；出站映射替代同 id 假设且无映射 fail-closed；exchange 只接受已验签外部身份 + 有效调用方凭证 |
 | 契约按来源做快照对账（决策 08） | 每轮拿契约推导的期望状态与库内状态收敛：新增、更新、软下线；`present` 与人工治理状态分离，失败保留 last-known-good |
 | 工具契约与管理员治理分离（决策 15） | 契约同步只写接口事实与可选建议声明；启用、权限要求、人工确认由管理员在工具目录配置且不被同步覆盖；新工具默认禁用，权限设计对不能改源码的存量后台同样生效 |
+| 工具命名与稳定身份分离（决策 18） | 模型名统一 `<来源>__<动作>`，内置工具占 `platform__` 命名空间；对账按 HTTP 方法 + 归一化路径匹配，`operationId` 改名只更新模型名、保留治理状态；不同来源同名 `operationId` 可并存，见 [决策 18](../decisions/18-工具命名与稳定身份.md) |
 | 来源静态配置 + 主动轮询（决策 09） | 变更源不在业务进程内，推模型要求业务改造；拉模型天然自愈。发现层与对账层解耦，演进路径见决策 09 |
 | 可观测性落地（决策 12） | traceId 走 MDC 不引入 OTel；指标沿用 Micrometer 并开启直方图桶；告警转发器独立于平台进程；Loki + Promtail 保留 7 天；监控组件走 `monitoring` profile 且只绑回环，见 [OBSERVABILITY.md](OBSERVABILITY.md) |
 | 飞书门面（决策 13） | 同进程 `feishu/` + 官方 `oapi-sdk-java` 长连接；抽 `AgentEventListener` + `ChatTurnService` 让管理后台对话调试与飞书复用同一套循环；事件幂等去重 + 私聊会话映射；CardKit 节流合并 + sequence 严格递增 + 独立确认卡片（3 秒内内存应答、校验发起人），见 [决策 13](../decisions/13-飞书门面.md) |

@@ -50,11 +50,12 @@
 
 ### 3.2 工具名
 
-- 必须：每个 operation 有稳定、唯一、可读的 `operationId`。
-- 缺失时平台会用 `方法_路径` 生成 slug 兜底，工具仍能注册，但名字不可读、改路径就改名，模型选择准确率明显下降。
-- 工具名在整个平台内是全局命名空间：两个来源出现同名工具时，后对账的那份契约整份放弃（状态 `CONFLICT`），不会部分写入。
-- 不得占用平台保留名：`recallHistory`、`getMyCapabilities`、`listMySystems`、`getMyTokenUsage` 是平台内置工具名，业务契约若使用会让整份契约被拒绝（`CONFLICT`）。这类工具由 Agent 运行时经内置工具注册表本地执行，不经过业务系统。
-- `operationId` 一经上线不要随意改：改名等于删旧建新，模型的历史经验与人工启停状态都会断掉。
+- 平台生成的模型可见工具名固定为 `<来源命名空间>__<动作>`，例如 `booking__search_available_rooms`、`expense__create`。
+- 动作优先取 `operationId`，缺失时用 `方法_路径` 兜底；统一转换为小写 `snake_case`，只保留 `[a-z0-9_]`，最长 64 个字符。超长或同一契约内归一化重名时追加 8 位稳定哈希。
+- 不同来源可以有相同的 `operationId`（例如都叫 `create`），平台通过来源命名空间区分（`booking__create` 与 `expense__create`），不会再整份拒绝。
+- 平台对账使用 HTTP 方法与归一化路径生成稳定接口身份（path 参数名归一为 `{}`）；`operationId` 改名只更新模型显示名，不丢失管理员已配置的启用、权限与确认状态。改接口路径或 HTTP 方法才会被视为新工具。
+- 平台内置工具使用保留命名空间 `platform__...`（`platform__recall_history`、`platform__get_my_capabilities`、`platform__list_my_systems`、`platform__get_my_token_usage`），由 Agent 运行时经内置工具注册表本地执行，不经过业务系统；业务来源不能占用 `platform` 命名空间。
+- 建议为每个 operation 写稳定、唯一、可读的 `operationId`：它不决定工具身份，但决定模型函数名的可读性。
 
 ### 3.3 描述
 
@@ -215,8 +216,9 @@ x-require-confirm: true
 | 契约抓取失败或解析失败 | 来源状态记 `FAILED` 与 `last_error`；保留上一版工具与指纹（last-known-good），不软下线任何工具，启动流程也不中断 |
 | 某次对账后接口从契约消失 | 工具 `present=0` 软下线，不删行；重新出现时复活，人工启用与治理策略保留 |
 | 新接口首次出现在契约中 | 登记到工具目录但默认禁用，管理员在工具目录启用并配置治理策略后才对模型开放 |
-| 两个来源声明同名工具 | 整份契约放弃，状态 `CONFLICT`，保留上一版；不会写出半新半旧状态 |
-| 契约内工具名重复 | 同上，整份放弃 |
+| 同一契约内接口身份重复或归一化模型名重复 | 整份契约放弃，状态 `CONFLICT`，保留上一版；不会写出半新半旧状态 |
+| 不同来源出现相同 `operationId` | 正常并存：模型名自动加来源命名空间（如 `booking__create` / `expense__create`） |
+| 不同来源异常产生相同模型名（如来源键规范化后撞名） | 整份契约放弃并标记 `CONFLICT`，保护网关内模型名唯一 |
 | 权限被收紧、撤销或变更，端点变化，新增必填参数，参数类型变化 | 记 `PERMISSION_RESTRICTED` / `PERMISSION_REMOVED` / `PERMISSION_CHANGED` / `ENDPOINT_CHANGED` / `REQUIRED_PARAM_ADDED` / `PARAM_TYPE_CHANGED`，写管理端与 `platform.contract.breaking` 指标；只告警，不阻断 |
 | 后端超时、非 2xx、返回非 JSON | 统一包装为 `isError=true` 的文本观察，循环不中断 |
 | 响应过大 | 截断到 8KB |
@@ -249,8 +251,8 @@ x-require-confirm: true
 契约
 
 - [ ] `/v3/api-docs` 可匿名访问，返回 OpenAPI 3.x JSON
-- [ ] 每个 operation 有稳定唯一的 `operationId`
-- [ ] 没有占用平台保留名（`recallHistory` / `getMyCapabilities` / `listMySystems` / `getMyTokenUsage`）
+- [ ] 每个 operation 建议有稳定可读的 `operationId`（缺失时按方法+路径生成模型名）
+- [ ] 没有占用平台保留命名空间（`platform__...`）
 - [ ] 每个 operation 的 `summary` 是动作句
 - [ ] path 参数声明了 `required: true`
 - [ ] 请求体是 `application/json`（无文件上传或表单）

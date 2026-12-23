@@ -57,7 +57,7 @@ public class ProtocolAdminController {
                     schema, parseParameters(schema), t.getUpdatedAt(),
                     new BusinessToolDetail(
                             t.getId(), t.getHttpMethod(), t.getUrlTemplate(), t.getSourceKey(),
-                            t.getContractHash(),
+                            t.getOperationKey(), t.getOperationId(), t.getContractHash(),
                             t.effectiveRequireConfirm(), t.effectiveRequiredPermission(),
                             t.getContractRequireConfirm() != null && t.getContractRequireConfirm() == 1,
                             t.getContractRequiredPermission(),
@@ -74,9 +74,10 @@ public class ProtocolAdminController {
         }
     }
 
-    /** 业务工具特有字段：来源连接、HTTP 与管理员治理状态。 */
+    /** 业务工具特有字段：来源连接、接口身份、HTTP 与管理员治理状态。 */
     public record BusinessToolDetail(Long id, String httpMethod, String urlTemplate,
-                                     String sourceKey, String contractHash,
+                                     String sourceKey, String operationKey, String operationId,
+                                     String contractHash,
                                      boolean requireConfirm, String requiredPermission,
                                      boolean contractRequireConfirm, String contractRequiredPermission,
                                      boolean permissionOverridden, boolean confirmOverridden,
