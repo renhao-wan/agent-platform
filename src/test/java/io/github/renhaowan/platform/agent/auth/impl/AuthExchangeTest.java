@@ -94,7 +94,7 @@ class AuthExchangeTest {
 
         JwtService.TokenClaims claims = jwtService.parse(result.token());
         assertThat(claims.uid()).isEqualTo(1L);
-        assertThat(claims.clientId()).isEqualTo("console");
+        assertThat(claims.clientId()).isEqualTo("admin");
         assertThat(result.roles()).containsExactly("ADMIN");
         assertThat(result.permissions()).containsExactly("*");
         verify(localProvider).verify(any());

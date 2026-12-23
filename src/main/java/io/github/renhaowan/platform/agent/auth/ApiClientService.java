@@ -15,7 +15,7 @@ import java.util.Optional;
  */
 public interface ApiClientService {
 
-    String CONSOLE_CLIENT_ID = "console";
+    String CONSOLE_CLIENT_ID = "admin";
     String FEISHU_CLIENT_ID = "feishu";
 
     String AUTH_ACCOUNT_SESSION = "account-session";

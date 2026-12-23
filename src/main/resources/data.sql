@@ -32,7 +32,7 @@ ON CONFLICT DO NOTHING;
 
 -- 调用方隔离：管理后台与飞书机器人也是统一的调用方记录，只是认证方式由平台提供。
 INSERT INTO api_client (client_id, name, secret_hash, enabled, auth_type)
-VALUES ('console', '管理后台', NULL, 1, 'account-session')
+VALUES ('admin', '管理后台', NULL, 1, 'account-session')
 ON CONFLICT (client_id) DO UPDATE SET name = EXCLUDED.name, auth_type = EXCLUDED.auth_type;
 INSERT INTO api_client (client_id, name, secret_hash, enabled, auth_type)
 VALUES ('feishu', '飞书机器人', NULL, 1, 'feishu-event')

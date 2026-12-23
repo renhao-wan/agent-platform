@@ -21,7 +21,7 @@ public class TokenRecorderImpl implements TokenRecorder {
         try {
             LlmUsage usage = new LlmUsage();
             usage.setSessionKey(sessionKey);
-            usage.setClientId(clientId == null || clientId.isBlank() ? "console" : clientId);
+            usage.setClientId(clientId == null || clientId.isBlank() ? "admin" : clientId);
             usage.setPhase(phase);
             usage.setModel(model);
             usage.setPromptTokens(promptTokens == null ? 0 : promptTokens);
