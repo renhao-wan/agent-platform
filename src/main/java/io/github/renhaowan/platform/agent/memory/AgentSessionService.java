@@ -31,8 +31,23 @@ public interface AgentSessionService {
     /** 管理端：按调用方汇总 LLM 用量。 */
     UsageSummary usageOfClient(String clientId);
 
-    /** 管理端会话视图。 */
-    record ClientSessionView(String sessionKey, Long userId, String clientId, LocalDateTime createdAt) {
+    /** 管理端：按调用方汇总最近 days 个自然日的 LLM 用量（含零用量日期）。 */
+    UsageTrend usageTrendOfClient(String clientId, int days);
+
+    /** 管理端：汇总全部调用方最近 days 个自然日的 LLM 用量（平台级概览）。 */
+    UsageTrend platformUsageTrend(int days);
+
+    /** 单日用量点：date 为 yyyy-MM-dd。 */
+    record UsageDailyPoint(String date, int calls, int promptTokens, int completionTokens, int totalTokens) {
+    }
+
+    /** 按天聚合用量趋势；days 限制在 1..30。 */
+    record UsageTrend(int days, List<UsageDailyPoint> points) {
+    }
+
+    /** 管理端会话视图：title 优先取自定义名称，否则取首条用户消息。 */
+    record ClientSessionView(String sessionKey, String title, Long userId, String clientId,
+                             LocalDateTime createdAt) {
     }
 
     void appendMessage(String sessionKey, String role, String content, String toolName,

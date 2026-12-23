@@ -15,6 +15,7 @@ import io.github.renhaowan.platform.agent.memory.mapper.ChatMessageMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.ChatSessionMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.CheckpointMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.LlmUsageMapper;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -124,6 +125,76 @@ class AgentSessionServiceImplTest {
                 ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper.class);
         verify(sessionMapper).selectList(captor.capture());
         assertThat(captor.getValue().getSqlSegment()).contains("client_id");
+    }
+
+    @Test
+    void usageTrendFillsZeroDaysAndAggregatesByDate() {
+        LocalDate today = LocalDate.now();
+        when(usageMapper.selectList(any())).thenReturn(List.of(
+                usageAt(today.minusDays(1), 100, 20),
+                usageAt(today.minusDays(1), 50, 10),
+                usageAt(today.minusDays(5), 200, 0),
+                usageAt(today.minusDays(20), 999, 1)));
+
+        AgentSessionService.UsageTrend trend = service.usageTrendOfClient("console", 7);
+
+        assertThat(trend.days()).isEqualTo(7);
+        assertThat(trend.points()).hasSize(7);
+        assertThat(trend.points().get(6).date()).isEqualTo(today.toString());
+        assertThat(trend.points().get(6).calls()).isZero();
+        AgentSessionService.UsageDailyPoint yesterday = trend.points().get(5);
+        assertThat(yesterday.calls()).isEqualTo(2);
+        assertThat(yesterday.promptTokens()).isEqualTo(150);
+        assertThat(yesterday.completionTokens()).isEqualTo(30);
+        assertThat(yesterday.totalTokens()).isEqualTo(180);
+        assertThat(trend.points().get(1).totalTokens()).isEqualTo(200);
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.QueryWrapper> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper.class);
+        verify(usageMapper).selectList(captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("client_id").contains("created_at");
+    }
+
+    @Test
+    void platformUsageTrendAggregatesAllClientsWithoutClientFilter() {
+        LocalDate today = LocalDate.now();
+        when(usageMapper.selectList(any())).thenReturn(List.of(
+                usageAt(today, 100, 20),
+                usageAt(today, 50, 10)));
+
+        AgentSessionService.UsageTrend trend = service.platformUsageTrend(7);
+
+        assertThat(trend.points()).hasSize(7);
+        AgentSessionService.UsageDailyPoint todayPoint = trend.points().get(6);
+        assertThat(todayPoint.calls()).isEqualTo(2);
+        assertThat(todayPoint.totalTokens()).isEqualTo(180);
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.QueryWrapper> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper.class);
+        verify(usageMapper).selectList(captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("created_at").doesNotContain("client_id");
+    }
+
+    @Test
+    void usageTrendWindowIsClampedToOneThroughThirtyDays() {
+        when(usageMapper.selectList(any())).thenReturn(List.of());
+
+        assertThat(service.usageTrendOfClient("console", 0).points()).hasSize(1);
+        assertThat(service.usageTrendOfClient("console", 99).points()).hasSize(30);
+    }
+
+    @Test
+    void listClientSessionsIncludeDisplayTitle() {
+        ChatSession withCustomTitle = session("sk-custom", 7L, LocalDateTime.of(2026, 10, 20, 10, 0));
+        withCustomTitle.setClientId("console");
+        withCustomTitle.setTitle("我的排查记录");
+        ChatSession derived = session("sk-derived", 7L, LocalDateTime.of(2026, 10, 19, 10, 0));
+        derived.setClientId("console");
+        when(sessionMapper.selectList(any())).thenReturn(List.of(withCustomTitle, derived));
+        when(messageMapper.selectList(any())).thenReturn(List.of(
+                message("sk-derived", ChatMessage.ROLE_USER, "帮我查报销单")));
+
+        assertThat(service.listSessionsByClient("console"))
+                .extracting(AgentSessionService.ClientSessionView::title)
+                .containsExactly("我的排查记录", "帮我查报销单");
     }
 
     @Test
@@ -303,6 +374,13 @@ class AgentSessionServiceImplTest {
         } finally {
             io.github.renhaowan.platform.common.TraceContext.clear();
         }
+    }
+
+    private LlmUsage usageAt(LocalDate date, int prompt, int completion) {
+        LlmUsage usage = usage(prompt, completion);
+        usage.setClientId("console");
+        usage.setCreatedAt(date.atTime(10, 0));
+        return usage;
     }
 
     private LlmUsage usage(int prompt, int completion) {

@@ -42,12 +42,37 @@ class ApiClientAdminControllerTest {
     @Test
     void sessionsAndUsageAreQueriedByCaller() {
         when(sessions.listSessionsByClient("feishu-app")).thenReturn(List.of(
-                new AgentSessionService.ClientSessionView("sk-1", 7L, "feishu-app",
+                new AgentSessionService.ClientSessionView("sk-1", "查报销单", 7L, "feishu-app",
                         LocalDateTime.of(2026, 12, 19, 10, 0))));
         when(sessions.usageOfClient("feishu-app")).thenReturn(
                 new AgentSessionService.UsageSummary(100, 20, 120, 2));
 
         assertThat(controller.sessions("feishu-app").data()).hasSize(1);
         assertThat(controller.usage("feishu-app").data().totalTokens()).isEqualTo(120);
+    }
+
+    @Test
+    void usageTrendReturnsDailyPoints() {
+        when(sessions.usageTrendOfClient("feishu-app", 14)).thenReturn(
+                new AgentSessionService.UsageTrend(14, List.of(
+                        new AgentSessionService.UsageDailyPoint("2026-12-19", 2, 100, 20, 120))));
+
+        AgentSessionService.UsageTrend trend = controller.usageTrend("feishu-app", 14).data();
+
+        assertThat(trend.days()).isEqualTo(14);
+        assertThat(trend.points()).singleElement()
+                .satisfies(point -> assertThat(point.totalTokens()).isEqualTo(120));
+    }
+
+    @Test
+    void platformUsageTrendReturnsAllCallerPoints() {
+        when(sessions.platformUsageTrend(14)).thenReturn(
+                new AgentSessionService.UsageTrend(14, List.of(
+                        new AgentSessionService.UsageDailyPoint("2026-12-19", 3, 200, 40, 240))));
+
+        AgentSessionService.UsageTrend trend = controller.platformUsageTrend(14).data();
+
+        assertThat(trend.points()).singleElement()
+                .satisfies(point -> assertThat(point.calls()).isEqualTo(3));
     }
 }

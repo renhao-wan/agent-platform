@@ -75,4 +75,17 @@ public class ApiClientAdminController {
     public ApiResponse<AgentSessionService.UsageSummary> usage(@PathVariable String clientId) {
         return ApiResponse.ok(sessionService.usageOfClient(clientId));
     }
+
+    @GetMapping("/{clientId}/usage/trend")
+    public ApiResponse<AgentSessionService.UsageTrend> usageTrend(
+            @PathVariable String clientId,
+            @RequestParam(required = false, defaultValue = "14") Integer days) {
+        return ApiResponse.ok(sessionService.usageTrendOfClient(clientId, days == null ? 14 : days));
+    }
+
+    @GetMapping("/usage/trend")
+    public ApiResponse<AgentSessionService.UsageTrend> platformUsageTrend(
+            @RequestParam(required = false, defaultValue = "14") Integer days) {
+        return ApiResponse.ok(sessionService.platformUsageTrend(days == null ? 14 : days));
+    }
 }

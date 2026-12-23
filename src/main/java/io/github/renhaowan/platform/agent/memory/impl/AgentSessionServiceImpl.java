@@ -11,7 +11,10 @@ import io.github.renhaowan.platform.agent.memory.entity.LlmUsage;
 import io.github.renhaowan.platform.agent.memory.mapper.CheckpointMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.LlmUsageMapper;
 import jakarta.annotation.PreDestroy;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -111,23 +114,78 @@ public class AgentSessionServiceImpl implements AgentSessionService {
             return List.of();
         }
 
-        // 标题取每个会话的首条用户消息：一次 IN 查询后在内存里分组，避免逐会话 N+1
+        // 标题取自定义名称或首条用户消息：一次 IN 查询后在内存里分组，避免逐会话 N+1
+        Map<String, String> titles = firstMessageTitles(sessions);
+        return sessions.stream()
+                .map(session -> new SessionSummary(
+                        session.getSessionKey(), displayTitle(session, titles), session.getCreatedAt()))
+                .toList();
+    }
+
+    private Map<String, String> firstMessageTitles(List<ChatSession> sessions) {
         Map<String, String> titles = new HashMap<>();
+        if (sessions.isEmpty()) {
+            return titles;
+        }
         List<String> keys = sessions.stream().map(ChatSession::getSessionKey).toList();
         for (ChatMessage message : messageMapper.selectList(new QueryWrapper<ChatMessage>()
                 .in("session_key", keys).eq("role", ChatMessage.ROLE_USER).orderByAsc("id"))) {
             titles.putIfAbsent(message.getSessionKey(), summarize(message.getContent()));
         }
+        return titles;
+    }
 
-        return sessions.stream()
-                .map(session -> {
-                    String custom = session.getTitle() == null ? "" : session.getTitle().trim();
-                    return new SessionSummary(
-                            session.getSessionKey(),
-                            custom.isEmpty() ? titles.getOrDefault(session.getSessionKey(), "新对话") : custom,
-                            session.getCreatedAt());
-                })
-                .toList();
+    private static String displayTitle(ChatSession session, Map<String, String> derivedTitles) {
+        String custom = session.getTitle() == null ? "" : session.getTitle().trim();
+        return custom.isEmpty() ? derivedTitles.getOrDefault(session.getSessionKey(), "新对话") : custom;
+    }
+
+    @Override
+    public UsageTrend usageTrendOfClient(String clientId, int days) {
+        return buildUsageTrend(clientId, days, false);
+    }
+
+    @Override
+    public UsageTrend platformUsageTrend(int days) {
+        return buildUsageTrend(null, days, true);
+    }
+
+    private UsageTrend buildUsageTrend(String clientId, int days, boolean allClients) {
+        int window = Math.max(1, Math.min(days, 30));
+        LocalDate today = LocalDate.now();
+        LocalDate start = today.minusDays(window - 1L);
+        Map<LocalDate, int[]> buckets = new LinkedHashMap<>();
+        for (int i = 0; i < window; i++) {
+            buckets.put(start.plusDays(i), new int[]{0, 0, 0});
+        }
+        QueryWrapper<LlmUsage> query = new QueryWrapper<LlmUsage>()
+                .ge("created_at", start.atStartOfDay());
+        if (!allClients) {
+            if (clientId == null || clientId.isBlank()) {
+                return toTrend(window, buckets);
+            }
+            query.eq("client_id", clientId);
+        }
+        for (LlmUsage row : usageMapper.selectList(query)) {
+            if (row.getCreatedAt() == null) {
+                continue;
+            }
+            int[] bucket = buckets.get(row.getCreatedAt().toLocalDate());
+            if (bucket == null) {
+                continue;
+            }
+            bucket[0] += 1;
+            bucket[1] += row.getPromptTokens() == null ? 0 : row.getPromptTokens();
+            bucket[2] += row.getCompletionTokens() == null ? 0 : row.getCompletionTokens();
+        }
+        return toTrend(window, buckets);
+    }
+
+    private static UsageTrend toTrend(int window, Map<LocalDate, int[]> buckets) {
+        List<UsageDailyPoint> points = new ArrayList<>(window);
+        buckets.forEach((date, bucket) -> points.add(new UsageDailyPoint(
+                date.toString(), bucket[0], bucket[1], bucket[2], bucket[1] + bucket[2])));
+        return new UsageTrend(window, points);
     }
 
     @Override
@@ -151,10 +209,12 @@ public class AgentSessionServiceImpl implements AgentSessionService {
         if (clientId == null || clientId.isBlank()) {
             return List.of();
         }
-        return sessionMapper.selectList(new QueryWrapper<ChatSession>()
-                        .eq("client_id", clientId).orderByDesc("id").last("LIMIT 200"))
-                .stream()
-                .map(session -> new ClientSessionView(session.getSessionKey(), session.getUserId(),
+        List<ChatSession> sessions = sessionMapper.selectList(new QueryWrapper<ChatSession>()
+                .eq("client_id", clientId).orderByDesc("id").last("LIMIT 200"));
+        Map<String, String> titles = firstMessageTitles(sessions);
+        return sessions.stream()
+                .map(session -> new ClientSessionView(session.getSessionKey(),
+                        displayTitle(session, titles), session.getUserId(),
                         session.getClientId(), session.getCreatedAt()))
                 .toList();
     }
