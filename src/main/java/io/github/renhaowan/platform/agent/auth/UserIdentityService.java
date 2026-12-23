@@ -33,7 +33,7 @@ public interface UserIdentityService {
     boolean unbind(String provider, String externalUserId);
 
     record IdentityView(Long id, String provider, String externalUserId, Long userId,
-                        LocalDateTime updatedAt) {
+                        String username, LocalDateTime updatedAt) {
     }
 
     record ProviderView(String provider, String label, boolean manualBinding,

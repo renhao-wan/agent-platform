@@ -12,7 +12,10 @@ import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.common.QueryKeywords;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
@@ -94,8 +97,18 @@ public class UserIdentityServiceImpl implements UserIdentityService {
             return PageResult.of(List.of(), 0, page);
         }
         query.orderByAsc("provider", "external_user_id").last(page.limitClause());
-        List<IdentityView> items = identityMapper.selectList(query).stream()
-                .map(UserIdentityServiceImpl::view).toList();
+        List<UserIdentity> rows = identityMapper.selectList(query);
+        List<Long> userIds = rows.stream().map(UserIdentity::getUserId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> usernames = new HashMap<>();
+        if (!userIds.isEmpty()) {
+            for (AppUser user : userMapper.selectBatchIds(userIds)) {
+                usernames.put(user.getId(), user.getUsername());
+            }
+        }
+        List<IdentityView> items = rows.stream()
+                .map(row -> view(row, usernames.get(row.getUserId())))
+                .toList();
         return PageResult.of(items, total, page);
     }
 
@@ -117,7 +130,7 @@ public class UserIdentityServiceImpl implements UserIdentityService {
             existing.setUserId(userId);
             existing.setUpdatedAt(now);
             identityMapper.updateById(existing);
-            return view(existing);
+            return view(existing, user.getUsername());
         }
         UserIdentity row = new UserIdentity();
         row.setProvider(prov);
@@ -125,7 +138,7 @@ public class UserIdentityServiceImpl implements UserIdentityService {
         row.setUserId(userId);
         row.setUpdatedAt(now);
         identityMapper.insert(row);
-        return view(row);
+        return view(row, user.getUsername());
     }
 
     @Override
@@ -164,8 +177,8 @@ public class UserIdentityServiceImpl implements UserIdentityService {
         return value;
     }
 
-    private static IdentityView view(UserIdentity row) {
+    private static IdentityView view(UserIdentity row, String username) {
         return new IdentityView(row.getId(), row.getProvider(), row.getExternalUserId(),
-                row.getUserId(), row.getUpdatedAt());
+                row.getUserId(), username, row.getUpdatedAt());
     }
 }

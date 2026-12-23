@@ -21,7 +21,7 @@ class IdentityAdminControllerTest {
     @Test
     void listPassesPageProviderAndKeyword() {
         UserIdentityService.IdentityView view = new UserIdentityService.IdentityView(
-                1L, "feishu", "ou_1", 7L, LocalDateTime.of(2026, 12, 19, 10, 0));
+                1L, "feishu", "ou_1", 7L, "staff01", LocalDateTime.of(2026, 12, 19, 10, 0));
         PageQuery page = PageQuery.of(1, 10);
         when(service.page(page, "feishu", "ou_1")).thenReturn(PageResult.of(List.of(view), 1, page));
 
@@ -36,7 +36,7 @@ class IdentityAdminControllerTest {
     @Test
     void bindMapsExternalIdentityToPlatformUser() {
         UserIdentityService.IdentityView view = new UserIdentityService.IdentityView(
-                1L, "feishu", "ou_1", 7L, LocalDateTime.of(2026, 12, 19, 10, 0));
+                1L, "feishu", "ou_1", 7L, "staff01", LocalDateTime.of(2026, 12, 19, 10, 0));
         when(service.bind("feishu", "ou_1", 7L)).thenReturn(view);
 
         ApiResponse<UserIdentityService.IdentityView> response =

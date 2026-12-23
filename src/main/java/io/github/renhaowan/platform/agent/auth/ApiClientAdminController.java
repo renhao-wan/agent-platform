@@ -1,5 +1,7 @@
 package io.github.renhaowan.platform.agent.auth;
 
+import io.github.renhaowan.platform.agent.auth.entity.AppUser;
+import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
 import io.github.renhaowan.platform.agent.memory.AgentSessionService;
 import io.github.renhaowan.platform.common.ApiResponse;
 import io.github.renhaowan.platform.common.PageQuery;
@@ -7,7 +9,11 @@ import io.github.renhaowan.platform.common.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -39,8 +45,14 @@ public class ApiClientAdminController {
             @NotBlank(message = "name 不能为空") String name) {
     }
 
+    /** 管理端会话视图：附带平台用户名，避免前端只看到内部用户编号。 */
+    public record ClientSessionResponse(String sessionKey, String title, Long userId, String username,
+                                        String clientId, LocalDateTime createdAt) {
+    }
+
     private final ApiClientService apiClientService;
     private final AgentSessionService sessionService;
+    private final AppUserMapper userMapper;
 
     @GetMapping
     public ApiResponse<PageResult<ApiClientService.ClientView>> list(
@@ -67,8 +79,20 @@ public class ApiClientAdminController {
     }
 
     @GetMapping("/{clientId}/sessions")
-    public ApiResponse<List<AgentSessionService.ClientSessionView>> sessions(@PathVariable String clientId) {
-        return ApiResponse.ok(sessionService.listSessionsByClient(clientId));
+    public ApiResponse<List<ClientSessionResponse>> sessions(@PathVariable String clientId) {
+        List<AgentSessionService.ClientSessionView> rows = sessionService.listSessionsByClient(clientId);
+        List<Long> userIds = rows.stream().map(AgentSessionService.ClientSessionView::userId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> usernames = new HashMap<>();
+        if (!userIds.isEmpty()) {
+            for (AppUser user : userMapper.selectBatchIds(userIds)) {
+                usernames.put(user.getId(), user.getUsername());
+            }
+        }
+        return ApiResponse.ok(rows.stream()
+                .map(row -> new ClientSessionResponse(row.sessionKey(), row.title(), row.userId(),
+                        usernames.get(row.userId()), row.clientId(), row.createdAt()))
+                .toList());
     }
 
     @GetMapping("/{clientId}/usage")

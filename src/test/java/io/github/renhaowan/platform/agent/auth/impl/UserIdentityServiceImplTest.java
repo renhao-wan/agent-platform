@@ -124,6 +124,7 @@ class UserIdentityServiceImplTest {
         assertThat(captor.getValue().getExternalUserId()).isEqualTo("ou_1");
         assertThat(captor.getValue().getUserId()).isEqualTo(7L);
         assertThat(view.externalUserId()).isEqualTo("ou_1");
+        assertThat(view.username()).isEqualTo("staff01");
     }
 
     @Test
