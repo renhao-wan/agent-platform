@@ -49,7 +49,7 @@ class IdentityAdminControllerTest {
     @Test
     void providersAreListedForDynamicBindingPage() {
         UserIdentityService.ProviderView local = new UserIdentityService.ProviderView(
-                "local", "本地账号", false, "随账号创建", "无需填写");
+                "platform", "平台账号", false, "随账号创建", "无需填写");
         UserIdentityService.ProviderView feishu = new UserIdentityService.ProviderView(
                 "feishu", "飞书", true, null, "飞书 open_id");
         when(service.providers()).thenReturn(List.of(local, feishu));

@@ -38,9 +38,9 @@ INSERT INTO api_client (client_id, name, secret_hash, enabled, auth_type)
 VALUES ('feishu', '飞书机器人', NULL, 1, 'feishu-event')
 ON CONFLICT (client_id) DO UPDATE SET name = EXCLUDED.name, auth_type = EXCLUDED.auth_type;
 
--- 入站身份联邦：本地账号也是正式的身份提供方，身份标识即用户名；创建平台账号时同步生成。
+-- 入站身份联邦：平台账号是正式的身份提供方（provider=platform），身份标识即用户名；创建平台账号时同步生成。
 INSERT INTO user_identity (provider, external_user_id, user_id)
-SELECT 'local', username, id FROM app_user
+SELECT 'platform', username, id FROM app_user
 ON CONFLICT (provider, external_user_id) DO NOTHING;
 
 -- 模型配置种子：保留默认供应商地址与模型名，密钥为空（由管理员在管理后台「模型配置」填写）。

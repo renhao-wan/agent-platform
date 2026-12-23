@@ -9,9 +9,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * 本地账号身份提供方：校验用户名 + 密码，验签通过后返回外部用户号 = 用户名。
+ * 平台账号身份提供方（provider=platform）：校验用户名 + 密码，验签通过后返回外部用户号 = 用户名。
  * <p>
- * 供管理脚本或外部客户端经 {@code /api/v1/auth/exchange} 以本地账号换取绑定调用方的 JWT；
+ * 供管理脚本或外部客户端经 {@code /api/v1/auth/exchange} 以平台账号换取绑定调用方的 JWT；
  * 与 {@code /api/v1/auth/login} 共用 {@link PasswordAuthenticator}（同一套限流、校验与旧摘要升级）。
  */
 @Slf4j
@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class LocalIdentityProvider implements IdentityProvider {
 
-    public static final String PROVIDER = "local";
+    public static final String PROVIDER = "platform";
 
     private final PasswordAuthenticator passwordAuthenticator;
 
@@ -30,7 +30,7 @@ public class LocalIdentityProvider implements IdentityProvider {
 
     @Override
     public String displayName() {
-        return "平台账号登录";
+        return "平台账号";
     }
 
     @Override
@@ -40,12 +40,12 @@ public class LocalIdentityProvider implements IdentityProvider {
 
     @Override
     public String manualBindingDisabledReason() {
-        return "平台账号登录由平台账号自动生成，无需手工绑定或解绑";
+        return "平台账号随平台用户自动创建，无需手工绑定或解绑";
     }
 
     @Override
     public String externalIdHint() {
-        return "本地身份由平台账号自动生成，无需手工填写";
+        return "平台账号由平台用户名自动生成，无需手工填写";
     }
 
     @Override

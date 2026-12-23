@@ -74,7 +74,7 @@ class UserIdentityServiceImplTest {
 
     private UserIdentityServiceImpl service() {
         return new UserIdentityServiceImpl(identityMapper, userMapper, new IdentityProviderRegistry(List.of(
-                provider("local", "本地账号", false),
+                provider("platform", "平台账号", false),
                 provider("feishu", "飞书", true))));
     }
 
@@ -83,20 +83,20 @@ class UserIdentityServiceImplTest {
         List<UserIdentityService.ProviderView> providers = service().providers();
 
         assertThat(providers).containsExactly(
-                new UserIdentityService.ProviderView("local", "本地账号", false,
-                        "本地账号不支持手工绑定或解绑", "本地账号用户标识提示"),
+                new UserIdentityService.ProviderView("platform", "平台账号", false,
+                        "平台账号不支持手工绑定或解绑", "平台账号用户标识提示"),
                 new UserIdentityService.ProviderView("feishu", "飞书", true,
                         null, "飞书用户标识提示"));
     }
 
     @Test
     void localIdentityCannotBeManuallyBoundOrUnbound() {
-        assertThatThrownBy(() -> service().bind("local", "admin", 1L))
+        assertThatThrownBy(() -> service().bind("platform", "admin", 1L))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("本地账号不支持手工绑定或解绑");
-        assertThatThrownBy(() -> service().unbind("local", "admin"))
+                .hasMessageContaining("平台账号不支持手工绑定或解绑");
+        assertThatThrownBy(() -> service().unbind("platform", "admin"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("本地账号不支持手工绑定或解绑");
+                .hasMessageContaining("平台账号不支持手工绑定或解绑");
         verify(identityMapper, never()).insert(any(UserIdentity.class));
         verify(identityMapper, never()).delete(any(QueryWrapper.class));
     }
@@ -141,7 +141,7 @@ class UserIdentityServiceImplTest {
 
         ArgumentCaptor<UserIdentity> captor = ArgumentCaptor.forClass(UserIdentity.class);
         verify(identityMapper).insert(captor.capture());
-        assertThat(captor.getValue().getProvider()).isEqualTo("local");
+        assertThat(captor.getValue().getProvider()).isEqualTo("platform");
         assertThat(captor.getValue().getExternalUserId()).isEqualTo("newbie");
         assertThat(captor.getValue().getUserId()).isEqualTo(9L);
     }

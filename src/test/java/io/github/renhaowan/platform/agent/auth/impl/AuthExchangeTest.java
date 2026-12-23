@@ -52,7 +52,7 @@ class AuthExchangeTest {
     @BeforeEach
     void setUp() {
         org.mockito.Mockito.lenient().when(feishuProvider.provider()).thenReturn("feishu");
-        org.mockito.Mockito.lenient().when(localProvider.provider()).thenReturn("local");
+        org.mockito.Mockito.lenient().when(localProvider.provider()).thenReturn("platform");
         IdentityProviderRegistry registry = new IdentityProviderRegistry(List.of(feishuProvider, localProvider));
         service = new AuthServiceImpl(jwtService, rbacService, apiClientService,
                 userIdentityService, registry);
@@ -86,7 +86,7 @@ class AuthExchangeTest {
     @Test
     void localLoginUsesUnifiedProviderPipelineAndIdentityLookup() {
         when(localProvider.verify(any())).thenReturn(Optional.of("admin"));
-        when(userIdentityService.findUserId("local", "admin")).thenReturn(Optional.of(1L));
+        when(userIdentityService.findUserId("platform", "admin")).thenReturn(Optional.of(1L));
         when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(
                 new UserPrincipal(1L, "admin", Set.of("ADMIN"), Set.of("*"))));
 
@@ -98,13 +98,13 @@ class AuthExchangeTest {
         assertThat(result.roles()).containsExactly("ADMIN");
         assertThat(result.permissions()).containsExactly("*");
         verify(localProvider).verify(any());
-        verify(userIdentityService).findUserId("local", "admin");
+        verify(userIdentityService).findUserId("platform", "admin");
     }
 
     @Test
     void disabledLocalAccountIsRejectedAfterIdentityResolution() {
         when(localProvider.verify(any())).thenReturn(Optional.of("admin"));
-        when(userIdentityService.findUserId("local", "admin")).thenReturn(Optional.of(1L));
+        when(userIdentityService.findUserId("platform", "admin")).thenReturn(Optional.of(1L));
         when(rbacService.loadPrincipal(1L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.login("admin", "admin123"))

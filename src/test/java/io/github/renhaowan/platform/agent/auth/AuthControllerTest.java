@@ -65,7 +65,7 @@ class AuthControllerTest {
     @Test
     void loginSuccessReturnsTokenRoleAndPermissions() throws Exception {
         when(appUserMapper.selectOne(any())).thenReturn(user("admin", ADMIN_HASH));
-        when(userIdentityService.findUserId("local", "admin")).thenReturn(Optional.of(2L));
+        when(userIdentityService.findUserId("platform", "admin")).thenReturn(Optional.of(2L));
         when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(
                 new UserPrincipal(2L, "admin", Set.of("ADMIN"), Set.of("*"))));
 
@@ -82,7 +82,7 @@ class AuthControllerTest {
     @Test
     void loginTokenCarriesOnlyUid() throws Exception {
         when(appUserMapper.selectOne(any())).thenReturn(user("staff01", STAFF_HASH));
-        when(userIdentityService.findUserId("local", "staff01")).thenReturn(Optional.of(2L));
+        when(userIdentityService.findUserId("platform", "staff01")).thenReturn(Optional.of(2L));
         when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(
                 new UserPrincipal(2L, "staff01", Set.of(), Set.of())));
 
@@ -122,7 +122,7 @@ class AuthControllerTest {
     @Test
     void legacySha256DigestIsUpgradedOnSuccessfulLogin() throws Exception {
         when(appUserMapper.selectOne(any())).thenReturn(user("admin", LEGACY_ADMIN_HASH));
-        when(userIdentityService.findUserId("local", "admin")).thenReturn(Optional.of(2L));
+        when(userIdentityService.findUserId("platform", "admin")).thenReturn(Optional.of(2L));
         when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(
                 new UserPrincipal(2L, "admin", Set.of(), Set.of())));
 

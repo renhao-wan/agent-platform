@@ -250,7 +250,7 @@ CREATE TABLE IF NOT EXISTS api_client (
 ALTER TABLE api_client ADD COLUMN IF NOT EXISTS auth_type VARCHAR(32) NOT NULL DEFAULT 'client-secret';
 
 -- 入站身份联邦：身份提供方账号（provider + external_user_id）→ 平台用户（app_user.id）。
--- 本地身份（provider=local，external_user_id=用户名）随平台账号创建且只读；
+-- 平台账号身份（provider=platform，external_user_id=用户名）随平台用户创建且只读；
 -- 飞书等外部身份的 provider=feishu 口径是「本平台的这个飞书应用」（open_id 是应用级的）。
 -- 命名口径：user_identity = 入站身份（谁进来）；user_mapping = 出站映射（以什么身份调业务系统）。
 CREATE TABLE IF NOT EXISTS user_identity (
