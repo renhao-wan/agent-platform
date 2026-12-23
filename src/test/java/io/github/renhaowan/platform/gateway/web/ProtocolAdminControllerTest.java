@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -17,12 +18,11 @@ import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolContext;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolRegistry;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolResult;
 import io.github.renhaowan.platform.common.GlobalExceptionHandler;
-import io.github.renhaowan.platform.common.PageQuery;
-import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.registry.ToolCatalogChangedEvent;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -34,7 +34,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-/** 工具治理管理接口的 HTTP 契约。 */
+/** 统一工具目录与管理治理接口的 HTTP 契约。 */
 class ProtocolAdminControllerTest {
 
     private final ToolRegistryService registry = mock(ToolRegistryService.class);
@@ -53,7 +53,7 @@ class ProtocolAdminControllerTest {
     }
 
     @Test
-    void listExposesEffectiveAndSourceValues() throws Exception {
+    void listExposesUnifiedBusinessViewWithKeywordsAndParameters() throws Exception {
         ToolDefinition tool = tool();
         tool.setContractRequiredPermission("booking:cancel");
         tool.setPermissionOverridden(1);
@@ -62,26 +62,37 @@ class ProtocolAdminControllerTest {
         tool.setConfirmOverridden(1);
         tool.setRequireConfirm(1);
         tool.setEnabled(0);
-        PageQuery page = PageQuery.of(1, 10);
-        when(registry.pageAll("gw1", page, null, null, null))
-                .thenReturn(PageResult.of(List.of(tool), 1, page));
+        tool.setTriggerKeywords("取消,退订");
+        when(registry.listAll("gw1", null, null, null)).thenReturn(List.of(tool));
 
         mvc.perform(get("/admin/tools"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].origin").value("business"))
+                .andExpect(jsonPath("$.data.items[0].readOnly").value(false))
                 .andExpect(jsonPath("$.data.items[0].requiredPermission").value("iot:read"))
                 .andExpect(jsonPath("$.data.items[0].contractRequiredPermission").value("booking:cancel"))
                 .andExpect(jsonPath("$.data.items[0].permissionOverridden").value(true))
                 .andExpect(jsonPath("$.data.items[0].requireConfirm").value(true))
                 .andExpect(jsonPath("$.data.items[0].confirmOverridden").value(true))
                 .andExpect(jsonPath("$.data.items[0].enabled").value(false))
+                .andExpect(jsonPath("$.data.items[0].triggerKeywords",
+                        containsInAnyOrder("取消", "退订")))
+                .andExpect(jsonPath("$.data.items[0].parameters[0].name").value("id"))
+                .andExpect(jsonPath("$.data.items[0].parameters[0].type").value("integer"))
+                .andExpect(jsonPath("$.data.items[0].parameters[0].required").value(true))
+                .andExpect(jsonPath("$.data.items[0].parameters[0].description").value("预订编号"))
                 .andExpect(jsonPath("$.data.total").value(1));
     }
 
     @Test
-    void listPassesPagingAndFiltersToRegistry() throws Exception {
-        PageQuery page = PageQuery.of(2, 20);
-        when(registry.pageAll("gw1", page, "cancel", "booking", "enabled"))
-                .thenReturn(PageResult.of(List.of(tool()), 23, page));
+    void listPassesFiltersToBusinessRegistryAndPaginatesMergedRows() throws Exception {
+        List<ToolDefinition> tools = new ArrayList<>();
+        for (int i = 0; i < 23; i++) {
+            ToolDefinition tool = tool();
+            tool.setName("cancel_" + i);
+            tools.add(tool);
+        }
+        when(registry.listAll("gw1", "cancel", "booking", "enabled")).thenReturn(tools);
 
         mvc.perform(get("/admin/tools")
                         .param("page", "2").param("size", "20")
@@ -89,30 +100,14 @@ class ProtocolAdminControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(23))
                 .andExpect(jsonPath("$.data.page").value(2))
-                .andExpect(jsonPath("$.data.size").value(20));
+                .andExpect(jsonPath("$.data.size").value(20))
+                .andExpect(jsonPath("$.data.items.length()").value(3));
     }
 
     @Test
-    void listBuiltinToolsIsReadOnlyDeclarationView() throws Exception {
-        BuiltinTool tool = builtin("getMyCapabilities", "查看当前用户能力",
-                "{\"type\":\"object\"}", Set.of("能力", "权限"));
-        when(builtinTools.tools()).thenReturn(List.of(tool));
-
-        mvc.perform(get("/admin/tools/builtin"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.total").value(1))
-                .andExpect(jsonPath("$.data.items[0].name").value("getMyCapabilities"))
-                .andExpect(jsonPath("$.data.items[0].description").value("查看当前用户能力"))
-                .andExpect(jsonPath("$.data.items[0].inputSchema").value("{\"type\":\"object\"}"))
-                .andExpect(jsonPath("$.data.items[0].selectionKeywords",
-                        containsInAnyOrder("能力", "权限")))
-                .andExpect(jsonPath("$.data.items[0].parameters").isEmpty());
-    }
-
-    @Test
-    void listBuiltinToolsFiltersByKeywordAndPagesWithStructuredParameters() throws Exception {
+    void listBuiltinsUsesSameListViewWithStructuredParametersAndReadOnlyFlag() throws Exception {
         BuiltinTool capabilities = builtin("getMyCapabilities", "查看当前用户能力",
-                "{\"type\":\"object\"}", Set.of("能力", "权限"));
+                "{\"type\":\"object\",\"properties\":{}}", Set.of("能力", "权限"));
         BuiltinTool usage = builtin("getMyTokenUsage", "查看 Token 用量",
                 "{\"type\":\"object\",\"properties\":{\"period\":{\"type\":\"string\","
                         + "\"enum\":[\"today\",\"7d\"],\"description\":\"统计范围\"}},"
@@ -120,22 +115,57 @@ class ProtocolAdminControllerTest {
                 Set.of("token", "用量"));
         when(builtinTools.tools()).thenReturn(List.of(capabilities, usage));
 
-        mvc.perform(get("/admin/tools/builtin")
-                        .param("keyword", "token").param("page", "1").param("size", "1"))
+        mvc.perform(get("/admin/tools")
+                        .param("type", "builtin").param("keyword", "token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.items[0].name").value("getMyTokenUsage"))
+                .andExpect(jsonPath("$.data.items[0].origin").value("builtin"))
+                .andExpect(jsonPath("$.data.items[0].readOnly").value(true))
+                .andExpect(jsonPath("$.data.items[0].id").doesNotExist())
+                .andExpect(jsonPath("$.data.items[0].triggerKeywords",
+                        containsInAnyOrder("token", "用量")))
                 .andExpect(jsonPath("$.data.items[0].parameters[0].name").value("period"))
-                .andExpect(jsonPath("$.data.items[0].parameters[0].type").value("string"))
                 .andExpect(jsonPath("$.data.items[0].parameters[0].required").value(true))
-                .andExpect(jsonPath("$.data.items[0].parameters[0].description").value("统计范围"))
                 .andExpect(jsonPath("$.data.items[0].parameters[0].enumValues",
                         containsInAnyOrder("today", "7d")));
+        verify(registry, never()).listAll(any(), any(), any(), any());
+    }
 
-        mvc.perform(get("/admin/tools/builtin").param("keyword", "不存在"))
+    @Test
+    void listMergesAndSortsBothOriginsByName() throws Exception {
+        ToolDefinition business = tool();
+        business.setName("cancel_booking");
+        when(registry.listAll("gw1", null, null, null)).thenReturn(List.of(business));
+        when(builtinTools.tools()).thenReturn(List.of(
+                builtin("getMyCapabilities", "查看当前用户能力", "{\"type\":\"object\"}", Set.of("能力"))));
+
+        mvc.perform(get("/admin/tools"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.total").value(0))
-                .andExpect(jsonPath("$.data.items").isEmpty());
+                .andExpect(jsonPath("$.data.total").value(2))
+                .andExpect(jsonPath("$.data.items[0].name").value("cancel_booking"))
+                .andExpect(jsonPath("$.data.items[0].origin").value("business"))
+                .andExpect(jsonPath("$.data.items[1].name").value("getMyCapabilities"))
+                .andExpect(jsonPath("$.data.items[1].origin").value("builtin"));
+    }
+
+    @Test
+    void builtinRowsExcludedWhenBusinessOnlyFiltersApplied() throws Exception {
+        when(registry.listAll("gw1", null, "booking", null)).thenReturn(List.of(tool()));
+        when(builtinTools.tools()).thenReturn(List.of(
+                builtin("getMyCapabilities", "查看当前用户能力", "{\"type\":\"object\"}", Set.of("能力"))));
+
+        mvc.perform(get("/admin/tools").param("sourceKey", "booking"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].origin").value("business"));
+    }
+
+    @Test
+    void invalidOriginTypeReturns400() throws Exception {
+        mvc.perform(get("/admin/tools").param("type", "unknown"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
     }
 
     @Test
@@ -154,6 +184,7 @@ class ProtocolAdminControllerTest {
                                 + "\"requiredPermission\":\"iot:read\","
                                 + "\"confirmMode\":\"manual\",\"requireConfirm\":true}"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.origin").value("business"))
                 .andExpect(jsonPath("$.data.enabled").value(true))
                 .andExpect(jsonPath("$.data.requiredPermission").value("iot:read"))
                 .andExpect(jsonPath("$.data.requireConfirm").value(true));
@@ -230,6 +261,8 @@ class ProtocolAdminControllerTest {
         tool.setDescription("取消指定预订");
         tool.setHttpMethod("POST");
         tool.setUrlTemplate("http://h/api/bookings/{id}/cancel");
+        tool.setInputSchema("{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\","
+                + "\"description\":\"预订编号\"}},\"required\":[\"id\"]}");
         tool.setSourceKey("booking");
         tool.setPresent(1);
         tool.setUpdatedAt(LocalDateTime.now());

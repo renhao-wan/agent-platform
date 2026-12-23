@@ -7,15 +7,13 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.definition.ToolDefinition;
 
 /**
  * 工具路由责任链契约测试：规模闸门休眠、逐环弃权传递、异常降级、链尾兜底、先接管先短路。
  */
 class ToolSelectorChainTest {
 
-    private final List<ToolCallback> tools =
+    private final List<ToolDescriptor> tools =
             List.of(stub("a"), stub("b"), stub("c"), stub("d"));
 
     @Test
@@ -115,18 +113,9 @@ class ToolSelectorChainTest {
         };
     }
 
-    private static ToolCallback stub(String name) {
-        return new ToolCallback() {
-            @Override
-            public ToolDefinition getToolDefinition() {
-                return ToolDefinition.builder().name(name).description("desc " + name)
-                        .inputSchema("{\"type\":\"object\",\"properties\":{}}").build();
-            }
-
-            @Override
-            public String call(String toolInput) {
-                return "ok";
-            }
-        };
+    private static ToolDescriptor stub(String name) {
+        return new ToolDescriptor(name, "desc " + name,
+                "{\"type\":\"object\",\"properties\":{}}", ToolOrigin.BUSINESS,
+                List.of(), "booking", null, false, null);
     }
 }

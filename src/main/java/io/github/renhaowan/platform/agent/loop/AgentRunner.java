@@ -8,7 +8,8 @@ import io.github.renhaowan.platform.agent.event.AgentEventListener;
 import io.github.renhaowan.platform.agent.memory.AgentSessionService;
 import io.github.renhaowan.platform.agent.memory.entity.ChatMessage;
 import io.github.renhaowan.platform.agent.memory.TokenRecorder;
-import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
+import io.github.renhaowan.platform.agent.tool.ToolCatalogService;
+import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolGateway;
 import io.github.renhaowan.platform.agent.tool.ToolSelectionService;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolContext;
@@ -44,7 +45,7 @@ public class AgentRunner {
 
     private final Planner planner;
     private final ToolSelectionService toolSelectionService;
-    private final DynamicToolRegistry toolRegistry;
+    private final ToolCatalogService toolCatalog;
     private final ToolGateway toolGateway;
     private final BuiltinToolRegistry builtinToolRegistry;
     private final AgentSessionService sessionService;
@@ -175,7 +176,7 @@ public class AgentRunner {
                                                              AgentEventListener events,
                                                              UserPrincipal principal) {
         String argumentsJson = call.arguments() == null ? "{}" : call.arguments();
-        boolean requireConfirm = toolRegistry.requireConfirm(call.name());
+        boolean requireConfirm = toolCatalog.requireConfirm(call.name());
         // 先做只读角色预判：无权限用户不该先点一次注定失败的确认。
         // 预判只决定"是否弹确认"，真正的边界仍是执行点的闸门 2。
         String denial = requireConfirm ? toolGateway.denial(call.name(), principal).orElse(null) : null;
@@ -190,7 +191,7 @@ public class AgentRunner {
             events.toolCall(call.name(), argumentsJson);
             resultText = "用户拒绝了该操作";
             events.toolResult(call.name(), summarize(resultText), true, false);
-        } else if (builtinToolRegistry.handles(call.name())) {
+        } else if (toolCatalog.find(call.name()).map(ToolDescriptor::builtin).orElse(false)) {
             // 平台内置工具本地执行：不进网关、无确认/角色闸门（只读平台自身且限定当前用户/会话）
             events.toolCall(call.name(), argumentsJson);
             BuiltinToolResult result = builtinToolRegistry.execute(call.name(),

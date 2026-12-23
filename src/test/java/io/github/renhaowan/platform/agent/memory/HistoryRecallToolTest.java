@@ -10,6 +10,7 @@ import io.github.renhaowan.platform.agent.memory.entity.ChatMessage;
 import io.github.renhaowan.platform.agent.memory.impl.HistoryRecallTool;
 import io.github.renhaowan.platform.agent.memory.mapper.CheckpointMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.ChatMessageMapper;
+import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolContext;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolResult;
 import java.time.LocalDateTime;
@@ -19,7 +20,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.ai.tool.ToolCallback;
 
 /**
  * 会话记忆调回内部工具契约测试：schema 广告位、跨表合并时序、参数防御、超限截断、故障降级。
@@ -59,14 +59,13 @@ class HistoryRecallToolTest {
     }
 
     @Test
-    void callbackAdvertisesRecallHistoryWithSchema() {
-        ToolCallback callback = tool().callback();
+    void descriptorAdvertisesRecallHistoryWithSchemaAndKeywords() {
+        ToolDescriptor descriptor = ToolDescriptor.fromBuiltin(tool());
 
-        assertThat(tool().name()).isEqualTo("recallHistory");
-        assertThat(callback.getToolDefinition().name()).isEqualTo("recallHistory");
-        assertThat(callback.getToolDefinition().description()).contains("检索");
-        assertThat(callback.getToolDefinition().inputSchema()).contains("keyword");
-        assertThat(tool().selectionKeywords()).contains("之前", "刚才");
+        assertThat(descriptor.name()).isEqualTo("recallHistory");
+        assertThat(descriptor.description()).contains("检索");
+        assertThat(descriptor.inputSchema()).contains("keyword");
+        assertThat(descriptor.triggerKeywords()).contains("之前", "刚才");
     }
 
     @Test

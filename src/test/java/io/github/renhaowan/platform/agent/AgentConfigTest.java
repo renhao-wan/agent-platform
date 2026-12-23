@@ -3,14 +3,14 @@ package io.github.renhaowan.platform.agent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
+import io.github.renhaowan.platform.agent.tool.ToolOrigin;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import io.github.renhaowan.platform.agent.tool.ToolSelectorFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.definition.ToolDefinition;
 
 /** 工具路由装配：按名称查找 Factory，未知/重复名称启动即失败，缺失节点跳过。 */
 class AgentConfigTest {
@@ -73,18 +73,9 @@ class AgentConfigTest {
         };
     }
 
-    private static ToolCallback stub(String name) {
-        return new ToolCallback() {
-            @Override
-            public ToolDefinition getToolDefinition() {
-                return ToolDefinition.builder().name(name).description("desc " + name)
-                        .inputSchema("{\"type\":\"object\",\"properties\":{}}").build();
-            }
-
-            @Override
-            public String call(String toolInput) {
-                return "ok";
-            }
-        };
+    private static ToolDescriptor stub(String name) {
+        return new ToolDescriptor(name, "desc " + name,
+                "{\"type\":\"object\",\"properties\":{}}", ToolOrigin.BUSINESS,
+                List.of(), "booking", null, false, null);
     }
 }

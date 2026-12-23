@@ -2,8 +2,6 @@ package io.github.renhaowan.platform.gateway.registry.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.PermissionCodes;
-import io.github.renhaowan.platform.common.PageQuery;
-import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.common.PlatformToolNames;
 import io.github.renhaowan.platform.common.QueryKeywords;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
@@ -51,8 +49,14 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
     }
 
     @Override
-    public PageResult<ToolDefinition> pageAll(String gatewayId, PageQuery page, String keyword,
-                                              String sourceKey, String state) {
+    public List<ToolDefinition> listAll(String gatewayId, String keyword, String sourceKey, String state) {
+        QueryWrapper<ToolDefinition> query = filteredQuery(gatewayId, keyword, sourceKey, state);
+        query.orderByAsc("name");
+        return mapper.selectList(query);
+    }
+
+    private QueryWrapper<ToolDefinition> filteredQuery(String gatewayId, String keyword,
+                                                        String sourceKey, String state) {
         QueryWrapper<ToolDefinition> query = new QueryWrapper<>();
         query.eq("gateway_id", gatewayId);
         if (sourceKey != null && !sourceKey.isBlank()) {
@@ -71,15 +75,10 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             String like = QueryKeywords.likePattern(k.toLowerCase());
             query.and(w -> w.apply("LOWER(name) LIKE {0}", like)
                     .or().apply("LOWER(description) LIKE {0}", like)
-                    .or().apply("LOWER(source_key) LIKE {0}", like));
+                    .or().apply("LOWER(source_key) LIKE {0}", like)
+                    .or().apply("LOWER(trigger_keywords) LIKE {0}", like));
         }
-        long total = QueryKeywords.countOf(mapper.selectCount(query));
-        if (total == 0) {
-            return PageResult.of(List.of(), 0, page);
-        }
-        query.orderByAsc("name").last(page.limitClause());
-        List<ToolDefinition> items = mapper.selectList(query);
-        return PageResult.of(items, total, page);
+        return query;
     }
 
     @Override
@@ -152,7 +151,8 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             boolean hashChanged = !hash.equals(old.getContractHash());
             boolean contractColumnsChanged = !Objects.equals(old.getContractRequiredPermission(),
                     tool.getContractRequiredPermission())
-                    || !Objects.equals(old.getContractRequireConfirm(), tool.getContractRequireConfirm());
+                    || !Objects.equals(old.getContractRequireConfirm(), tool.getContractRequireConfirm())
+                    || !Objects.equals(old.getTriggerKeywords(), tool.getTriggerKeywords());
             boolean contractChanged = hashChanged || contractColumnsChanged;
             boolean wasStale = !Integer.valueOf(1).equals(old.getPresent());
 

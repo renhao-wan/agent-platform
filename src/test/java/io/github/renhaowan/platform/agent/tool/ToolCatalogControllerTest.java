@@ -9,7 +9,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import io.github.renhaowan.platform.agent.auth.JwtService;
 import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
-import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -21,7 +20,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * 工具目录端点（HTTP 层）：鉴权范围，以及服务凭证不出边界。
+ * 工具目录端点（HTTP 层）：鉴权范围、统一来源清单，以及服务凭证不出边界。
  */
 @SpringBootTest(properties = {
         "spring.sql.init.mode=never",
@@ -37,7 +36,7 @@ class ToolCatalogControllerTest {
     private JwtService jwtService;
 
     @MockitoBean
-    private ToolGateway toolGateway;
+    private DynamicToolRegistry dynamicToolRegistry;
 
     @MockitoBean
     private RbacService rbacService;
@@ -50,8 +49,8 @@ class ToolCatalogControllerTest {
 
     @Test
     void toolsListIsServedToAuthenticatedUser() throws Exception {
-        when(toolGateway.listTools())
-                .thenReturn(List.of(tool("search_rooms", "查询指定时间段可用的会议室")));
+        when(dynamicToolRegistry.descriptors())
+                .thenReturn(List.of(business("search_rooms", "查询指定时间段可用的会议室", null)));
         when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(new UserPrincipal(7L, "STAFF", Set.of())));
 
         mockMvc.perform(get("/api/v1/tools")
@@ -63,27 +62,36 @@ class ToolCatalogControllerTest {
 
     @Test
     void toolsListExposesOnlyBriefFields() throws Exception {
-        ToolDefinition withInternals = tool("cancel_booking", "取消指定预订");
-        withInternals.setSourceKey("booking");
-        withInternals.setHttpMethod("POST");
-        withInternals.setUrlTemplate("http://internal:8090/api/v1/bookings/{id}/cancel");
-        when(toolGateway.listTools()).thenReturn(List.of(withInternals));
+        when(dynamicToolRegistry.descriptors())
+                .thenReturn(List.of(business("cancel_booking", "取消指定预订", "booking:cancel")));
         when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(new UserPrincipal(1L, "ADMIN", Set.of("*"))));
 
         String body = mockMvc.perform(get("/api/v1/tools")
                         .header("Authorization", "Bearer " + jwtService.issue(1L, "console")))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("cancel_booking"))
+                .andExpect(jsonPath("$[0].requiredPermission").value("booking:cancel"))
                 .andReturn().getResponse().getContentAsString();
 
         // 给前端看的工具清单只出 name/description/requiredPermission，来源、地址与鉴权信息都不出边界
         assertThat(body).doesNotContain("sourceKey").doesNotContain("urlTemplate")
-                .doesNotContain("httpMethod").doesNotContain("X-Service-Key");
+                .doesNotContain("httpMethod").doesNotContain("urlTemplate")
+                .doesNotContain("X-Service-Key");
     }
 
-    private ToolDefinition tool(String name, String description) {
-        ToolDefinition tool = new ToolDefinition();
-        tool.setName(name);
-        tool.setDescription(description);
-        return tool;
+    @Test
+    void toolsListIncludesUnifiedBuiltinCapabilities() throws Exception {
+        when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(new UserPrincipal(7L, "STAFF", Set.of())));
+
+        mockMvc.perform(get("/api/v1/tools")
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.name == 'getMyCapabilities')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.name == 'recallHistory')]").isNotEmpty());
+    }
+
+    private static ToolDescriptor business(String name, String description, String requiredPermission) {
+        return new ToolDescriptor(name, description, "{\"type\":\"object\",\"properties\":{}}",
+                ToolOrigin.BUSINESS, List.of(), "booking", requiredPermission, false, null);
     }
 }

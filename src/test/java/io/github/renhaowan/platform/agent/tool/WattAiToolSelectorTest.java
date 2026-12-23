@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpServer;
 import io.github.renhaowan.platform.agent.tool.impl.WattAiToolSelector;
-import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -12,8 +11,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.definition.ToolDefinition;
 
 /**
  * wattai 路由节点契约测试（本地 HttpServer 模拟决策端点，离线可重复）。
@@ -29,9 +26,9 @@ class WattAiToolSelectorTest {
             + "\"confidence\":0.9,\"options\":[\"searchAvailable\",\"create\"],"
             + "\"probs\":[0.9,0.1]}]}";
 
-    private final ToolCallback search = stub("searchAvailable", "查询可用会议室");
-    private final ToolCallback create = stub("create", "创建预订");
-    private final ToolCallback cancel = stub("cancel", "取消预订");
+    private final ToolDescriptor search = stub("searchAvailable", "查询可用会议室");
+    private final ToolDescriptor create = stub("create", "创建预订");
+    private final ToolDescriptor cancel = stub("cancel", "取消预订");
 
     @BeforeEach
     void start() throws Exception {
@@ -52,19 +49,9 @@ class WattAiToolSelectorTest {
         server.stop(0);
     }
 
-    private static ToolCallback stub(String name, String description) {
-        return new ToolCallback() {
-            @Override
-            public ToolDefinition getToolDefinition() {
-                return ToolDefinition.builder().name(name).description(description)
-                        .inputSchema("{\"type\":\"object\",\"properties\":{}}").build();
-            }
-
-            @Override
-            public String call(String toolInput) {
-                return "ok";
-            }
-        };
+    private static ToolDescriptor stub(String name, String description) {
+        return new ToolDescriptor(name, description, "{\"type\":\"object\",\"properties\":{}}",
+                ToolOrigin.BUSINESS, List.of(), "booking", null, false, null);
     }
 
     private WattAiToolSelector selector(int minTools, double threshold) {
@@ -78,7 +65,7 @@ class WattAiToolSelectorTest {
 
         assertThat(requests.get()).isEqualTo(1);
         assertThat(picked).hasSize(1);
-        assertThat(picked.get(0).getToolDefinition().name()).isEqualTo("searchAvailable");
+        assertThat(picked.get(0).name()).isEqualTo("searchAvailable");
     }
 
     @Test

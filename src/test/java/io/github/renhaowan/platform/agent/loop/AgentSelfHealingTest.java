@@ -31,10 +31,12 @@ import io.github.renhaowan.platform.agent.memory.mapper.CheckpointMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.ChatMessageMapper;
 import io.github.renhaowan.platform.agent.sse.AgentEventEmitter;
 import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
+import io.github.renhaowan.platform.agent.tool.ToolCatalogService;
 import io.github.renhaowan.platform.agent.tool.builtin.impl.BuiltinToolRegistryImpl;
-import io.github.renhaowan.platform.agent.tool.builtin.impl.LexicalBuiltinToolSelector;
+import io.github.renhaowan.platform.agent.tool.impl.DefaultToolCatalogService;
 import io.github.renhaowan.platform.agent.tool.impl.DefaultToolSelectionService;
 import io.github.renhaowan.platform.agent.tool.impl.InProcessToolGateway;
+import io.github.renhaowan.platform.agent.tool.impl.LexicalToolSelector;
 import io.github.renhaowan.platform.agent.tool.impl.ToolSelectorChain;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
@@ -144,10 +146,10 @@ class AgentSelfHealingTest {
         var toolGateway = new InProcessToolGateway(toolAccess, properties);
         var builtinRegistry = new BuiltinToolRegistryImpl(List.of(
                 new HistoryRecallTool(chatMessageMapper, checkpointMapper)));
-        var selection = new DefaultToolSelectionService(toolRegistry,
-                new ToolSelectorChain(List.of(), Integer.MAX_VALUE),
-                builtinRegistry, new LexicalBuiltinToolSelector());
-        return new AgentRunner(planner, selection, toolRegistry, toolGateway, builtinRegistry,
+        ToolCatalogService catalog = new DefaultToolCatalogService(toolRegistry, builtinRegistry);
+        var selection = new DefaultToolSelectionService(catalog,
+                new ToolSelectorChain(List.of(), Integer.MAX_VALUE), new LexicalToolSelector());
+        return new AgentRunner(planner, selection, catalog, toolGateway, builtinRegistry,
                 sessionService, new ContextTrimmerImpl(6000), confirmManager, tokenRecorder, properties,
                 new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     }
@@ -202,7 +204,7 @@ class AgentSelfHealingTest {
                 .willReturn(aResponse().withStatus(200).withBody("{\"code\":0,\"data\":{\"id\":7}}")));
 
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
         when(toolRegistry.requireConfirm(anyString())).thenReturn(false);
         when(registryService.find("gw1", "create_booking")).thenReturn(Optional.of(createBookingTool()));
         when(userMappingService.findExternalUserId("booking", 1L)).thenReturn(Optional.of("101"));

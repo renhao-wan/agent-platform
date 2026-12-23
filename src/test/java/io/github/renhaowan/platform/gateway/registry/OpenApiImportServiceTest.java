@@ -180,6 +180,30 @@ class OpenApiImportServiceTest {
     }
 
     @Test
+    void triggerKeywordsReadFromStringArrayAndSpringdocWrapper() {
+        String openapi = """
+                {"openapi":"3.0.0","servers":[{"url":"http://h"}],
+                 "paths":{
+                   "/a":{"get":{"operationId":"a","summary":"A","x-trigger-keywords":"退订, 取消"}},
+                   "/b":{"get":{"operationId":"b","summary":"B",
+                     "x-trigger-keywords":["查空房","会议室"]}},
+                   "/c":{"get":{"operationId":"c","summary":"C",
+                     "x-trigger-keywords":{"value":"用量, token"}}},
+                   "/d":{"get":{"operationId":"d","summary":"D","x-trigger-keywords":"   "}}}}
+                """;
+        var tools = service.parse("gw1", openapi, null);
+
+        assertThat(tools).filteredOn(t -> "a".equals(t.getName()))
+                .allSatisfy(t -> assertThat(t.getTriggerKeywords()).isEqualTo("退订,取消"));
+        assertThat(tools).filteredOn(t -> "b".equals(t.getName()))
+                .allSatisfy(t -> assertThat(t.getTriggerKeywords()).isEqualTo("查空房,会议室"));
+        assertThat(tools).filteredOn(t -> "c".equals(t.getName()))
+                .allSatisfy(t -> assertThat(t.getTriggerKeywords()).isEqualTo("用量,token"));
+        assertThat(tools).filteredOn(t -> "d".equals(t.getName()))
+                .allSatisfy(t -> assertThat(t.getTriggerKeywords()).isNull());
+    }
+
+    @Test
     void requestBodyRefIsInlinedSoTheModelSeesARealSchema() {
         // 工具 schema 是脱离原文档发给模型的，$ref 指向的 components 在模型侧不存在，
         // 不展开就会被 OpenAI 兼容接口整轮拒绝（"Pointer ... does not exist"）

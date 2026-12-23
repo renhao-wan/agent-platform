@@ -31,12 +31,14 @@ import io.github.renhaowan.platform.agent.memory.mapper.ChatMessageMapper;
 import io.github.renhaowan.platform.agent.memory.TokenRecorder;
 import io.github.renhaowan.platform.agent.sse.AgentEventEmitter;
 import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
+import io.github.renhaowan.platform.agent.tool.ToolCatalogService;
 import io.github.renhaowan.platform.agent.tool.ToolGateway;
 import io.github.renhaowan.platform.agent.tool.ToolSelectionService;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinTool;
 import io.github.renhaowan.platform.agent.tool.builtin.impl.BuiltinToolRegistryImpl;
-import io.github.renhaowan.platform.agent.tool.builtin.impl.LexicalBuiltinToolSelector;
+import io.github.renhaowan.platform.agent.tool.impl.DefaultToolCatalogService;
 import io.github.renhaowan.platform.agent.tool.impl.DefaultToolSelectionService;
+import io.github.renhaowan.platform.agent.tool.impl.LexicalToolSelector;
 import io.github.renhaowan.platform.agent.tool.impl.ToolSelectorChain;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
@@ -89,11 +91,11 @@ class AgentRunnerTest {
 
     private AgentRunner runner(List<BuiltinTool> builtins) {
         BuiltinToolRegistryImpl builtinRegistry = new BuiltinToolRegistryImpl(builtins);
+        ToolCatalogService catalog = new DefaultToolCatalogService(toolRegistry, builtinRegistry);
         // 空责任链 + 阈值置最大 = 业务工具不路由、全量直通
-        ToolSelectionService selection = new DefaultToolSelectionService(toolRegistry,
-                new ToolSelectorChain(List.of(), Integer.MAX_VALUE),
-                builtinRegistry, new LexicalBuiltinToolSelector());
-        return new AgentRunner(planner, selection, toolRegistry, toolGateway, builtinRegistry,
+        ToolSelectionService selection = new DefaultToolSelectionService(catalog,
+                new ToolSelectorChain(List.of(), Integer.MAX_VALUE), new LexicalToolSelector());
+        return new AgentRunner(planner, selection, catalog, toolGateway, builtinRegistry,
                 sessionService, new ContextTrimmerImpl(6000), confirmManager, tokenRecorder,
                 properties, meterRegistry);
     }
@@ -117,7 +119,7 @@ class AgentRunnerTest {
                 .thenReturn(toolCallResponse("c1", "search_rooms", "{\"date\":\"2026-10-01\"}"),
                         answerResponse("已为你找到 3 间可用会议室"));
         when(toolRegistry.requireConfirm(eq("search_rooms"))).thenReturn(false);
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
         when(toolGateway.callToolWithStatus(eq("search_rooms"), anyString(), any()))
                 .thenReturn(new ToolGateway.ToolOutcome(false, false, "{\"rooms\":3}"));
 
@@ -140,7 +142,7 @@ class AgentRunnerTest {
         when(planner.decide(anyList(), any()))
                 .thenReturn(toolCallResponse("c1", "recallHistory", "{\"keyword\":\"B305\"}"),
                         answerResponse("你之前查过 B305，当时还有空位"));
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
         ChatMessage hit = new ChatMessage();
         hit.setId(7L);
         hit.setRole(ChatMessage.ROLE_USER);
@@ -165,7 +167,7 @@ class AgentRunnerTest {
     void irrelevantTurnDoesNotExposeBuiltinTool() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
         when(planner.decide(anyList(), any())).thenReturn(answerResponse("好的"));
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
 
         runner(List.of(new HistoryRecallTool(chatMessageMapper, checkpointMapper)))
                 .run("s1", "帮我订一间会议室", events, staff);
@@ -183,7 +185,7 @@ class AgentRunnerTest {
                 .thenReturn(toolCallResponse("c1", "cancel_booking", "{\"id\":42}"),
                         answerResponse("已取消"));
         when(toolRegistry.requireConfirm(eq("cancel_booking"))).thenReturn(true);
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
         when(toolGateway.callToolWithStatus(eq("cancel_booking"), anyString(), any()))
                 .thenReturn(new ToolGateway.ToolOutcome(false, false, "{\"status\":\"CANCELLED\"}"));
 
@@ -215,7 +217,7 @@ class AgentRunnerTest {
                 .thenReturn(toolCallResponse("c1", "cancel_booking", "{\"id\":42}"),
                         answerResponse("好的，未取消"));
         when(toolRegistry.requireConfirm(eq("cancel_booking"))).thenReturn(true);
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
 
         org.mockito.Mockito.doAnswer(invocation -> {
             String token = invocation.getArgument(0);
@@ -246,7 +248,7 @@ class AgentRunnerTest {
         when(planner.decide(anyList(), any()))
                 .thenReturn(toolCallResponse("c1", "cancel_booking", "{\"id\":42}"));
         when(toolRegistry.requireConfirm(eq("cancel_booking"))).thenReturn(true);
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
         when(toolGateway.denial(eq("cancel_booking"), any())).thenReturn(java.util.Optional.empty());
         java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean(false);
         when(events.isClosed()).thenAnswer(invocation -> closed.get());
@@ -275,7 +277,7 @@ class AgentRunnerTest {
                 .thenReturn(toolCallResponse("c1", "cancel_booking", "{\"id\":42}"),
                         answerResponse("这个操作需要管理员权限"));
         when(toolRegistry.requireConfirm(eq("cancel_booking"))).thenReturn(true);
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
         when(toolGateway.denial(eq("cancel_booking"), any()))
                 .thenReturn(java.util.Optional.of("工具执行失败：权限不足：需要 booking:cancel 权限"));
 
@@ -298,7 +300,7 @@ class AgentRunnerTest {
         when(planner.decide(anyList(), any()))
                 .thenAnswer(inv -> toolCallResponse("c" + counter.incrementAndGet(), "search_rooms", "{}"));
         when(toolRegistry.requireConfirm(anyString())).thenReturn(false);
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
         when(toolGateway.callToolWithStatus(anyString(), anyString(), any()))
                 .thenReturn(new ToolGateway.ToolOutcome(false, false, "{}"));
 
@@ -313,7 +315,7 @@ class AgentRunnerTest {
     void recordsTurnAndLlmSuccessMetrics() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
         when(planner.decide(anyList(), any())).thenReturn(answerResponse("好的"));
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
 
         runner().run("s1", "你好", events, staff);
 
@@ -328,7 +330,7 @@ class AgentRunnerTest {
     void llmFailureIsCountedAndPropagated() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
         when(planner.decide(anyList(), any())).thenThrow(new IllegalStateException("401 unauthorized"));
-        when(toolRegistry.callbacks()).thenReturn(List.of());
+        when(toolRegistry.descriptors()).thenReturn(List.of());
 
         assertThatThrownBy(() -> runner().run("s1", "你好", events, staff))
                 .isInstanceOf(IllegalStateException.class)

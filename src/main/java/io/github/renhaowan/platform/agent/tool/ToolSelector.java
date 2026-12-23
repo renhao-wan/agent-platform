@@ -2,7 +2,6 @@ package io.github.renhaowan.platform.agent.tool;
 
 import java.util.List;
 import java.util.Optional;
-import org.springframework.ai.tool.ToolCallback;
 
 /**
  * 工具前置路由责任链节点（System One 决策模型扩展点，见 docs/decisions/04-工具前置路由.md）：
@@ -18,9 +17,9 @@ public interface ToolSelector {
 
     /**
      * @param userText 当前用户话术
-     * @param allTools 全量候选工具
+     * @param allTools 全量业务工具候选
      * @return Optional.of(筛选后工具集) = 本环接管；Optional.empty() = 本环弃权
      *         （前置条件不满足 / 决策不可信 / 调用失败），交由责任链下一环处理
      */
-    Optional<List<ToolCallback>> select(String userText, List<ToolCallback> allTools);
+    Optional<List<ToolDescriptor>> select(String userText, List<ToolDescriptor> allTools);
 }

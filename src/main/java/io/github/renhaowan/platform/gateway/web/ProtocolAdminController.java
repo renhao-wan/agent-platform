@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.renhaowan.platform.agent.AgentProperties;
 import io.github.renhaowan.platform.agent.auth.RequiresPermission;
+import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
+import io.github.renhaowan.platform.agent.tool.ToolOrigin;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinTool;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolRegistry;
 import io.github.renhaowan.platform.common.ApiResponse;
@@ -15,10 +17,10 @@ import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -32,10 +34,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 工具目录与管理员治理（管理端）。
+ * 统一工具目录与管理员治理（管理端）。
  * <p>
- * 接口事实由契约对账写入，没有手工导入入口；管理员在这里决定启用哪些工具、
- * 需要什么权限、哪些操作需要人工确认。治理策略独立存储，契约同步不会覆盖。
+ * 业务工具来自契约对账，平台内置工具来自代码注册表，二者在这里统一成一个读模型：
+ * 同名字段、同一筛选分页、同一详情结构。执行边界与治理差异保持分离——
+ * 业务工具可启停、设置权限要求与人工确认；内置工具只读展示，始终按需供模型选择。
  */
 @RequiredArgsConstructor
 @RestController
@@ -43,25 +46,43 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiresPermission("admin:tools")
 public class ProtocolAdminController {
 
-    public record ToolView(Long id, String name, String description, String httpMethod,
-                           String urlTemplate, boolean requireConfirm, String requiredPermission,
+    public record ToolView(Long id, String name, String description, String origin,
+                           String httpMethod, String urlTemplate, String sourceKey, String contractHash,
+                           List<String> triggerKeywords, String inputSchema,
+                           List<ToolParameterView> parameters,
+                           boolean requireConfirm, String requiredPermission,
                            boolean contractRequireConfirm, String contractRequiredPermission,
                            boolean permissionOverridden, boolean confirmOverridden,
-                           String sourceKey, String contractHash,
-                           boolean present, boolean enabled, LocalDateTime updatedAt) {
+                           boolean present, boolean enabled, boolean readOnly,
+                           LocalDateTime updatedAt) {
 
         public static ToolView of(ToolDefinition t) {
+            ToolDescriptor descriptor = ToolDescriptor.fromBusiness(t);
             return new ToolView(t.getId(), t.getName(), t.getDescription(),
-                    t.getHttpMethod(), t.getUrlTemplate(),
+                    ToolOrigin.BUSINESS.value(),
+                    t.getHttpMethod(), t.getUrlTemplate(), t.getSourceKey(), t.getContractHash(),
+                    descriptor.triggerKeywords(), descriptor.inputSchema(),
+                    parseParameters(descriptor.inputSchema()),
                     t.effectiveRequireConfirm(), t.effectiveRequiredPermission(),
                     t.getContractRequireConfirm() != null && t.getContractRequireConfirm() == 1,
                     t.getContractRequiredPermission(),
                     t.getPermissionOverridden() != null && t.getPermissionOverridden() == 1,
                     t.getConfirmOverridden() != null && t.getConfirmOverridden() == 1,
-                    t.getSourceKey(), t.getContractHash(),
                     t.getPresent() == null || t.getPresent() == 1,
                     t.getEnabled() != null && t.getEnabled() == 1,
+                    false,
                     t.getUpdatedAt());
+        }
+
+        public static ToolView ofBuiltin(ToolDescriptor descriptor) {
+            return new ToolView(null, descriptor.name(), descriptor.description(),
+                    ToolOrigin.BUILTIN.value(),
+                    null, null, null, null,
+                    descriptor.triggerKeywords(), descriptor.inputSchema(),
+                    parseParameters(descriptor.inputSchema()),
+                    false, null, false, null, false, false,
+                    true, true, true,
+                    null);
         }
     }
 
@@ -69,26 +90,14 @@ public class ProtocolAdminController {
                                     String confirmMode, Boolean requireConfirm) {
     }
 
-    /** 平台内置工具只读视图：来自代码注册表，不参与契约同步与管理员治理。 */
-    public record BuiltinToolView(String name, String description, String inputSchema,
-                                  List<String> selectionKeywords,
-                                  List<BuiltinParameterView> parameters) {
-
-        public static BuiltinToolView of(BuiltinTool tool) {
-            List<String> keywords = tool.selectionKeywords() == null ? List.of()
-                    : tool.selectionKeywords().stream().sorted().toList();
-            return new BuiltinToolView(tool.name(), tool.description(), tool.inputSchema(),
-                    keywords, parseParameters(tool.inputSchema()));
-        }
-    }
-
-    public record BuiltinParameterView(String name, String type, boolean required,
-                                       String description, List<String> enumValues) {
+    /** 输入参数的结构化视图；业务工具与内置工具共用同一解析口径。 */
+    public record ToolParameterView(String name, String type, boolean required,
+                                    String description, List<String> enumValues) {
     }
 
     private static final ObjectMapper SCHEMA_MAPPER = new ObjectMapper();
 
-    private static List<BuiltinParameterView> parseParameters(String inputSchema) {
+    private static List<ToolParameterView> parseParameters(String inputSchema) {
         try {
             JsonNode root = SCHEMA_MAPPER.readTree(
                     inputSchema == null || inputSchema.isBlank() ? "{}" : inputSchema);
@@ -103,7 +112,7 @@ public class ProtocolAdminController {
                     required.add(name);
                 }
             });
-            List<BuiltinParameterView> parameters = new ArrayList<>();
+            List<ToolParameterView> parameters = new ArrayList<>();
             properties.fields().forEachRemaining(entry -> {
                 JsonNode definition = entry.getValue();
                 List<String> enumValues = new ArrayList<>();
@@ -111,7 +120,7 @@ public class ProtocolAdminController {
                 if (enumNode.isArray()) {
                     enumNode.forEach(value -> enumValues.add(value.asText()));
                 }
-                parameters.add(new BuiltinParameterView(
+                parameters.add(new ToolParameterView(
                         entry.getKey(),
                         definition.path("type").asText(""),
                         required.contains(entry.getKey()),
@@ -129,7 +138,11 @@ public class ProtocolAdminController {
     private final AgentProperties agentProperties;
     private final BuiltinToolRegistry builtinToolRegistry;
 
-    /** gatewayId 可选：管理台只有一个运行时网关，缺省取当前配置。 */
+    /**
+     * 统一工具目录：业务工具与平台内置工具合并后按名称排序、服务端分页。
+     * type 为 business/builtin 时只返回对应来源；为空返回全部。
+     * sourceKey 与 state 只作用于业务工具（内置工具无来源、始终可用）。
+     */
     @GetMapping("/tools")
     public ApiResponse<PageResult<ToolView>> listTools(
             @RequestParam(required = false) String gatewayId,
@@ -137,39 +150,59 @@ public class ProtocolAdminController {
             @RequestParam(required = false) Integer size,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String sourceKey,
-            @RequestParam(required = false) String state) {
+            @RequestParam(required = false) String state,
+            @RequestParam(required = false) String type) {
         String scope = gatewayId == null || gatewayId.isBlank()
                 ? agentProperties.getGatewayId()
                 : gatewayId;
-        return ApiResponse.ok(registryService.pageAll(scope, PageQuery.of(page, size), keyword, sourceKey, state)
-                .map(ToolView::of));
-    }
-
-    /** 平台内置工具只读目录：支持关键字过滤与分页；不提供启停、删除或治理编辑。 */
-    @GetMapping("/tools/builtin")
-    public ApiResponse<PageResult<BuiltinToolView>> listBuiltinTools(
-            @RequestParam(required = false) Integer page,
-            @RequestParam(required = false) Integer size,
-            @RequestParam(required = false) String keyword) {
         PageQuery pageQuery = PageQuery.of(page, size);
+        String origin = normalizeOrigin(type);
+        boolean wantBusiness = origin == null || ToolOrigin.BUSINESS.value().equals(origin);
+        boolean wantBuiltin = origin == null || ToolOrigin.BUILTIN.value().equals(origin);
+        boolean builtinSourceAllowed = sourceKey == null || sourceKey.isBlank();
+        boolean builtinStateAllowed = state == null || state.isBlank() || "enabled".equalsIgnoreCase(state.strip());
         String kw = QueryKeywords.normalized(keyword).toLowerCase(Locale.ROOT);
-        List<BuiltinToolView> all = builtinToolRegistry.tools().stream()
-                .map(BuiltinToolView::of)
-                .filter(tool -> matches(tool, kw))
-                .toList();
-        int from = (int) Math.min(pageQuery.offset(), all.size());
-        int to = Math.min(from + pageQuery.size(), all.size());
-        return ApiResponse.ok(PageResult.of(all.subList(from, to), all.size(), pageQuery));
+
+        List<ToolView> rows = new ArrayList<>();
+        if (wantBusiness) {
+            rows.addAll(registryService.listAll(scope, keyword, sourceKey, state).stream()
+                    .map(ToolView::of).toList());
+        }
+        if (wantBuiltin && builtinSourceAllowed && builtinStateAllowed) {
+            for (BuiltinTool tool : builtinToolRegistry.tools()) {
+                ToolView view = ToolView.ofBuiltin(ToolDescriptor.fromBuiltin(tool));
+                if (matchesBuiltin(view, kw)) {
+                    rows.add(view);
+                }
+            }
+        }
+        rows.sort(Comparator.comparing(ToolView::name, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(ToolView::origin));
+        int from = (int) Math.min(pageQuery.offset(), rows.size());
+        int to = Math.min(from + pageQuery.size(), rows.size());
+        return ApiResponse.ok(PageResult.of(rows.subList(from, to), rows.size(), pageQuery));
     }
 
-    private static boolean matches(BuiltinToolView tool, String keyword) {
+    private static String normalizeOrigin(String type) {
+        if (type == null || type.isBlank()) {
+            return null;
+        }
+        String normalized = type.strip().toLowerCase(Locale.ROOT);
+        if (!ToolOrigin.BUSINESS.value().equals(normalized)
+                && !ToolOrigin.BUILTIN.value().equals(normalized)) {
+            throw new IllegalArgumentException("type 只能是 business 或 builtin");
+        }
+        return normalized;
+    }
+
+    private static boolean matchesBuiltin(ToolView tool, String keyword) {
         if (keyword.isEmpty()) {
             return true;
         }
         if (containsIgnoreCase(tool.name(), keyword) || containsIgnoreCase(tool.description(), keyword)) {
             return true;
         }
-        return tool.selectionKeywords().stream()
+        return tool.triggerKeywords().stream()
                 .anyMatch(k -> k.toLowerCase(Locale.ROOT).contains(keyword));
     }
 

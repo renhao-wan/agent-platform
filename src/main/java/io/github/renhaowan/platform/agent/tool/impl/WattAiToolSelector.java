@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -11,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 
@@ -69,7 +69,7 @@ public class WattAiToolSelector implements ToolSelector {
     }
 
     @Override
-    public Optional<List<ToolCallback>> select(String userText, List<ToolCallback> allTools) {
+    public Optional<List<ToolDescriptor>> select(String userText, List<ToolDescriptor> allTools) {
         if (!configured || disabled || allTools.size() < minTools) {
             return Optional.empty();
         }
@@ -79,8 +79,8 @@ public class WattAiToolSelector implements ToolSelector {
                 log.warn("wattai low confidence {}, abstain to next handler", decision.confidence());
                 return Optional.empty();
             }
-            List<ToolCallback> hit = allTools.stream()
-                    .filter(t -> t.getToolDefinition().name().equals(decision.argmax()))
+            List<ToolDescriptor> hit = allTools.stream()
+                    .filter(t -> t.name().equals(decision.argmax()))
                     .toList();
             return hit.isEmpty() ? Optional.empty() : Optional.of(hit);
         } catch (org.springframework.web.client.RestClientResponseException e) {
@@ -106,10 +106,10 @@ public class WattAiToolSelector implements ToolSelector {
     private record Decision(String argmax, double confidence) {
     }
 
-    private Decision callDecisionModel(String userText, List<ToolCallback> allTools) throws Exception {
+    private Decision callDecisionModel(String userText, List<ToolDescriptor> allTools) throws Exception {
         Map<String, String> candidates = new LinkedHashMap<>();
-        for (ToolCallback tool : allTools) {
-            candidates.put(tool.getToolDefinition().name(), tool.getToolDefinition().description());
+        for (ToolDescriptor tool : allTools) {
+            candidates.put(tool.name(), tool.modelDescription());
         }
 
         ObjectNode question = MAPPER.createObjectNode();

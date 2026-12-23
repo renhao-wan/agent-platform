@@ -6,16 +6,13 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 工具目录：该网关的全部启用工具，供控制台据此生成示例指令。
+ * 统一工具目录（对话端只读清单）：业务工具与平台内置工具归一为统一 ToolDescriptor 后的简要视图。
  * <p>
- * 与下发给模型的清单同源——无权调用的工具同样列出并标注所需权限，
- * 让用户看得见"有能力、但当前身份不够"，而不是以为功能不存在。
- * <p>
- * 示例指令不写死在页面里——写死就意味着"平台代码里躺着某个业务系统的词汇"，
- * 换个业务系统接入，示例就成了错的。改为运行时按工具生成：接什么系统，示例就是什么。
+ * 与模型选择链路同源——管理端可启用的业务工具与内置工具都在这里列出；业务工具的权限要求随行返回，
+ * 让用户看得见"有能力、但当前身份不够"，而不是以为功能不存在。内置工具无来源凭证与权限要求。
  * <p>
  * 只出 {@code name} / {@code description} / {@code requiredPermission}：
- * 凭证与来源连接配置属于转发层内部，不出这个边界。
+ * 凭证、来源连接配置、HTTP 地址与原始 Schema 均不出这个边界。
  */
 @RestController
 @RequiredArgsConstructor
@@ -24,13 +21,12 @@ public class ToolCatalogController {
     public record ToolBrief(String name, String description, String requiredPermission) {
     }
 
-    private final ToolGateway toolGateway;
+    private final ToolCatalogService toolCatalog;
 
     @GetMapping("/api/v1/tools")
     public List<ToolBrief> list() {
-        return toolGateway.listTools().stream()
-                .map(tool -> new ToolBrief(tool.getName(), tool.getDescription(),
-                        tool.effectiveRequiredPermission()))
+        return toolCatalog.candidates().stream()
+                .map(tool -> new ToolBrief(tool.name(), tool.description(), tool.requiredPermission()))
                 .toList();
     }
 }

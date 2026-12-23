@@ -1,11 +1,9 @@
 package io.github.renhaowan.platform.agent.tool.impl;
 
-import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
-import io.github.renhaowan.platform.agent.tool.ToolSelector;
+import io.github.renhaowan.platform.agent.tool.ToolCatalogService;
+import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolSelectionService;
-import io.github.renhaowan.platform.agent.tool.builtin.BuiltinTool;
-import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolRegistry;
-import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolSelector;
+import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -16,21 +14,25 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class DefaultToolSelectionService implements ToolSelectionService {
 
-    private final DynamicToolRegistry toolRegistry;
-    private final ToolSelector toolSelector;
-    private final BuiltinToolRegistry builtinToolRegistry;
-    private final BuiltinToolSelector builtinToolSelector;
+    private final ToolCatalogService toolCatalog;
+    private final ToolSelector businessToolSelector;
+    private final LexicalToolSelector lexicalToolSelector;
 
     @Override
     public List<ToolCallback> select(String userText) {
-        List<ToolCallback> business = toolRegistry.callbacks();
-        List<ToolCallback> selectedBusiness = toolSelector.select(userText, business).orElse(business);
-        List<BuiltinTool> selectedBuiltins = builtinToolSelector.select(userText, builtinToolRegistry.tools());
+        List<ToolDescriptor> business = toolCatalog.businessCandidates();
+        List<ToolDescriptor> selectedBusiness = business.isEmpty()
+                ? List.of()
+                : businessToolSelector.select(userText, business).orElse(business);
+        List<ToolDescriptor> builtin = toolCatalog.builtinCandidates();
+        List<ToolDescriptor> selectedBuiltins = lexicalToolSelector.select(userText, builtin);
 
         List<ToolCallback> selected = new ArrayList<>(selectedBusiness.size() + selectedBuiltins.size());
-        selected.addAll(selectedBusiness);
-        for (BuiltinTool builtin : selectedBuiltins) {
-            selected.add(builtin.callback());
+        for (ToolDescriptor descriptor : selectedBusiness) {
+            selected.add(toolCatalog.callbackOf(descriptor));
+        }
+        for (ToolDescriptor descriptor : selectedBuiltins) {
+            selected.add(toolCatalog.callbackOf(descriptor));
         }
         return List.copyOf(selected);
     }

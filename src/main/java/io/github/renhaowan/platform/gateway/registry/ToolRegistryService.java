@@ -1,7 +1,5 @@
 package io.github.renhaowan.platform.gateway.registry;
 
-import io.github.renhaowan.platform.common.PageQuery;
-import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.util.List;
 import java.util.Optional;
@@ -21,11 +19,11 @@ public interface ToolRegistryService {
     Optional<ToolDefinition> find(String gatewayId, String name);
 
     /**
-     * 管理端分页视图：包含已下线与已禁用的工具。
-     * keyword 匹配工具名/描述/来源；sourceKey 精确过滤来源；state 为 enabled、disabled 或 stale。
+     * 管理端统一目录的业务工具查询：包含已下线与已禁用的工具。
+     * keyword 匹配工具名/描述/来源/触发关键词；sourceKey 精确过滤来源；
+     * state 为 enabled、disabled 或 stale。
      */
-    PageResult<ToolDefinition> pageAll(String gatewayId, PageQuery page, String keyword,
-                                       String sourceKey, String state);
+    List<ToolDefinition> listAll(String gatewayId, String keyword, String sourceKey, String state);
 
     /**
      * 以一份完整契约为期望状态做对账：新增、更新、把本来源缺失的工具标记为下线。

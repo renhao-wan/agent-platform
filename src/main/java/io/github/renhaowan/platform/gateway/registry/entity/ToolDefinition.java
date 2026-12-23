@@ -49,6 +49,10 @@ public class ToolDefinition {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String contractRequiredPermission;
 
+    /** 契约声明的触发关键词（可选，来自 x-trigger-keywords，逗号分隔）；管理员不可编辑 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String triggerKeywords;
+
     /** 契约同步写入的确认声明（可选，来自契约扩展或平台安全默认） */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer contractRequireConfirm;

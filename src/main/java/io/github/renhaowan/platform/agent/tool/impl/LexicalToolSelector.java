@@ -1,7 +1,7 @@
-package io.github.renhaowan.platform.agent.tool.builtin.impl;
+package io.github.renhaowan.platform.agent.tool.impl;
 
-import io.github.renhaowan.platform.agent.tool.builtin.BuiltinTool;
-import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolSelector;
+import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
+import io.github.renhaowan.platform.agent.tool.ToolSelectionStrategy;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -14,12 +14,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * 本地词面路由：内置工具数量少、平台自服务语义明确，用零依赖的词面匹配即可按需暴露，
- * 不依赖外部决策模型，也不受业务工具路由阈值休眠影响。未命中时返回空集，绝不回落全量。
+ * 本地词面选择策略：对统一工具描述做触发关键词与名称/描述词面匹配。
+ * 当前由内置工具策略单独使用（未命中返回空集、不回落全量）；
+ * 业务工具若需要本地兜底，也可复用同一策略作为责任链节点。
  */
 @Slf4j
 @Component
-public class LexicalBuiltinToolSelector implements BuiltinToolSelector {
+public class LexicalToolSelector implements ToolSelectionStrategy {
 
     private static final Pattern TOKEN = Pattern.compile("[a-z0-9]+|[\\u4e00-\\u9fa5]+");
     private static final double KEYWORD_WEIGHT = 4.0;
@@ -34,14 +35,14 @@ public class LexicalBuiltinToolSelector implements BuiltinToolSelector {
             "信息", "情况", "平台", "业务");
 
     @Override
-    public List<BuiltinTool> select(String userText, List<BuiltinTool> candidates) {
+    public List<ToolDescriptor> select(String userText, List<ToolDescriptor> candidates) {
         if (userText == null || userText.isBlank() || candidates == null || candidates.isEmpty()) {
             return List.of();
         }
         String normalized = userText.toLowerCase(Locale.ROOT);
         Set<String> queryTokens = tokens(userText);
         List<Scored> scored = new ArrayList<>();
-        for (BuiltinTool tool : candidates) {
+        for (ToolDescriptor tool : candidates) {
             double score = score(normalized, queryTokens, tool);
             if (score >= MIN_SCORE) {
                 scored.add(new Scored(tool, score));
@@ -52,18 +53,16 @@ public class LexicalBuiltinToolSelector implements BuiltinToolSelector {
         if (scored.isEmpty()) {
             return List.of();
         }
-        log.debug("builtin tool routing: {} -> {}", candidates.size(), scored.size());
+        log.debug("lexical tool routing: {} -> {}", candidates.size(), scored.size());
         return scored.stream().map(Scored::tool).toList();
     }
 
-    private double score(String normalizedText, Set<String> queryTokens, BuiltinTool tool) {
+    private double score(String normalizedText, Set<String> queryTokens, ToolDescriptor tool) {
         double score = 0;
-        if (tool.selectionKeywords() != null) {
-            for (String keyword : tool.selectionKeywords()) {
-                if (keyword != null && !keyword.isBlank()
-                        && normalizedText.contains(keyword.toLowerCase(Locale.ROOT))) {
-                    score += KEYWORD_WEIGHT;
-                }
+        for (String keyword : tool.triggerKeywords()) {
+            if (keyword != null && !keyword.isBlank()
+                    && normalizedText.contains(keyword.toLowerCase(Locale.ROOT))) {
+                score += KEYWORD_WEIGHT;
             }
         }
         Set<String> documentTokens = tokens(splitCamelCase(tool.name()) + " " + tool.description());
@@ -103,6 +102,6 @@ public class LexicalBuiltinToolSelector implements BuiltinToolSelector {
         return name == null ? "" : name.replaceAll("([a-z0-9])([A-Z])", "$1 $2");
     }
 
-    private record Scored(BuiltinTool tool, double score) {
+    private record Scored(ToolDescriptor tool, double score) {
     }
 }

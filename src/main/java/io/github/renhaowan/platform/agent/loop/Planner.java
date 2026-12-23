@@ -18,7 +18,7 @@ public interface Planner {
 
     /**
      * @param history 含 system 前缀、历史消息与本轮用户输入
-     * @param tools   网关动态发现的工具（仅作 schema 广告位）
+     * @param tools   本轮入选工具的统一描述物化出的 schema 广告位
      */
     ChatResponse decide(List<Message> history, List<ToolCallback> tools);
 }

@@ -1,10 +1,10 @@
 package io.github.renhaowan.platform.agent.tool.impl;
 
+import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import java.util.List;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.tool.ToolCallback;
 
 /**
  * 工具路由责任链（按装配顺序逐环尝试，见 docs/decisions/04-工具前置路由.md）：
@@ -28,12 +28,12 @@ public class ToolSelectorChain implements ToolSelector {
     }
 
     @Override
-    public Optional<List<ToolCallback>> select(String userText, List<ToolCallback> allTools) {
+    public Optional<List<ToolDescriptor>> select(String userText, List<ToolDescriptor> allTools) {
         if (allTools.size() < toolCountThreshold) {
             return Optional.of(allTools);
         }
         for (ToolSelector handler : handlers) {
-            Optional<List<ToolCallback>> routed;
+            Optional<List<ToolDescriptor>> routed;
             try {
                 routed = handler.select(userText, allTools);
             } catch (Exception e) {

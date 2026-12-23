@@ -40,39 +40,48 @@ class DynamicToolRegistryTest {
     }
 
     @Test
-    void refreshBuildsCallbacksAndConfirmFlags() {
+    void refreshBuildsDescriptorsAndConfirmFlags() {
+        ToolDefinition cancel = tool("cancel_booking", "取消预订", CANCEL_SCHEMA, 1);
+        cancel.setSourceKey("booking");
+        cancel.setTriggerKeywords("取消,退订");
         when(toolGateway.listTools()).thenReturn(List.of(
                 tool("search_rooms", "查询可用会议室", SEARCH_SCHEMA, 0),
-                tool("cancel_booking", "取消预订", CANCEL_SCHEMA, 1)));
+                cancel));
         DynamicToolRegistry registry = new DynamicToolRegistryImpl(toolGateway);
 
-        var callbacks = registry.callbacks();
+        var descriptors = registry.descriptors();
 
-        assertThat(callbacks).hasSize(2);
-        assertThat(callbacks.get(0).getToolDefinition().name()).isEqualTo("search_rooms");
-        assertThat(callbacks.get(0).getToolDefinition().description()).isEqualTo("查询可用会议室");
-        assertThat(callbacks.get(0).getToolDefinition().inputSchema()).contains("date");
+        assertThat(descriptors).hasSize(2);
+        ToolDescriptor search = descriptors.get(0);
+        assertThat(search.name()).isEqualTo("search_rooms");
+        assertThat(search.origin()).isEqualTo(ToolOrigin.BUSINESS);
+        assertThat(search.modelDescription()).isEqualTo("查询可用会议室");
+        assertThat(search.inputSchema()).contains("date");
+        assertThat(search.triggerKeywords()).isEmpty();
+        ToolDescriptor cancelDescriptor = descriptors.get(1);
+        assertThat(cancelDescriptor.triggerKeywords()).containsExactly("取消", "退订");
+        assertThat(cancelDescriptor.sourceKey()).isEqualTo("booking");
         assertThat(registry.requireConfirm("search_rooms")).isFalse();
         assertThat(registry.requireConfirm("cancel_booking")).isTrue();
     }
 
     @Test
-    void emptyToolListYieldsNoCallbacks() {
+    void emptyToolListYieldsNoDescriptors() {
         when(toolGateway.listTools()).thenReturn(List.of());
         DynamicToolRegistry registry = new DynamicToolRegistryImpl(toolGateway);
 
-        assertThat(registry.callbacks()).isEmpty();
+        assertThat(registry.descriptors()).isEmpty();
     }
 
     @Test
-    void permissionRequirementIsDisclosedInToolDescription() {
+    void permissionRequirementIsDisclosedInModelDescription() {
         when(toolGateway.listTools()).thenReturn(List.of(
                 restrictedTool("cancel_booking", "取消指定预订", CANCEL_SCHEMA)));
         DynamicToolRegistry registry = new DynamicToolRegistryImpl(toolGateway);
 
         // 无权工具照常下发，权限要求写进描述——模型据此提前判断，而非盲目尝试后被拒
-        assertThat(registry.callbacks()).hasSize(1);
-        assertThat(registry.callbacks().get(0).getToolDefinition().description())
+        assertThat(registry.descriptors()).hasSize(1);
+        assertThat(registry.descriptors().get(0).modelDescription())
                 .isEqualTo("取消指定预订（此操作需要 booking:cancel 权限）");
     }
 
@@ -81,23 +90,24 @@ class DynamicToolRegistryTest {
         when(toolGateway.listTools()).thenThrow(new IllegalStateException("db down"));
         DynamicToolRegistry registry = new DynamicToolRegistryImpl(toolGateway);
 
-        assertThat(registry.callbacks()).isEmpty();
-        assertThat(registry.callbacks()).isEmpty();
-        assertThat(registry.callbacks()).isEmpty();
+        assertThat(registry.descriptors()).isEmpty();
+        assertThat(registry.descriptors()).isEmpty();
+        assertThat(registry.descriptors()).isEmpty();
 
-        // 失败后退避：后续 callbacks 直接用旧清单，不再每轮同步重试查库
+        // 失败后退避：后续 descriptors 直接用旧清单，不再每轮同步重试查库
         verify(toolGateway, times(1)).listTools();
     }
 
     @Test
-    void callbackInvocationFailsLoudlyInsteadOfRunningWithoutIdentity() {
+    void materializedCallbackFailsLoudlyInsteadOfRunningWithoutIdentity() {
         when(toolGateway.listTools()).thenReturn(List.of(
                 tool("search_rooms", "查询可用会议室", SEARCH_SCHEMA, 0)));
-        DynamicToolRegistry registry = new DynamicToolRegistryImpl(toolGateway);
-
-        var callback = registry.callbacks().get(0);
+        DynamicToolRegistry dynamicRegistry = new DynamicToolRegistryImpl(toolGateway);
+        ToolDescriptor descriptor = dynamicRegistry.descriptors().get(0);
+        var callback = new ToolCatalogService.DescriptorToolCallback(descriptor);
 
         // 隐式执行已关闭；即便被误调也不能以 null 身份越过闸门 2
+        assertThat(callback.getToolDefinition().name()).isEqualTo("search_rooms");
         assertThatThrownBy(() -> callback.call("{\"date\":\"2026-10-01\"}"))
                 .isInstanceOf(UnsupportedOperationException.class);
     }

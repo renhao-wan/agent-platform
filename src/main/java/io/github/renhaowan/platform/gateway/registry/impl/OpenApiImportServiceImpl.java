@@ -78,6 +78,7 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
         tool.setContractRequireConfirm("DELETE".equalsIgnoreCase(tool.getHttpMethod())
                 || extensionFlag(operation, "x-require-confirm") ? 1 : 0);
         tool.setContractRequiredPermission(extensionText(operation, "x-required-permission"));
+        tool.setTriggerKeywords(extensionKeywords(operation, "x-trigger-keywords"));
         tool.setPresent(1);
         tool.setInputSchema(buildInputSchema(operation, root).toString());
         tool.setCreatedAt(LocalDateTime.now());
@@ -152,6 +153,28 @@ public class OpenApiImportServiceImpl implements OpenApiImportService {
             return value.isBlank() ? null : value;
         }
         return null;
+    }
+
+    /**
+     * 读取可选的触发关键词扩展：支持字符串（逗号分隔）、数组，以及 springdoc {@code {"value": ...}} 包装；
+     * 统一存成逗号分隔文本，供统一工具描述解析。
+     */
+    private static String extensionKeywords(JsonNode operation, String name) {
+        JsonNode node = operation.path(name);
+        if (node.isObject() && node.hasNonNull("value")) {
+            node = node.get("value");
+        }
+        java.util.List<String> values = new java.util.ArrayList<>();
+        if (node.isTextual()) {
+            values.addAll(io.github.renhaowan.platform.common.ToolKeywords.parse(node.asText()));
+        } else if (node.isArray()) {
+            node.forEach(item -> {
+                if (item.isTextual()) {
+                    values.add(item.asText());
+                }
+            });
+        }
+        return io.github.renhaowan.platform.common.ToolKeywords.normalize(String.join(",", values));
     }
 
     /** 读 OpenAPI 扩展字段的布尔值，兼容 {@code true}、{@code "true"} 与 {@code {"value": "true"}}。 */
