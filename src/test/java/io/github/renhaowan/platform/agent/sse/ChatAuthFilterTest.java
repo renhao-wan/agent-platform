@@ -98,7 +98,7 @@ class ChatAuthFilterTest {
     void chatWithForeignSecretTokenRejectedWith401() throws Exception {
         // 用别的密钥签出的 token（伪造场景）：验签失败 → 401
         String forged = new JwtService("attacker-secret-0123456789abcdef0123456789abcdef")
-                .issue(1L, "admin");
+                .issue(1L, "console");
 
         mockMvc.perform(post("/api/v1/chat")
                         .header("Authorization", "Bearer " + forged)
@@ -113,7 +113,7 @@ class ChatAuthFilterTest {
         double rejectedBefore = rejectedCount("forbidden");
 
         MvcResult result = mockMvc.perform(post("/api/v1/chat")
-                        .header("Authorization", "Bearer " + jwtService.issue(1L, "admin"))
+                        .header("Authorization", "Bearer " + jwtService.issue(1L, "console"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"sessionKey\":\"" + FOREIGN_SESSION + "\",\"message\":\"继续\"}"))
                 .andExpect(status().isOk())
@@ -136,7 +136,7 @@ class ChatAuthFilterTest {
         when(sessionService.ownsSession(OWN_SESSION, 1L)).thenReturn(true);
 
         MvcResult result = mockMvc.perform(post("/api/v1/chat")
-                        .header("Authorization", "Bearer " + jwtService.issue(1L, "admin"))
+                        .header("Authorization", "Bearer " + jwtService.issue(1L, "console"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"sessionKey\":\"" + OWN_SESSION + "\",\"message\":\"继续\"}"))
                 .andExpect(status().isOk())
@@ -165,7 +165,7 @@ class ChatAuthFilterTest {
         }).when(agentRunner).run(eq(LOCK_SESSION), anyString(), any(), any());
 
         MvcResult first = mockMvc.perform(post("/api/v1/chat")
-                        .header("Authorization", "Bearer " + jwtService.issue(1L, "admin"))
+                        .header("Authorization", "Bearer " + jwtService.issue(1L, "console"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"sessionKey\":\"" + LOCK_SESSION + "\",\"message\":\"第一条\"}"))
                 .andExpect(status().isOk())
@@ -174,7 +174,7 @@ class ChatAuthFilterTest {
             assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
 
             MvcResult second = mockMvc.perform(post("/api/v1/chat")
-                            .header("Authorization", "Bearer " + jwtService.issue(1L, "admin"))
+                            .header("Authorization", "Bearer " + jwtService.issue(1L, "console"))
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"sessionKey\":\"" + LOCK_SESSION + "\",\"message\":\"第二条\"}"))
                     .andExpect(status().isOk())

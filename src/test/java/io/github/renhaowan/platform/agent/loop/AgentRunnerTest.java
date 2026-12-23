@@ -131,7 +131,7 @@ class AgentRunnerTest {
         verify(sessionService).appendMessage(eq("s1"), eq(ChatMessage.ROLE_USER), anyString(), eq((String) null), eq((String) null));
         verify(sessionService).appendMessage(eq("s1"), eq(ChatMessage.ROLE_TOOL), contains("rooms"), eq("search_rooms"), any());
         verify(sessionService).appendMessage(eq("s1"), eq(ChatMessage.ROLE_ASSISTANT), anyString(), eq((String) null), eq((String) null));
-        verify(tokenRecorder, times(2)).record(eq("s1"), eq("admin"), eq("decide"), anyString(), any(), any());
+        verify(tokenRecorder, times(2)).record(eq("s1"), eq("console"), eq("decide"), anyString(), any(), any());
     }
 
     @Test

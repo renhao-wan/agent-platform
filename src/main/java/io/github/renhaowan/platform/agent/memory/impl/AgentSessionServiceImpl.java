@@ -39,7 +39,7 @@ public class AgentSessionServiceImpl implements AgentSessionService {
         ChatSession session = new ChatSession();
         session.setSessionKey(sessionKey);
         session.setUserId(userId);
-        session.setClientId(clientId == null || clientId.isBlank() ? "admin" : clientId);
+        session.setClientId(clientId == null || clientId.isBlank() ? "console" : clientId);
         sessionMapper.insert(session);
         return sessionKey;
     }
@@ -108,7 +108,7 @@ public class AgentSessionServiceImpl implements AgentSessionService {
         }
         List<ChatSession> sessions = sessionMapper.selectList(new QueryWrapper<ChatSession>()
                 .eq("user_id", userId)
-                .eq("client_id", clientId == null || clientId.isBlank() ? "admin" : clientId)
+                .eq("client_id", clientId == null || clientId.isBlank() ? "console" : clientId)
                 .orderByDesc("id").last("LIMIT 50"));
         if (sessions.isEmpty()) {
             return List.of();
