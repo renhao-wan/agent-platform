@@ -2,6 +2,8 @@ package io.github.renhaowan.platform.gateway.web;
 
 import io.github.renhaowan.platform.agent.AgentProperties;
 import io.github.renhaowan.platform.agent.auth.RequiresPermission;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinTool;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolRegistry;
 import io.github.renhaowan.platform.common.ApiResponse;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
@@ -9,6 +11,7 @@ import io.github.renhaowan.platform.gateway.registry.ToolCatalogChangedEvent;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -59,9 +62,21 @@ public class ProtocolAdminController {
                                     String confirmMode, Boolean requireConfirm) {
     }
 
+    /** 平台内置工具只读视图：来自代码注册表，不参与契约同步与管理员治理。 */
+    public record BuiltinToolView(String name, String description, String inputSchema,
+                                  List<String> selectionKeywords) {
+
+        public static BuiltinToolView of(BuiltinTool tool) {
+            List<String> keywords = tool.selectionKeywords() == null ? List.of()
+                    : tool.selectionKeywords().stream().sorted().toList();
+            return new BuiltinToolView(tool.name(), tool.description(), tool.inputSchema(), keywords);
+        }
+    }
+
     private final ToolRegistryService registryService;
     private final ApplicationEventPublisher events;
     private final AgentProperties agentProperties;
+    private final BuiltinToolRegistry builtinToolRegistry;
 
     /** gatewayId 可选：管理台只有一个运行时网关，缺省取当前配置。 */
     @GetMapping("/tools")
@@ -77,6 +92,12 @@ public class ProtocolAdminController {
                 : gatewayId;
         return ApiResponse.ok(registryService.pageAll(scope, PageQuery.of(page, size), keyword, sourceKey, state)
                 .map(ToolView::of));
+    }
+
+    /** 平台内置工具只读目录：只暴露声明与选择提示词，不提供启停、删除或治理编辑。 */
+    @GetMapping("/tools/builtin")
+    public ApiResponse<List<BuiltinToolView>> listBuiltinTools() {
+        return ApiResponse.ok(builtinToolRegistry.tools().stream().map(BuiltinToolView::of).toList());
     }
 
     /** 人工启停。契约对账只改 present，不会覆盖这里设置的 enabled。 */

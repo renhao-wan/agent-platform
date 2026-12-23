@@ -1,6 +1,7 @@
 package io.github.renhaowan.platform.gateway.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -11,6 +12,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.renhaowan.platform.agent.AgentProperties;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinTool;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolContext;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolRegistry;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolResult;
 import io.github.renhaowan.platform.common.GlobalExceptionHandler;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
@@ -20,6 +25,7 @@ import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -34,12 +40,14 @@ class ProtocolAdminControllerTest {
     private final ToolRegistryService registry = mock(ToolRegistryService.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final AgentProperties properties = new AgentProperties();
+    private final BuiltinToolRegistry builtinTools = mock(BuiltinToolRegistry.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         properties.setGatewayId("gw1");
-        mvc = MockMvcBuilders.standaloneSetup(new ProtocolAdminController(registry, events, properties))
+        mvc = MockMvcBuilders.standaloneSetup(
+                        new ProtocolAdminController(registry, events, properties, builtinTools))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -82,6 +90,45 @@ class ProtocolAdminControllerTest {
                 .andExpect(jsonPath("$.data.total").value(23))
                 .andExpect(jsonPath("$.data.page").value(2))
                 .andExpect(jsonPath("$.data.size").value(20));
+    }
+
+    @Test
+    void listBuiltinToolsIsReadOnlyDeclarationView() throws Exception {
+        BuiltinTool tool = new BuiltinTool() {
+            @Override
+            public String name() {
+                return "getMyCapabilities";
+            }
+
+            @Override
+            public String description() {
+                return "查看当前用户能力";
+            }
+
+            @Override
+            public String inputSchema() {
+                return "{\"type\":\"object\"}";
+            }
+
+            @Override
+            public Set<String> selectionKeywords() {
+                return Set.of("能力", "权限");
+            }
+
+            @Override
+            public BuiltinToolResult execute(BuiltinToolContext context, String argumentsJson) {
+                return BuiltinToolResult.ok("ok");
+            }
+        };
+        when(builtinTools.tools()).thenReturn(List.of(tool));
+
+        mvc.perform(get("/admin/tools/builtin"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].name").value("getMyCapabilities"))
+                .andExpect(jsonPath("$.data[0].description").value("查看当前用户能力"))
+                .andExpect(jsonPath("$.data[0].inputSchema").value("{\"type\":\"object\"}"))
+                .andExpect(jsonPath("$.data[0].selectionKeywords",
+                        containsInAnyOrder("能力", "权限")));
     }
 
     @Test
