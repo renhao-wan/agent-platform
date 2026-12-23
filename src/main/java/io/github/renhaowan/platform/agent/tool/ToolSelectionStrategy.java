@@ -2,8 +2,8 @@ package io.github.renhaowan.platform.agent.tool;
 
 import java.util.List;
 
-/** 统一选择策略：输入和输出都是工具描述，不绑定具体执行实现。 */
-public interface ToolSelectionStrategy {
+/** 单一来源工具的按需选择策略：只操作该类型自己的 descriptor，不引入跨类型可空字段。 */
+public interface ToolSelectionStrategy<T> {
 
-    List<ToolDescriptor> select(String userText, List<ToolDescriptor> candidates);
+    List<T> select(String userText, List<T> candidates);
 }

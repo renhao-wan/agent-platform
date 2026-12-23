@@ -40,10 +40,9 @@ class DynamicToolRegistryTest {
     }
 
     @Test
-    void refreshBuildsDescriptorsAndConfirmFlags() {
+    void refreshBuildsBusinessDescriptorsAndConfirmFlags() {
         ToolDefinition cancel = tool("cancel_booking", "取消预订", CANCEL_SCHEMA, 1);
         cancel.setSourceKey("booking");
-        cancel.setTriggerKeywords("取消,退订");
         when(toolGateway.listTools()).thenReturn(List.of(
                 tool("search_rooms", "查询可用会议室", SEARCH_SCHEMA, 0),
                 cancel));
@@ -52,15 +51,14 @@ class DynamicToolRegistryTest {
         var descriptors = registry.descriptors();
 
         assertThat(descriptors).hasSize(2);
-        ToolDescriptor search = descriptors.get(0);
+        BusinessToolDescriptor search = descriptors.get(0);
         assertThat(search.name()).isEqualTo("search_rooms");
         assertThat(search.origin()).isEqualTo(ToolOrigin.BUSINESS);
         assertThat(search.modelDescription()).isEqualTo("查询可用会议室");
         assertThat(search.inputSchema()).contains("date");
-        assertThat(search.triggerKeywords()).isEmpty();
-        ToolDescriptor cancelDescriptor = descriptors.get(1);
-        assertThat(cancelDescriptor.triggerKeywords()).containsExactly("取消", "退订");
+        BusinessToolDescriptor cancelDescriptor = descriptors.get(1);
         assertThat(cancelDescriptor.sourceKey()).isEqualTo("booking");
+        assertThat(cancelDescriptor.requireConfirm()).isTrue();
         assertThat(registry.requireConfirm("search_rooms")).isFalse();
         assertThat(registry.requireConfirm("cancel_booking")).isTrue();
     }

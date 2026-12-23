@@ -9,8 +9,8 @@ import io.github.renhaowan.platform.agent.memory.AgentSessionService;
 import io.github.renhaowan.platform.agent.memory.entity.ChatMessage;
 import io.github.renhaowan.platform.agent.memory.TokenRecorder;
 import io.github.renhaowan.platform.agent.tool.ToolCatalogService;
-import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolGateway;
+import io.github.renhaowan.platform.agent.tool.ToolOrigin;
 import io.github.renhaowan.platform.agent.tool.ToolSelectionService;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolContext;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolRegistry;
@@ -191,7 +191,7 @@ public class AgentRunner {
             events.toolCall(call.name(), argumentsJson);
             resultText = "用户拒绝了该操作";
             events.toolResult(call.name(), summarize(resultText), true, false);
-        } else if (toolCatalog.find(call.name()).map(ToolDescriptor::builtin).orElse(false)) {
+        } else if (toolCatalog.find(call.name()).map(d -> d.origin() == ToolOrigin.BUILTIN).orElse(false)) {
             // 平台内置工具本地执行：不进网关、无确认/角色闸门（只读平台自身且限定当前用户/会话）
             events.toolCall(call.name(), argumentsJson);
             BuiltinToolResult result = builtinToolRegistry.execute(call.name(),

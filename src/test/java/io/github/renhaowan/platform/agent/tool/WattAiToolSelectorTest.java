@@ -26,9 +26,9 @@ class WattAiToolSelectorTest {
             + "\"confidence\":0.9,\"options\":[\"searchAvailable\",\"create\"],"
             + "\"probs\":[0.9,0.1]}]}";
 
-    private final ToolDescriptor search = stub("searchAvailable", "查询可用会议室");
-    private final ToolDescriptor create = stub("create", "创建预订");
-    private final ToolDescriptor cancel = stub("cancel", "取消预订");
+    private final BusinessToolDescriptor search = stub("searchAvailable", "查询可用会议室");
+    private final BusinessToolDescriptor create = stub("create", "创建预订");
+    private final BusinessToolDescriptor cancel = stub("cancel", "取消预订");
 
     @BeforeEach
     void start() throws Exception {
@@ -49,9 +49,9 @@ class WattAiToolSelectorTest {
         server.stop(0);
     }
 
-    private static ToolDescriptor stub(String name, String description) {
-        return new ToolDescriptor(name, description, "{\"type\":\"object\",\"properties\":{}}",
-                ToolOrigin.BUSINESS, List.of(), "booking", null, false, null);
+    private static BusinessToolDescriptor stub(String name, String description) {
+        return new BusinessToolDescriptor(name, description, "{\"type\":\"object\",\"properties\":{}}",
+                "booking", null, false, null);
     }
 
     private WattAiToolSelector selector(int minTools, double threshold) {

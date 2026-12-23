@@ -1,7 +1,8 @@
 package io.github.renhaowan.platform.agent.tool.impl;
 
+import io.github.renhaowan.platform.agent.tool.BuiltinToolDescriptor;
+import io.github.renhaowan.platform.agent.tool.BusinessToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolCatalogService;
-import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolSelectionService;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import java.util.ArrayList;
@@ -20,18 +21,18 @@ public class DefaultToolSelectionService implements ToolSelectionService {
 
     @Override
     public List<ToolCallback> select(String userText) {
-        List<ToolDescriptor> business = toolCatalog.businessCandidates();
-        List<ToolDescriptor> selectedBusiness = business.isEmpty()
+        List<BusinessToolDescriptor> business = toolCatalog.businessCandidates();
+        List<BusinessToolDescriptor> selectedBusiness = business.isEmpty()
                 ? List.of()
                 : businessToolSelector.select(userText, business).orElse(business);
-        List<ToolDescriptor> builtin = toolCatalog.builtinCandidates();
-        List<ToolDescriptor> selectedBuiltins = lexicalToolSelector.select(userText, builtin);
+        List<BuiltinToolDescriptor> builtins = toolCatalog.builtinCandidates();
+        List<BuiltinToolDescriptor> selectedBuiltins = lexicalToolSelector.select(userText, builtins);
 
         List<ToolCallback> selected = new ArrayList<>(selectedBusiness.size() + selectedBuiltins.size());
-        for (ToolDescriptor descriptor : selectedBusiness) {
+        for (BusinessToolDescriptor descriptor : selectedBusiness) {
             selected.add(toolCatalog.callbackOf(descriptor));
         }
-        for (ToolDescriptor descriptor : selectedBuiltins) {
+        for (BuiltinToolDescriptor descriptor : selectedBuiltins) {
             selected.add(toolCatalog.callbackOf(descriptor));
         }
         return List.copyOf(selected);

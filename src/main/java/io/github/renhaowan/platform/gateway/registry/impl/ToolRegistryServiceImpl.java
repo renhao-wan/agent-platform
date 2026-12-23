@@ -75,8 +75,7 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             String like = QueryKeywords.likePattern(k.toLowerCase());
             query.and(w -> w.apply("LOWER(name) LIKE {0}", like)
                     .or().apply("LOWER(description) LIKE {0}", like)
-                    .or().apply("LOWER(source_key) LIKE {0}", like)
-                    .or().apply("LOWER(trigger_keywords) LIKE {0}", like));
+                    .or().apply("LOWER(source_key) LIKE {0}", like));
         }
         return query;
     }
@@ -151,8 +150,7 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             boolean hashChanged = !hash.equals(old.getContractHash());
             boolean contractColumnsChanged = !Objects.equals(old.getContractRequiredPermission(),
                     tool.getContractRequiredPermission())
-                    || !Objects.equals(old.getContractRequireConfirm(), tool.getContractRequireConfirm())
-                    || !Objects.equals(old.getTriggerKeywords(), tool.getTriggerKeywords());
+                    || !Objects.equals(old.getContractRequireConfirm(), tool.getContractRequireConfirm());
             boolean contractChanged = hashChanged || contractColumnsChanged;
             boolean wasStale = !Integer.valueOf(1).equals(old.getPresent());
 

@@ -10,7 +10,7 @@ import io.github.renhaowan.platform.agent.memory.entity.ChatMessage;
 import io.github.renhaowan.platform.agent.memory.impl.HistoryRecallTool;
 import io.github.renhaowan.platform.agent.memory.mapper.CheckpointMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.ChatMessageMapper;
-import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
+import io.github.renhaowan.platform.agent.tool.BuiltinToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolContext;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolResult;
 import java.time.LocalDateTime;
@@ -60,12 +60,12 @@ class HistoryRecallToolTest {
 
     @Test
     void descriptorAdvertisesRecallHistoryWithSchemaAndKeywords() {
-        ToolDescriptor descriptor = ToolDescriptor.fromBuiltin(tool());
+        BuiltinToolDescriptor descriptor = BuiltinToolDescriptor.from(tool());
 
         assertThat(descriptor.name()).isEqualTo("recallHistory");
         assertThat(descriptor.description()).contains("检索");
         assertThat(descriptor.inputSchema()).contains("keyword");
-        assertThat(descriptor.triggerKeywords()).contains("之前", "刚才");
+        assertThat(descriptor.selectionKeywords()).contains("之前", "刚才");
     }
 
     @Test

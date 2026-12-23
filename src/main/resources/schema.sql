@@ -17,7 +17,6 @@ CREATE TABLE IF NOT EXISTS tool_definition (
     required_permission VARCHAR(128) NULL,
     contract_required_permission VARCHAR(128) NULL,
     contract_require_confirm     SMALLINT     NOT NULL DEFAULT 0,
-    trigger_keywords             TEXT         NULL,
     permission_overridden        SMALLINT     NOT NULL DEFAULT 0,
     confirm_overridden           SMALLINT     NOT NULL DEFAULT 0,
     enabled             SMALLINT     NOT NULL DEFAULT 0,
@@ -32,7 +31,7 @@ ALTER TABLE tool_definition DROP COLUMN IF EXISTS auth_header_name;
 ALTER TABLE tool_definition DROP COLUMN IF EXISTS auth_header_value;
 ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS contract_required_permission VARCHAR(128) NULL;
 ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS contract_require_confirm SMALLINT NOT NULL DEFAULT 0;
-ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS trigger_keywords TEXT NULL;
+ALTER TABLE tool_definition DROP COLUMN IF EXISTS trigger_keywords;
 ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS permission_overridden SMALLINT NOT NULL DEFAULT 0;
 ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS confirm_overridden SMALLINT NOT NULL DEFAULT 0;
 ALTER TABLE tool_definition ALTER COLUMN enabled SET DEFAULT 0;

@@ -1,20 +1,13 @@
 package io.github.renhaowan.platform.agent.tool.impl;
 
-import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
+import io.github.renhaowan.platform.agent.tool.BusinessToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import java.util.List;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 工具路由责任链（按装配顺序逐环尝试，见 docs/decisions/04-工具前置路由.md）：
- * <ol>
- *   <li>规模闸门：工具数未达 toolCountThreshold 时整条链休眠、全量直通——个位数工具下
- *       路由收益为负（多一跳网络 + 决策模型质量不足），工具规模化后自动武装，无需改代码；</li>
- *   <li>逐环传递：节点弃权（Optional.empty）或抛异常都传给下一环——前者是策略性让位，
- *       后者是故障降级，两态都不阻断主流程；</li>
- *   <li>链尾兜底：所有节点都弃权 → 全量直通，与"不路由"等价。</li>
- * </ol>
+ * 业务工具路由责任链（按装配顺序逐环尝试）：阈值休眠、逐环弃权/异常传递、链尾回落业务全量。
  */
 @Slf4j
 public class ToolSelectorChain implements ToolSelector {
@@ -28,12 +21,12 @@ public class ToolSelectorChain implements ToolSelector {
     }
 
     @Override
-    public Optional<List<ToolDescriptor>> select(String userText, List<ToolDescriptor> allTools) {
+    public Optional<List<BusinessToolDescriptor>> select(String userText, List<BusinessToolDescriptor> allTools) {
         if (allTools.size() < toolCountThreshold) {
             return Optional.of(allTools);
         }
         for (ToolSelector handler : handlers) {
-            Optional<List<ToolDescriptor>> routed;
+            Optional<List<BusinessToolDescriptor>> routed;
             try {
                 routed = handler.select(userText, allTools);
             } catch (Exception e) {

@@ -3,8 +3,7 @@ package io.github.renhaowan.platform.agent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
-import io.github.renhaowan.platform.agent.tool.ToolOrigin;
+import io.github.renhaowan.platform.agent.tool.BusinessToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import io.github.renhaowan.platform.agent.tool.ToolSelectorFactory;
 import java.util.ArrayList;
@@ -73,9 +72,8 @@ class AgentConfigTest {
         };
     }
 
-    private static ToolDescriptor stub(String name) {
-        return new ToolDescriptor(name, "desc " + name,
-                "{\"type\":\"object\",\"properties\":{}}", ToolOrigin.BUSINESS,
-                List.of(), "booking", null, false, null);
+    private static BusinessToolDescriptor stub(String name) {
+        return new BusinessToolDescriptor(name, "desc " + name,
+                "{\"type\":\"object\",\"properties\":{}}", "booking", null, false, null);
     }
 }

@@ -49,7 +49,6 @@ class ContractSyncServiceTest {
                     "summary": "取消指定事项",
                     "x-required-permission": "booking:cancel",
                     "x-require-confirm": true,
-                    "x-trigger-keywords": "退订,取消",
                     "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}]
                   }
                 }
@@ -124,7 +123,6 @@ class ContractSyncServiceTest {
         assertThat(tool.getName()).isEqualTo("cancel_thing");
         assertThat(tool.getContractRequiredPermission()).isEqualTo("booking:cancel");
         assertThat(tool.getContractRequireConfirm()).isEqualTo(1);
-        assertThat(tool.getTriggerKeywords()).isEqualTo("退订,取消");
         // 契约自称的 host 不可信：既然从 source.local 拉到，就发回 source.local
         assertThat(tool.getUrlTemplate())
                 .isEqualTo("http://source.local/api/v1/things/{id}/cancel");

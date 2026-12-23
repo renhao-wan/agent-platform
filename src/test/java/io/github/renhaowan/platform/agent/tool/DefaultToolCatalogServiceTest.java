@@ -9,7 +9,6 @@ import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolRegistry;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolResult;
 import io.github.renhaowan.platform.agent.tool.impl.DefaultToolCatalogService;
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -26,9 +25,8 @@ class DefaultToolCatalogServiceTest {
 
     @Test
     void mergesBusinessAndBuiltinDescriptorsAndFindsByName() {
-        ToolDescriptor business = new ToolDescriptor("search_rooms", "查询可用会议室",
-                "{\"type\":\"object\"}", ToolOrigin.BUSINESS, List.of("查会议室"), "booking",
-                null, true, null);
+        BusinessToolDescriptor business = new BusinessToolDescriptor("search_rooms", "查询可用会议室",
+                "{\"type\":\"object\"}", "booking", null, true, null);
         BuiltinTool builtin = builtin("getMyCapabilities", "查看权限");
         when(dynamicToolRegistry.descriptors()).thenReturn(List.of(business));
         when(builtinToolRegistry.tools()).thenReturn(List.of(builtin));
@@ -37,15 +35,16 @@ class DefaultToolCatalogServiceTest {
 
         assertThat(catalog.candidates()).extracting(ToolDescriptor::name)
                 .containsExactly("search_rooms", "getMyCapabilities");
-        assertThat(catalog.find("getMyCapabilities")).map(ToolDescriptor::builtin).contains(true);
+        assertThat(catalog.find("getMyCapabilities")).map(ToolDescriptor::origin)
+                .contains(ToolOrigin.BUILTIN);
         assertThat(catalog.find("missing")).isEmpty();
     }
 
     @Test
     void callbackMaterializesModelDescriptionAndNeverExecutes() {
-        ToolDescriptor business = new ToolDescriptor("cancel_booking", "取消指定预订",
-                "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}", ToolOrigin.BUSINESS,
-                List.of(), "booking", "booking:cancel", true, null);
+        BusinessToolDescriptor business = new BusinessToolDescriptor("cancel_booking", "取消指定预订",
+                "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}",
+                "booking", "booking:cancel", true, null);
         ToolCatalogService catalog = new DefaultToolCatalogService(dynamicToolRegistry, builtinToolRegistry);
 
         ToolCallback callback = catalog.callbackOf(business);

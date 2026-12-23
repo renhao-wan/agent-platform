@@ -11,19 +11,19 @@ import io.github.renhaowan.platform.agent.tool.impl.LexicalToolSelector;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** 统一描述的词面选择策略：命中才返回，未命中返回空集，不随全量清单回落。 */
+/** 内置工具的词面选择策略：命中才返回，未命中返回空集，不随全量清单回落。 */
 class LexicalToolSelectorTest {
 
     private final LexicalToolSelector selector = new LexicalToolSelector();
-    private final List<ToolDescriptor> tools = List.<BuiltinTool>of(
+    private final List<BuiltinToolDescriptor> tools = List.<BuiltinTool>of(
                     new GetMyCapabilitiesTool(null, null),
                     new ListMySystemsTool(null, null, null, null, null),
                     new GetMyTokenUsageTool(null),
                     new HistoryRecallTool(null, null))
-            .stream().map(ToolDescriptor::fromBuiltin).toList();
+            .stream().map(BuiltinToolDescriptor::from).toList();
 
     private List<String> selected(String text) {
-        return selector.select(text, tools).stream().map(ToolDescriptor::name).toList();
+        return selector.select(text, tools).stream().map(BuiltinToolDescriptor::name).toList();
     }
 
     @Test
@@ -55,14 +55,5 @@ class LexicalToolSelectorTest {
     void unrelatedBusinessOrGreetingExposesNoBuiltin() {
         assertThat(selected("帮我订一间会议室")).isEmpty();
         assertThat(selected("你好")).isEmpty();
-    }
-
-    @Test
-    void selectorAlsoWorksOnBusinessDescriptorsUsingTriggerKeywords() {
-        ToolDescriptor business = new ToolDescriptor("cancel_booking", "取消指定预订",
-                "{}", ToolOrigin.BUSINESS, List.of("退订"), "booking", null, true, null);
-
-        assertThat(selector.select("帮我退订明天的会议室", List.of(business)))
-                .extracting(ToolDescriptor::name).containsExactly("cancel_booking");
     }
 }

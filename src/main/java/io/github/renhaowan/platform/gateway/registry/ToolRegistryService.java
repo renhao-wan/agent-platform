@@ -20,7 +20,7 @@ public interface ToolRegistryService {
 
     /**
      * 管理端统一目录的业务工具查询：包含已下线与已禁用的工具。
-     * keyword 匹配工具名/描述/来源/触发关键词；sourceKey 精确过滤来源；
+     * keyword 匹配工具名/描述/来源；sourceKey 精确过滤来源；
      * state 为 enabled、disabled 或 stale。
      */
     List<ToolDefinition> listAll(String gatewayId, String keyword, String sourceKey, String state);

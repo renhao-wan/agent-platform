@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
+import io.github.renhaowan.platform.agent.tool.BusinessToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -69,7 +69,7 @@ public class WattAiToolSelector implements ToolSelector {
     }
 
     @Override
-    public Optional<List<ToolDescriptor>> select(String userText, List<ToolDescriptor> allTools) {
+    public Optional<List<BusinessToolDescriptor>> select(String userText, List<BusinessToolDescriptor> allTools) {
         if (!configured || disabled || allTools.size() < minTools) {
             return Optional.empty();
         }
@@ -79,7 +79,7 @@ public class WattAiToolSelector implements ToolSelector {
                 log.warn("wattai low confidence {}, abstain to next handler", decision.confidence());
                 return Optional.empty();
             }
-            List<ToolDescriptor> hit = allTools.stream()
+            List<BusinessToolDescriptor> hit = allTools.stream()
                     .filter(t -> t.name().equals(decision.argmax()))
                     .toList();
             return hit.isEmpty() ? Optional.empty() : Optional.of(hit);
@@ -106,9 +106,9 @@ public class WattAiToolSelector implements ToolSelector {
     private record Decision(String argmax, double confidence) {
     }
 
-    private Decision callDecisionModel(String userText, List<ToolDescriptor> allTools) throws Exception {
+    private Decision callDecisionModel(String userText, List<BusinessToolDescriptor> allTools) throws Exception {
         Map<String, String> candidates = new LinkedHashMap<>();
-        for (ToolDescriptor tool : allTools) {
+        for (BusinessToolDescriptor tool : allTools) {
             candidates.put(tool.name(), tool.modelDescription());
         }
 

@@ -24,10 +24,10 @@ class DefaultToolSelectionServiceTest {
     @Mock
     private LexicalToolSelector lexicalSelector;
 
-    private final ToolDescriptor business = new ToolDescriptor("search_rooms", "查询会议室",
-            "{\"type\":\"object\"}", ToolOrigin.BUSINESS, List.of(), "booking", null, false, null);
-    private final ToolDescriptor builtin = new ToolDescriptor("getMyCapabilities", "查看权限",
-            "{\"type\":\"object\"}", ToolOrigin.BUILTIN, List.of("权限"), null, null, false, null);
+    private final BusinessToolDescriptor business = new BusinessToolDescriptor("search_rooms", "查询会议室",
+            "{\"type\":\"object\"}", "booking", null, false, null);
+    private final BuiltinToolDescriptor builtin = new BuiltinToolDescriptor("getMyCapabilities", "查看权限",
+            "{\"type\":\"object\"}", List.of("权限"));
 
     @org.mockito.InjectMocks
     private DefaultToolSelectionService service;

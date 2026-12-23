@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
  */
 class ToolSelectorChainTest {
 
-    private final List<ToolDescriptor> tools =
+    private final List<BusinessToolDescriptor> tools =
             List.of(stub("a"), stub("b"), stub("c"), stub("d"));
 
     @Test
@@ -113,9 +113,8 @@ class ToolSelectorChainTest {
         };
     }
 
-    private static ToolDescriptor stub(String name) {
-        return new ToolDescriptor(name, "desc " + name,
-                "{\"type\":\"object\",\"properties\":{}}", ToolOrigin.BUSINESS,
-                List.of(), "booking", null, false, null);
+    private static BusinessToolDescriptor stub(String name) {
+        return new BusinessToolDescriptor(name, "desc " + name,
+                "{\"type\":\"object\",\"properties\":{}}", "booking", null, false, null);
     }
 }
