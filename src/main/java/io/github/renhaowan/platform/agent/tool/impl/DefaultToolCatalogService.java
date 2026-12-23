@@ -1,7 +1,5 @@
 package io.github.renhaowan.platform.agent.tool.impl;
 
-import io.github.renhaowan.platform.agent.tool.BuiltinToolDescriptor;
-import io.github.renhaowan.platform.agent.tool.BusinessToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
 import io.github.renhaowan.platform.agent.tool.ToolCatalogService;
 import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
@@ -14,7 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
 
-/** 统一工具目录实现：业务描述与内置描述在同一边界汇合，类型字段与执行方式保持分离。 */
+/** 统一工具目录实现：业务工具与内置工具归一为同一种描述后汇合。 */
 @Service
 @RequiredArgsConstructor
 public class DefaultToolCatalogService implements ToolCatalogService {
@@ -23,32 +21,20 @@ public class DefaultToolCatalogService implements ToolCatalogService {
     private final BuiltinToolRegistry builtinToolRegistry;
 
     @Override
-    public List<BusinessToolDescriptor> businessCandidates() {
-        return dynamicToolRegistry.descriptors();
-    }
-
-    @Override
-    public List<BuiltinToolDescriptor> builtinCandidates() {
-        List<BuiltinTool> tools = builtinToolRegistry.tools();
-        if (tools == null || tools.isEmpty()) {
-            return List.of();
-        }
-        return tools.stream().map(BuiltinToolDescriptor::from).toList();
-    }
-
-    @Override
     public List<ToolDescriptor> candidates() {
-        List<BusinessToolDescriptor> business = businessCandidates();
-        List<BuiltinToolDescriptor> builtin = builtinCandidates();
-        if (builtin.isEmpty()) {
-            return List.copyOf(business);
+        List<ToolDescriptor> business = dynamicToolRegistry.descriptors();
+        List<BuiltinTool> builtinTools = builtinToolRegistry.tools();
+        if (builtinTools == null || builtinTools.isEmpty()) {
+            return business == null ? List.of() : List.copyOf(business);
         }
-        if (business.isEmpty()) {
-            return List.copyOf(builtin);
+        List<ToolDescriptor> combined = new ArrayList<>(
+                (business == null ? 0 : business.size()) + builtinTools.size());
+        if (business != null) {
+            combined.addAll(business);
         }
-        List<ToolDescriptor> combined = new ArrayList<>(business.size() + builtin.size());
-        combined.addAll(business);
-        combined.addAll(builtin);
+        for (BuiltinTool tool : builtinTools) {
+            combined.add(ToolDescriptor.builtin(tool));
+        }
         return List.copyOf(combined);
     }
 

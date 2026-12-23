@@ -25,8 +25,8 @@ class DefaultToolCatalogServiceTest {
 
     @Test
     void mergesBusinessAndBuiltinDescriptorsAndFindsByName() {
-        BusinessToolDescriptor business = new BusinessToolDescriptor("search_rooms", "查询可用会议室",
-                "{\"type\":\"object\"}", "booking", null, true, null);
+        ToolDescriptor business = new ToolDescriptor("search_rooms", "查询可用会议室",
+                "{\"type\":\"object\"}", ToolOrigin.BUSINESS, null);
         BuiltinTool builtin = builtin("getMyCapabilities", "查看权限");
         when(dynamicToolRegistry.descriptors()).thenReturn(List.of(business));
         when(builtinToolRegistry.tools()).thenReturn(List.of(builtin));
@@ -42,9 +42,9 @@ class DefaultToolCatalogServiceTest {
 
     @Test
     void callbackMaterializesModelDescriptionAndNeverExecutes() {
-        BusinessToolDescriptor business = new BusinessToolDescriptor("cancel_booking", "取消指定预订",
+        ToolDescriptor business = new ToolDescriptor("cancel_booking", "取消指定预订",
                 "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}",
-                "booking", "booking:cancel", true, null);
+                ToolOrigin.BUSINESS, "booking:cancel");
         ToolCatalogService catalog = new DefaultToolCatalogService(dynamicToolRegistry, builtinToolRegistry);
 
         ToolCallback callback = catalog.callbackOf(business);

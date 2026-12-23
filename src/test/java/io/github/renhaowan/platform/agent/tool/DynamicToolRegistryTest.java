@@ -51,14 +51,15 @@ class DynamicToolRegistryTest {
         var descriptors = registry.descriptors();
 
         assertThat(descriptors).hasSize(2);
-        BusinessToolDescriptor search = descriptors.get(0);
+        ToolDescriptor search = descriptors.get(0);
         assertThat(search.name()).isEqualTo("search_rooms");
         assertThat(search.origin()).isEqualTo(ToolOrigin.BUSINESS);
         assertThat(search.modelDescription()).isEqualTo("查询可用会议室");
+        assertThat(search.requiredPermission()).isNull();
         assertThat(search.inputSchema()).contains("date");
-        BusinessToolDescriptor cancelDescriptor = descriptors.get(1);
-        assertThat(cancelDescriptor.sourceKey()).isEqualTo("booking");
-        assertThat(cancelDescriptor.requireConfirm()).isTrue();
+        ToolDescriptor cancelDescriptor = descriptors.get(1);
+        assertThat(cancelDescriptor.name()).isEqualTo("cancel_booking");
+        assertThat(cancelDescriptor.inputSchema()).contains("id");
         assertThat(registry.requireConfirm("search_rooms")).isFalse();
         assertThat(registry.requireConfirm("cancel_booking")).isTrue();
     }

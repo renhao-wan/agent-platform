@@ -21,8 +21,7 @@ public class ToolCatalogController {
                 .map(tool -> new ToolBrief(
                         tool.name(),
                         tool.description(),
-                        tool instanceof BusinessToolDescriptor business
-                                ? business.requiredPermission() : null))
+                        tool.requiredPermission()))
                 .toList();
     }
 }

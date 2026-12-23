@@ -90,8 +90,8 @@ class ToolCatalogControllerTest {
                 .andExpect(jsonPath("$[?(@.name == 'recallHistory')]").isNotEmpty());
     }
 
-    private static BusinessToolDescriptor business(String name, String description, String requiredPermission) {
-        return new BusinessToolDescriptor(name, description, "{\"type\":\"object\",\"properties\":{}}",
-                "booking", requiredPermission, false, null);
+    private static ToolDescriptor business(String name, String description, String requiredPermission) {
+        return new ToolDescriptor(name, description, "{\"type\":\"object\",\"properties\":{}}",
+                ToolOrigin.BUSINESS, requiredPermission);
     }
 }

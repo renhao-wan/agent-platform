@@ -10,7 +10,6 @@ import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolResult;
 import io.github.renhaowan.platform.common.PlatformToolNames;
 import java.time.LocalDate;
 import java.util.Locale;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -46,11 +45,6 @@ public class GetMyTokenUsageTool implements BuiltinTool {
     @Override
     public String inputSchema() {
         return INPUT_SCHEMA;
-    }
-
-    @Override
-    public Set<String> selectionKeywords() {
-        return Set.of("token", "用量", "消耗", "使用量", "花费", "额度", "模型调用", "调用次数");
     }
 
     @Override

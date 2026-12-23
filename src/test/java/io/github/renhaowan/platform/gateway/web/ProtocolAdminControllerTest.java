@@ -25,7 +25,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -103,14 +102,13 @@ class ProtocolAdminControllerTest {
     }
 
     @Test
-    void listBuiltinUsesCommonFieldsAndNestedBuiltinDetailOnly() throws Exception {
+    void listBuiltinUsesOnlyCommonFieldsWithoutBusinessDetail() throws Exception {
         BuiltinTool capabilities = builtin("getMyCapabilities", "查看当前用户能力",
-                "{\"type\":\"object\",\"properties\":{}}", Set.of("能力", "权限"));
+                "{\"type\":\"object\",\"properties\":{}}");
         BuiltinTool usage = builtin("getMyTokenUsage", "查看 Token 用量",
                 "{\"type\":\"object\",\"properties\":{\"period\":{\"type\":\"string\","
                         + "\"enum\":[\"today\",\"7d\"],\"description\":\"统计范围\"}},"
-                        + "\"required\":[\"period\"]}",
-                Set.of("token", "用量"));
+                        + "\"required\":[\"period\"]}");
         when(builtinTools.tools()).thenReturn(List.of(capabilities, usage));
 
         mvc.perform(get("/admin/tools")
@@ -123,9 +121,8 @@ class ProtocolAdminControllerTest {
                 .andExpect(jsonPath("$.data.items[0].parameters[0].required").value(true))
                 .andExpect(jsonPath("$.data.items[0].parameters[0].enumValues",
                         containsInAnyOrder("today", "7d")))
-                .andExpect(jsonPath("$.data.items[0].builtin.triggerKeywords",
-                        containsInAnyOrder("token", "用量")))
-                .andExpect(jsonPath("$.data.items[0].business").doesNotExist());
+                .andExpect(jsonPath("$.data.items[0].business").doesNotExist())
+                .andExpect(jsonPath("$.data.items[0].builtin").doesNotExist());
         verify(registry, never()).listAll(any(), any(), any(), any());
     }
 
@@ -135,7 +132,7 @@ class ProtocolAdminControllerTest {
         business.setName("cancel_booking");
         when(registry.listAll("gw1", null, null, null)).thenReturn(List.of(business));
         when(builtinTools.tools()).thenReturn(List.of(
-                builtin("getMyCapabilities", "查看当前用户能力", "{\"type\":\"object\"}", Set.of("能力"))));
+                builtin("getMyCapabilities", "查看当前用户能力", "{\"type\":\"object\"}")));
 
         mvc.perform(get("/admin/tools"))
                 .andExpect(status().isOk())
@@ -150,7 +147,7 @@ class ProtocolAdminControllerTest {
     void builtinRowsExcludedWhenBusinessOnlyFiltersApplied() throws Exception {
         when(registry.listAll("gw1", null, "booking", null)).thenReturn(List.of(tool()));
         when(builtinTools.tools()).thenReturn(List.of(
-                builtin("getMyCapabilities", "查看当前用户能力", "{\"type\":\"object\"}", Set.of("能力"))));
+                builtin("getMyCapabilities", "查看当前用户能力", "{\"type\":\"object\"}")));
 
         mvc.perform(get("/admin/tools").param("sourceKey", "booking"))
                 .andExpect(status().isOk())
@@ -220,8 +217,7 @@ class ProtocolAdminControllerTest {
                 .andExpect(jsonPath("$.code").value(400));
     }
 
-    private static BuiltinTool builtin(String name, String description, String schema,
-                                       Set<String> keywords) {
+    private static BuiltinTool builtin(String name, String description, String schema) {
         return new BuiltinTool() {
             @Override
             public String name() {
@@ -236,11 +232,6 @@ class ProtocolAdminControllerTest {
             @Override
             public String inputSchema() {
                 return schema;
-            }
-
-            @Override
-            public Set<String> selectionKeywords() {
-                return keywords;
             }
 
             @Override

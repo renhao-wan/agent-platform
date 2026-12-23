@@ -16,7 +16,6 @@ import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
 import io.github.renhaowan.platform.gateway.usertoken.UserTokenService;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -52,12 +51,6 @@ public class ListMySystemsTool implements BuiltinTool {
     @Override
     public String inputSchema() {
         return INPUT_SCHEMA;
-    }
-
-    @Override
-    public Set<String> selectionKeywords() {
-        return Set.of("业务系统", "后台系统", "接入系统", "系统列表", "哪些系统", "能用哪些",
-                "能用什么", "绑定", "后台", "接入", "接了");
     }
 
     @Override

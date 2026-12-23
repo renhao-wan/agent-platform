@@ -99,7 +99,7 @@ public class AgentRunner {
             sessionService.saveCheckpoint(sessionKey, trim.summary());
         }
 
-        // 统一选择入口：业务工具走责任链，内置工具按当前话术本地按需筛选；未命中就不进上下文
+        // 工具选择暂统一全量下发；后续选择策略只替换工具选择服务，不影响循环与执行边界
         List<ToolCallback> tools = toolSelectionService.select(userText);
 
         long startedAt = System.nanoTime();

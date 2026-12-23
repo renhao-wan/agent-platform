@@ -1,22 +1,42 @@
 package io.github.renhaowan.platform.agent.tool;
 
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinTool;
+import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
+
 /**
- * 正式工具规格接口：只声明两类工具真正共有的部分（换模型必需的名称、描述、参数 Schema）与来源类型。
- * 类型特有字段放在各自实现里——业务工具带来源/权限/确认，内置工具带自服务选择关键词——
- * 不再用一个包含大量可空字段的扁平记录硬拼两者。
+ * 统一工具描述：业务工具与平台内置工具共用同一种运行期形态。
+ * 只携带模型与选择层需要的信息（名称、描述、输入 Schema、来源类型、模型可见权限要求）；
+ * 来源连接、治理开关、确认等管理信息留在工具表与管理视图，不进入运行期选择模型。
  */
-public sealed interface ToolDescriptor permits BusinessToolDescriptor, BuiltinToolDescriptor {
+public record ToolDescriptor(
+        String name,
+        String description,
+        String inputSchema,
+        ToolOrigin origin,
+        String requiredPermission) {
 
-    String name();
+    public ToolDescriptor {
+        if (inputSchema == null || inputSchema.isBlank()) {
+            inputSchema = "{}";
+        }
+    }
 
-    String description();
+    /** 模型可见描述：有权限要求的工具把要求写进描述，让模型知道能力存在但当前身份可能不足。 */
+    public String modelDescription() {
+        String base = description == null ? "" : description;
+        if (requiredPermission == null || requiredPermission.isBlank()) {
+            return base;
+        }
+        return base + "（此操作需要 " + requiredPermission + " 权限）";
+    }
 
-    String inputSchema();
+    public static ToolDescriptor business(ToolDefinition tool) {
+        return new ToolDescriptor(tool.getName(), tool.getDescription(), tool.getInputSchema(),
+                ToolOrigin.BUSINESS, tool.effectiveRequiredPermission());
+    }
 
-    ToolOrigin origin();
-
-    /** 模型可见描述；默认使用原描述，业务工具可追加权限要求。 */
-    default String modelDescription() {
-        return description() == null ? "" : description();
+    public static ToolDescriptor builtin(BuiltinTool tool) {
+        return new ToolDescriptor(tool.name(), tool.description(), tool.inputSchema(),
+                ToolOrigin.BUILTIN, null);
     }
 }

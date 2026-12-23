@@ -5,19 +5,14 @@ import java.util.Optional;
 import org.springframework.ai.tool.ToolCallback;
 
 /**
- * 统一工具目录：把业务工具与平台内置工具按各自类型提供为候选，并只为选中的工具
- * 物化 Spring AI schema 广告位。两类描述只在公共接口 {@link ToolDescriptor} 上汇合，
- * 类型特有字段保留在 {@link BusinessToolDescriptor} / {@link BuiltinToolDescriptor}。
+ * 统一工具目录：业务工具与平台内置工具归一为同一种 {@link ToolDescriptor}，
+ * 提供同一候选清单，并只为入选工具物化 Spring AI schema 广告位。
  * <p>
  * 执行权不在这里：DescriptorToolCallback 的 call() 永远抛错，真正执行仍由 AgentRunner 按来源分派。
  */
 public interface ToolCatalogService {
 
-    List<BusinessToolDescriptor> businessCandidates();
-
-    List<BuiltinToolDescriptor> builtinCandidates();
-
-    /** 全部候选（公共接口视图），用于对话端简要目录与按名查找。 */
+    /** 全部可用候选，业务工具与内置工具按统一描述合并。 */
     List<ToolDescriptor> candidates();
 
     Optional<ToolDescriptor> find(String name);
@@ -25,7 +20,7 @@ public interface ToolCatalogService {
     /** 待执行工具的敏感标记；内置工具恒为 false。 */
     boolean requireConfirm(String toolName);
 
-    /** 将选中的工具描述物化为 Spring AI 广告位；未选中工具不应调用这里。 */
+    /** 将工具描述物化为 Spring AI 广告位。 */
     ToolCallback callbackOf(ToolDescriptor descriptor);
 
     /** 统一的 schema 广告位实现；执行必须走 AgentRunner 手动通道。 */

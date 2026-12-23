@@ -1,14 +1,13 @@
 package io.github.renhaowan.platform.agent.tool;
 
 import java.util.List;
-import java.util.Optional;
+import org.springframework.ai.tool.ToolCallback;
 
 /**
- * 本轮模型的工具选择入口：所有候选统一为 {@link ToolDescriptor}，按来源进入对应选择策略，
- * 再只把入选工具物化成本轮下发给模型的 {@code ToolCallback}。
- * 未入选的工具不会进入模型上下文。
+ * 本轮模型的工具选择入口：所有可用工具在同一候选通道内，入选后物化为模型可调用的 ToolCallback。
+ * 当前阶段全量下发；具体选择策略后续统一设计。
  */
 public interface ToolSelectionService {
 
-    List<org.springframework.ai.tool.ToolCallback> select(String userText);
+    List<ToolCallback> select(String userText);
 }

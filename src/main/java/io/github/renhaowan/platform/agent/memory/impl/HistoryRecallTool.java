@@ -16,7 +16,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -73,11 +72,6 @@ public class HistoryRecallTool implements BuiltinTool {
     @Override
     public String inputSchema() {
         return INPUT_SCHEMA;
-    }
-
-    @Override
-    public Set<String> selectionKeywords() {
-        return Set.of("之前", "上次", "刚才", "刚刚", "前面", "早先", "历史", "聊过", "检索", "记录", "回忆");
     }
 
     /** 按关键词检索当前会话的消息与里程碑，按时间正序合并返回；失败降级为提示文本，不抛异常。 */

@@ -13,7 +13,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -47,11 +46,6 @@ public class GetMyCapabilitiesTool implements BuiltinTool {
     @Override
     public String inputSchema() {
         return INPUT_SCHEMA;
-    }
-
-    @Override
-    public Set<String> selectionKeywords() {
-        return Set.of("能力", "权限", "角色", "身份", "能做什么", "会什么", "可用工具", "功能");
     }
 
     @Override

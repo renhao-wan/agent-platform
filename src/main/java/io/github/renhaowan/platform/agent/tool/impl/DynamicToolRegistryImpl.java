@@ -1,7 +1,7 @@
 package io.github.renhaowan.platform.agent.tool.impl;
 
-import io.github.renhaowan.platform.agent.tool.BusinessToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
+import io.github.renhaowan.platform.agent.tool.ToolDescriptor;
 import io.github.renhaowan.platform.agent.tool.ToolGateway;
 import io.github.renhaowan.platform.gateway.registry.ToolCatalogChangedEvent;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
@@ -32,7 +32,7 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
     private volatile Bucket bucket = new Bucket(List.of(), Map.of(), 0L);
 
     @Override
-    public List<BusinessToolDescriptor> descriptors() {
+    public List<ToolDescriptor> descriptors() {
         Bucket current = bucket;
         if (System.currentTimeMillis() >= current.nextAttemptAt()) {
             current = refresh(false);
@@ -66,10 +66,10 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
             return previous;
         }
         try {
-            List<BusinessToolDescriptor> rebuilt = new ArrayList<>();
+            List<ToolDescriptor> rebuilt = new ArrayList<>();
             Map<String, Boolean> flags = new ConcurrentHashMap<>();
             for (ToolDefinition tool : toolGateway.listTools()) {
-                rebuilt.add(BusinessToolDescriptor.from(tool));
+                rebuilt.add(ToolDescriptor.business(tool));
                 flags.put(tool.getName(), tool.effectiveRequireConfirm());
             }
             log.info("tool registry refreshed: {} tools", rebuilt.size());
@@ -84,8 +84,8 @@ public class DynamicToolRegistryImpl implements DynamicToolRegistry {
         }
     }
 
-    /** 缓存桶：业务工具描述 + 敏感标记 + 下次允许刷新的时间。 */
-    private record Bucket(List<BusinessToolDescriptor> descriptors,
+    /** 缓存桶：统一工具描述 + 敏感标记 + 下次允许刷新的时间。 */
+    private record Bucket(List<ToolDescriptor> descriptors,
                           Map<String, Boolean> confirmFlags,
                           long nextAttemptAt) {
     }
