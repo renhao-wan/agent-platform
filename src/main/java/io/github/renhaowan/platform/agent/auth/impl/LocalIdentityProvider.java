@@ -30,7 +30,7 @@ public class LocalIdentityProvider implements IdentityProvider {
 
     @Override
     public String displayName() {
-        return "本地账号";
+        return "平台账号登录";
     }
 
     @Override
@@ -40,7 +40,7 @@ public class LocalIdentityProvider implements IdentityProvider {
 
     @Override
     public String manualBindingDisabledReason() {
-        return "本地身份随平台账号自动创建，不支持手工绑定或解绑";
+        return "平台账号登录由平台账号自动生成，无需手工绑定或解绑";
     }
 
     @Override
