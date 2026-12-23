@@ -1,6 +1,7 @@
 # 多阶段构建：编译在容器内完成，运行镜像自带 jar，不依赖宿主机预构建
 FROM maven:3.9-eclipse-temurin-17 AS build
 WORKDIR /build
+COPY .mvn .mvn
 COPY pom.xml .
 RUN mvn -B -q dependency:go-offline
 COPY src ./src
