@@ -1,5 +1,7 @@
 package io.github.renhaowan.platform.gateway.web;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.renhaowan.platform.agent.AgentProperties;
 import io.github.renhaowan.platform.agent.auth.RequiresPermission;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinTool;
@@ -7,12 +9,17 @@ import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolRegistry;
 import io.github.renhaowan.platform.common.ApiResponse;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
+import io.github.renhaowan.platform.common.QueryKeywords;
 import io.github.renhaowan.platform.gateway.registry.ToolCatalogChangedEvent;
 import io.github.renhaowan.platform.gateway.registry.ToolRegistryService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolDefinition;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.ResponseEntity;
@@ -64,12 +71,56 @@ public class ProtocolAdminController {
 
     /** 平台内置工具只读视图：来自代码注册表，不参与契约同步与管理员治理。 */
     public record BuiltinToolView(String name, String description, String inputSchema,
-                                  List<String> selectionKeywords) {
+                                  List<String> selectionKeywords,
+                                  List<BuiltinParameterView> parameters) {
 
         public static BuiltinToolView of(BuiltinTool tool) {
             List<String> keywords = tool.selectionKeywords() == null ? List.of()
                     : tool.selectionKeywords().stream().sorted().toList();
-            return new BuiltinToolView(tool.name(), tool.description(), tool.inputSchema(), keywords);
+            return new BuiltinToolView(tool.name(), tool.description(), tool.inputSchema(),
+                    keywords, parseParameters(tool.inputSchema()));
+        }
+    }
+
+    public record BuiltinParameterView(String name, String type, boolean required,
+                                       String description, List<String> enumValues) {
+    }
+
+    private static final ObjectMapper SCHEMA_MAPPER = new ObjectMapper();
+
+    private static List<BuiltinParameterView> parseParameters(String inputSchema) {
+        try {
+            JsonNode root = SCHEMA_MAPPER.readTree(
+                    inputSchema == null || inputSchema.isBlank() ? "{}" : inputSchema);
+            JsonNode properties = root.path("properties");
+            if (!properties.isObject()) {
+                return List.of();
+            }
+            Set<String> required = new HashSet<>();
+            root.path("required").forEach(node -> {
+                String name = node.asText("");
+                if (!name.isBlank()) {
+                    required.add(name);
+                }
+            });
+            List<BuiltinParameterView> parameters = new ArrayList<>();
+            properties.fields().forEachRemaining(entry -> {
+                JsonNode definition = entry.getValue();
+                List<String> enumValues = new ArrayList<>();
+                JsonNode enumNode = definition.path("enum");
+                if (enumNode.isArray()) {
+                    enumNode.forEach(value -> enumValues.add(value.asText()));
+                }
+                parameters.add(new BuiltinParameterView(
+                        entry.getKey(),
+                        definition.path("type").asText(""),
+                        required.contains(entry.getKey()),
+                        definition.path("description").asText(""),
+                        enumValues));
+            });
+            return parameters;
+        } catch (Exception e) {
+            return List.of();
         }
     }
 
@@ -94,10 +145,36 @@ public class ProtocolAdminController {
                 .map(ToolView::of));
     }
 
-    /** 平台内置工具只读目录：只暴露声明与选择提示词，不提供启停、删除或治理编辑。 */
+    /** 平台内置工具只读目录：支持关键字过滤与分页；不提供启停、删除或治理编辑。 */
     @GetMapping("/tools/builtin")
-    public ApiResponse<List<BuiltinToolView>> listBuiltinTools() {
-        return ApiResponse.ok(builtinToolRegistry.tools().stream().map(BuiltinToolView::of).toList());
+    public ApiResponse<PageResult<BuiltinToolView>> listBuiltinTools(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String keyword) {
+        PageQuery pageQuery = PageQuery.of(page, size);
+        String kw = QueryKeywords.normalized(keyword).toLowerCase(Locale.ROOT);
+        List<BuiltinToolView> all = builtinToolRegistry.tools().stream()
+                .map(BuiltinToolView::of)
+                .filter(tool -> matches(tool, kw))
+                .toList();
+        int from = (int) Math.min(pageQuery.offset(), all.size());
+        int to = Math.min(from + pageQuery.size(), all.size());
+        return ApiResponse.ok(PageResult.of(all.subList(from, to), all.size(), pageQuery));
+    }
+
+    private static boolean matches(BuiltinToolView tool, String keyword) {
+        if (keyword.isEmpty()) {
+            return true;
+        }
+        if (containsIgnoreCase(tool.name(), keyword) || containsIgnoreCase(tool.description(), keyword)) {
+            return true;
+        }
+        return tool.selectionKeywords().stream()
+                .anyMatch(k -> k.toLowerCase(Locale.ROOT).contains(keyword));
+    }
+
+    private static boolean containsIgnoreCase(String text, String keyword) {
+        return text != null && text.toLowerCase(Locale.ROOT).contains(keyword);
     }
 
     /** 人工启停。契约对账只改 present，不会覆盖这里设置的 enabled。 */

@@ -94,41 +94,48 @@ class ProtocolAdminControllerTest {
 
     @Test
     void listBuiltinToolsIsReadOnlyDeclarationView() throws Exception {
-        BuiltinTool tool = new BuiltinTool() {
-            @Override
-            public String name() {
-                return "getMyCapabilities";
-            }
-
-            @Override
-            public String description() {
-                return "查看当前用户能力";
-            }
-
-            @Override
-            public String inputSchema() {
-                return "{\"type\":\"object\"}";
-            }
-
-            @Override
-            public Set<String> selectionKeywords() {
-                return Set.of("能力", "权限");
-            }
-
-            @Override
-            public BuiltinToolResult execute(BuiltinToolContext context, String argumentsJson) {
-                return BuiltinToolResult.ok("ok");
-            }
-        };
+        BuiltinTool tool = builtin("getMyCapabilities", "查看当前用户能力",
+                "{\"type\":\"object\"}", Set.of("能力", "权限"));
         when(builtinTools.tools()).thenReturn(List.of(tool));
 
         mvc.perform(get("/admin/tools/builtin"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].name").value("getMyCapabilities"))
-                .andExpect(jsonPath("$.data[0].description").value("查看当前用户能力"))
-                .andExpect(jsonPath("$.data[0].inputSchema").value("{\"type\":\"object\"}"))
-                .andExpect(jsonPath("$.data[0].selectionKeywords",
-                        containsInAnyOrder("能力", "权限")));
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].name").value("getMyCapabilities"))
+                .andExpect(jsonPath("$.data.items[0].description").value("查看当前用户能力"))
+                .andExpect(jsonPath("$.data.items[0].inputSchema").value("{\"type\":\"object\"}"))
+                .andExpect(jsonPath("$.data.items[0].selectionKeywords",
+                        containsInAnyOrder("能力", "权限")))
+                .andExpect(jsonPath("$.data.items[0].parameters").isEmpty());
+    }
+
+    @Test
+    void listBuiltinToolsFiltersByKeywordAndPagesWithStructuredParameters() throws Exception {
+        BuiltinTool capabilities = builtin("getMyCapabilities", "查看当前用户能力",
+                "{\"type\":\"object\"}", Set.of("能力", "权限"));
+        BuiltinTool usage = builtin("getMyTokenUsage", "查看 Token 用量",
+                "{\"type\":\"object\",\"properties\":{\"period\":{\"type\":\"string\","
+                        + "\"enum\":[\"today\",\"7d\"],\"description\":\"统计范围\"}},"
+                        + "\"required\":[\"period\"]}",
+                Set.of("token", "用量"));
+        when(builtinTools.tools()).thenReturn(List.of(capabilities, usage));
+
+        mvc.perform(get("/admin/tools/builtin")
+                        .param("keyword", "token").param("page", "1").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].name").value("getMyTokenUsage"))
+                .andExpect(jsonPath("$.data.items[0].parameters[0].name").value("period"))
+                .andExpect(jsonPath("$.data.items[0].parameters[0].type").value("string"))
+                .andExpect(jsonPath("$.data.items[0].parameters[0].required").value(true))
+                .andExpect(jsonPath("$.data.items[0].parameters[0].description").value("统计范围"))
+                .andExpect(jsonPath("$.data.items[0].parameters[0].enumValues",
+                        containsInAnyOrder("today", "7d")));
+
+        mvc.perform(get("/admin/tools/builtin").param("keyword", "不存在"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0))
+                .andExpect(jsonPath("$.data.items").isEmpty());
     }
 
     @Test
@@ -183,6 +190,36 @@ class ProtocolAdminControllerTest {
                         .content("{\"permissionMode\":\"guess\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
+    }
+
+    private static BuiltinTool builtin(String name, String description, String schema,
+                                       Set<String> keywords) {
+        return new BuiltinTool() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public String description() {
+                return description;
+            }
+
+            @Override
+            public String inputSchema() {
+                return schema;
+            }
+
+            @Override
+            public Set<String> selectionKeywords() {
+                return keywords;
+            }
+
+            @Override
+            public BuiltinToolResult execute(BuiltinToolContext context, String argumentsJson) {
+                return BuiltinToolResult.ok("ok");
+            }
+        };
     }
 
     private static ToolDefinition tool() {
