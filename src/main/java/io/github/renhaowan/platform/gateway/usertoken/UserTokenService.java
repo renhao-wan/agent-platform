@@ -40,6 +40,13 @@ public interface UserTokenService {
     /** 调用前解析当前用户的令牌：ACTIVE 返回令牌；缺失与失效分开返回，绝不回退连接凭证。 */
     Resolution resolveForInvocation(String sourceKey, Long userId);
 
+    /** 查询当前用户在某来源的个人令牌状态；不返回令牌或密文，供状态展示与诊断使用。 */
+    TokenStatus tokenStatus(String sourceKey, Long userId);
+
+    enum TokenStatus {
+        MISSING, ACTIVE, INVALID
+    }
+
     /**
      * 业务系统返回 401 时标记该用户令牌失效并清空密文。
      * 若期间用户已重新绑定（当前密文解出的令牌与本次失败的令牌不同）则不改动新令牌。

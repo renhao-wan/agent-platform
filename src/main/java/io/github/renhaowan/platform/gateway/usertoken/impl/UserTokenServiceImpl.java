@@ -86,6 +86,11 @@ public class UserTokenServiceImpl implements UserTokenService {
     }
 
     @Override
+    public TokenStatus tokenStatus(String sourceKey, Long userId) {
+        return stateService.tokenStatus(sourceKey, userId);
+    }
+
+    @Override
     public void markInvalid(String sourceKey, Long userId, String failedToken, String reason) {
         stateService.markInvalid(sourceKey, userId, failedToken, reason);
     }

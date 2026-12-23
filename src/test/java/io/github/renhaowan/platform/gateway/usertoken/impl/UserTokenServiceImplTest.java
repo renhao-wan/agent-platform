@@ -532,6 +532,22 @@ class UserTokenServiceImplTest {
     }
 
     @Test
+    void tokenStatusReflectsBindingStateWithoutReturningToken() {
+        when(tokenMapper.selectOne(any())).thenReturn(null);
+        assertThat(service.tokenStatus(SOURCE, USER_ID))
+                .isEqualTo(UserTokenService.TokenStatus.MISSING);
+
+        String cipher = encryption.encrypt("active-token", CredentialAad.userToken(SOURCE, USER_ID));
+        when(tokenMapper.selectOne(any())).thenReturn(token(USER_ID, cipher, UserToken.STATUS_ACTIVE));
+        assertThat(service.tokenStatus(SOURCE, USER_ID))
+                .isEqualTo(UserTokenService.TokenStatus.ACTIVE);
+
+        when(tokenMapper.selectOne(any())).thenReturn(token(USER_ID, cipher, UserToken.STATUS_INVALID));
+        assertThat(service.tokenStatus(SOURCE, USER_ID))
+                .isEqualTo(UserTokenService.TokenStatus.INVALID);
+    }
+
+    @Test
     void markInvalidClearsTokenForMatchingFailedTokenOnly() {
         String cipher = encryption.encrypt("used-token", CredentialAad.userToken(SOURCE, USER_ID));
         UserToken row = token(USER_ID, cipher, UserToken.STATUS_ACTIVE);

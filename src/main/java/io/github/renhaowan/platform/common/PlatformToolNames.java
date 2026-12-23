@@ -9,8 +9,12 @@ import java.util.Set;
 public final class PlatformToolNames {
 
     public static final String RECALL_HISTORY = "recallHistory";
+    public static final String GET_MY_CAPABILITIES = "getMyCapabilities";
+    public static final String LIST_MY_SYSTEMS = "listMySystems";
+    public static final String GET_MY_TOKEN_USAGE = "getMyTokenUsage";
 
-    public static final Set<String> RESERVED = Set.of(RECALL_HISTORY);
+    public static final Set<String> RESERVED = Set.of(
+            RECALL_HISTORY, GET_MY_CAPABILITIES, LIST_MY_SYSTEMS, GET_MY_TOKEN_USAGE);
 
     private PlatformToolNames() {
     }

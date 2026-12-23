@@ -127,7 +127,7 @@
 
 - 新表 `user_mapping`：`source_key`、`user_id`（平台 uid）、`external_user_id`（**VARCHAR**，真实后台用户号常是工号字符串）、审计列；唯一键 `(source_key, user_id)` 与 `(source_key, external_user_id)`。
 - `GenericHttpForwarder.forward` 的 `onBehalfOfUserId` 参数由 `Long` 改 `String`；`ToolAccessService.invoke` 改为按 `tool.getSourceKey()` + `user.uid()` 查 `user_mapping`，用 `external_user_id` 填 `X-On-Behalf-Of-User`（`ToolDefinition` 已有 `sourceKey`，`forward` 能拿到 `tool`）。
-- 无映射 fail-closed：返回 `isError=true` 文本（如「未配置该业务系统账号映射，请联系管理员」）回给模型，循环不中断。仅经网关转发的工具查映射；`recallHistory` 平台内部工具不查。
+- 无映射 fail-closed：返回 `isError=true` 文本（如「未配置该业务系统账号映射，请联系管理员」）回给模型，循环不中断。仅经网关转发的业务工具查映射；平台内置工具不查。
 - 管理接口 `/admin/mappings`（权限码按现有 `/admin/**` 映射策略定），支持单条增删改与批量导入（CSV/脚本，真实后台用户多时用）。
 - 演示种子：给 `admin`、`staff01` 建 booking/expense/repair 的映射，值故意与平台 uid 错开，用来证明不是「同 id」假设。`meeting-booking` 代码不用改（它只采信校验通过后的头）。
 - 文档：`integration/BUSINESS-SYSTEM-INTEGRATION.md` 更新 `X-On-Behalf-Of-User` 语义（平台用户 → 来源对应的业务系统用户号）。

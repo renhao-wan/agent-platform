@@ -1,6 +1,6 @@
 # 设计模式与 Spring 装配总览
 
-> 2026-12-22。本文记录当前后端（`agent-platform`）实际采用的设计模式和 Spring 特性边界。设计模式不是目标：只有能减少散落分支、明确扩展点、隔离变化或收口事务/事件时机时才引入；不为了凑齐 GoF 23 种模式而套模板。
+> 2026-12-22，2026-12-23 补充工具选择层与内置工具。本文记录当前后端（`agent-platform`）实际采用的设计模式和 Spring 特性边界。设计模式不是目标：只有能减少散落分支、明确扩展点、隔离变化或收口事务/事件时机时才引入；不为了凑齐 GoF 23 种模式而套模板。
 
 ## 1. 先看业务：平台里有哪些角色
 
@@ -55,10 +55,10 @@ ToolAccessService（闸门 2）→ 出站身份策略 → GenericHttpForwarder
 
 | 模式 | 位置 | 解决的业务/技术问题 | 说明 |
 |---|---|---|---|
-| Strategy（策略） | `CallerAuthStrategy`（账号登录 / 飞书事件 / 调用方密钥）、`IdentityProvider`（local / feishu）、`AuthStrategy`（none / static-header / form-login-token / per-user-token）、`OutboundIdentityStrategy`（代表用户头 / 共享服务账号 / 每用户令牌）、`ToolSelector` | 把认证方式、身份来源、凭证形态、出站身份和工具路由的变化关在各自实现里 | 策略自己负责配置归一与校验；调用点只依赖接口，不比较业务字符串 |
-| Registry（注册表） | `CallerAuthStrategyRegistry`、`IdentityProviderRegistry`、`AuthStrategyRegistry`、`OutboundIdentityStrategyRegistry` | 按编码查找策略并集中处理“重复注册 / 缺失实现”的启动失败 | 与 Spring `List<T>` 注入配合，新增实现只需加 Bean |
+| Strategy（策略） | `CallerAuthStrategy`（账号登录 / 飞书事件 / 调用方密钥）、`IdentityProvider`（local / feishu）、`AuthStrategy`（none / static-header / form-login-token / per-user-token）、`OutboundIdentityStrategy`（代表用户头 / 共享服务账号 / 每用户令牌）、`ToolSelector`、`BuiltinToolSelector` | 把认证方式、身份来源、凭证形态、出站身份、业务工具路由和内置工具按需选择的变化关在各自实现里 | 策略自己负责配置归一与校验；调用点只依赖接口，不比较业务字符串 |
+| Registry（注册表） | `CallerAuthStrategyRegistry`、`IdentityProviderRegistry`、`AuthStrategyRegistry`、`OutboundIdentityStrategyRegistry`、`BuiltinToolRegistry` | 按编码查找策略并集中处理“重复注册 / 缺失实现”的启动失败 | 与 Spring `List<T>` 注入配合，新增实现只需加 Bean |
 | Factory（工厂） | `ToolSelectorFactory` / `WattAiToolSelectorFactory`，由 `AgentConfig` 组装路由链 | 路由节点按配置名称创建，缺少密钥就跳过该节点而不是让整个应用失败 | 工厂名称重复或未知配置在启动时报错 |
-| Chain of Responsibility（责任链） | `ToolSelectorChain` | 工具数量达到阈值后才启用路由；节点可弃权/失败并回落全量工具 | 阈值以下整链休眠，不增加额外开销 |
+| Chain of Responsibility（责任链） | `ToolSelectorChain`（业务工具）、`BuiltinToolSelector`（内置工具本地词面选择） | 业务工具达到阈值后启用路由、节点可弃权/失败并回落全量；内置工具始终按话术筛选，未命中返回空集，不随业务链回落全量 | 两类工具由 `ToolSelectionService` 统一组装，兜底策略不同 |
 | Adapter（适配器） | `LarkFeishuApi` 适配官方 `oapi-sdk-java`；`GenericHttpForwarder` + `AuthStrategy` 把平台工具调用适配为业务系统 REST；`IdentityProvider` 把外部身份适配为平台用户 | 隔离外部 SDK、HTTP、凭证格式和身份协议差异 | 业务系统始终对 AI 零感知 |
 | Facade（门面） | `UserTokenServiceImpl`、`SourceRegistryServiceImpl` | 对外保持原接口，内部把绑定/OAuth/状态、配置种子/来源命令/凭证协调拆开 | 避免一个长类同时承担查询、事务、校验和事件发布 |
 | Observer（观察者） | Spring 事件 + `DynamicToolRegistryImpl`、`DynamicTokenCache` 监听器 | 来源或工具治理变更后，其他进程内组件无需被调用方显式通知即可刷新 | 提交后触发，见 §2.3 |
@@ -92,6 +92,11 @@ ToolAccessService（闸门 2）→ 出站身份策略 → GenericHttpForwarder
    - `ConfirmManagerImpl` 收敛为单个 pending 状态对象，并支持连接关闭时立即取消确认等待；
    - `CredentialReencryptService` 改为表规则 + 列规则的泛型重加密流水线；
    - `FeishuMessageHandler` 拆分准入、准备和失败收尾；`LarkFeishuApi` 统一 SDK 调用异常包装；`FeishuUserRateLimiter` 周期清理空闲用户窗口；`FeishuEventDeduplicator` 与 `FeishuUserRateLimiter` 改为 Spring Bean；事件监听改为提交后触发。
+
+5. **2026-12-23：工具选择层补实与内置工具**
+   - `ToolSelectionService` 收口本轮工具清单：业务工具继续走 `ToolSelectorChain`，内置工具经 `BuiltinToolSelector` 本地按需筛选，未命中不进入模型上下文；
+   - `BuiltinTool` + `BuiltinToolRegistry` 统一声明与进程内执行，首批 `recallHistory`、`getMyCapabilities`、`listMySystems`、`getMyTokenUsage`，不再在 `AgentRunner` 中无条件追加 `recallHistory`；
+   - 内置工具名称登记到 `PlatformToolNames.RESERVED`，业务契约不能占用；内置工具不写工具表、不参与契约同步和来源凭证转发。
 
 ## 5. 不变量与工程约定
 

@@ -43,6 +43,9 @@ public interface AgentSessionService {
     /** 汇总该会话的 LLM 用量。会话不存在时返回全 0，不产生额外查询口径。 */
     UsageSummary usageOf(String sessionKey);
 
+    /** 汇总某平台用户全部会话在 since 之后的 LLM 用量；userId 为空返回全 0。 */
+    UsageSummary usageOfUser(Long userId, LocalDateTime since);
+
     void saveCheckpoint(String sessionKey, String summary);
 
     /** 按 sessionKey 查会话（归属校验用）；不存在返回 empty。 */

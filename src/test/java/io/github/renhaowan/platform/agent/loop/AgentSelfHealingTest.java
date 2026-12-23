@@ -31,6 +31,9 @@ import io.github.renhaowan.platform.agent.memory.mapper.CheckpointMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.ChatMessageMapper;
 import io.github.renhaowan.platform.agent.sse.AgentEventEmitter;
 import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
+import io.github.renhaowan.platform.agent.tool.builtin.impl.BuiltinToolRegistryImpl;
+import io.github.renhaowan.platform.agent.tool.builtin.impl.LexicalBuiltinToolSelector;
+import io.github.renhaowan.platform.agent.tool.impl.DefaultToolSelectionService;
 import io.github.renhaowan.platform.agent.tool.impl.InProcessToolGateway;
 import io.github.renhaowan.platform.agent.tool.impl.ToolSelectorChain;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
@@ -139,9 +142,12 @@ class AgentSelfHealingTest {
                 new PerUserTokenIdentityStrategy()));
         var toolAccess = new ToolAccessService(registryService, forwarder, connectionService, identityStrategies);
         var toolGateway = new InProcessToolGateway(toolAccess, properties);
-        return new AgentRunner(planner, new ToolSelectorChain(List.of(), Integer.MAX_VALUE),
-                toolRegistry, toolGateway,
-                new HistoryRecallTool(chatMessageMapper, checkpointMapper),
+        var builtinRegistry = new BuiltinToolRegistryImpl(List.of(
+                new HistoryRecallTool(chatMessageMapper, checkpointMapper)));
+        var selection = new DefaultToolSelectionService(toolRegistry,
+                new ToolSelectorChain(List.of(), Integer.MAX_VALUE),
+                builtinRegistry, new LexicalBuiltinToolSelector());
+        return new AgentRunner(planner, selection, toolRegistry, toolGateway, builtinRegistry,
                 sessionService, new ContextTrimmerImpl(6000), confirmManager, tokenRecorder, properties,
                 new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     }

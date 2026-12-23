@@ -4,14 +4,16 @@ import io.github.renhaowan.platform.agent.AgentProperties;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
 import io.github.renhaowan.platform.agent.confirm.ConfirmManager;
 import io.github.renhaowan.platform.agent.context.ContextTrimmer;
+import io.github.renhaowan.platform.agent.event.AgentEventListener;
 import io.github.renhaowan.platform.agent.memory.AgentSessionService;
 import io.github.renhaowan.platform.agent.memory.entity.ChatMessage;
-import io.github.renhaowan.platform.agent.memory.impl.HistoryRecallTool;
-import io.github.renhaowan.platform.agent.event.AgentEventListener;
 import io.github.renhaowan.platform.agent.memory.TokenRecorder;
 import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
-import io.github.renhaowan.platform.agent.tool.ToolSelector;
 import io.github.renhaowan.platform.agent.tool.ToolGateway;
+import io.github.renhaowan.platform.agent.tool.ToolSelectionService;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolContext;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolRegistry;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolResult;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -41,10 +43,10 @@ public class AgentRunner {
     private static final int MAX_TOOL_ARGUMENTS_CHARS = 2000;
 
     private final Planner planner;
-    private final ToolSelector toolSelector;
+    private final ToolSelectionService toolSelectionService;
     private final DynamicToolRegistry toolRegistry;
     private final ToolGateway toolGateway;
-    private final HistoryRecallTool historyRecallTool;
+    private final BuiltinToolRegistry builtinToolRegistry;
     private final AgentSessionService sessionService;
     private final ContextTrimmer contextTrimmer;
     private final ConfirmManager confirmManager;
@@ -96,11 +98,8 @@ public class AgentRunner {
             sessionService.saveCheckpoint(sessionKey, trim.summary());
         }
 
-        List<ToolCallback> allTools = toolRegistry.callbacks();
-        // 路由责任链（决策 04）：节点弃权/失败都回落全量，orElse 只是契约兜底
-        List<ToolCallback> tools = new ArrayList<>(toolSelector.select(userText, allTools).orElse(allTools));
-        // 平台自有内部工具不参与业务路由，始终在册（会话记忆调回，领域中立、角色无关，决策 05）
-        tools.add(historyRecallTool.callback());
+        // 统一选择入口：业务工具走责任链，内置工具按当前话术本地按需筛选；未命中就不进上下文
+        List<ToolCallback> tools = toolSelectionService.select(userText);
 
         long startedAt = System.nanoTime();
         int steps = 0;
@@ -191,11 +190,13 @@ public class AgentRunner {
             events.toolCall(call.name(), argumentsJson);
             resultText = "用户拒绝了该操作";
             events.toolResult(call.name(), summarize(resultText), true, false);
-        } else if (historyRecallTool.handles(call.name())) {
-            // 平台内部工具本地执行：不进网关、无确认/角色闸门（只读当前会话自己的历史）
+        } else if (builtinToolRegistry.handles(call.name())) {
+            // 平台内置工具本地执行：不进网关、无确认/角色闸门（只读平台自身且限定当前用户/会话）
             events.toolCall(call.name(), argumentsJson);
-            resultText = historyRecallTool.execute(sessionKey, call.arguments());
-            events.toolResult(call.name(), summarize(resultText), false, false);
+            BuiltinToolResult result = builtinToolRegistry.execute(call.name(),
+                    new BuiltinToolContext(sessionKey, principal), call.arguments());
+            resultText = result.text();
+            events.toolResult(call.name(), summarize(resultText), result.isError(), false);
         } else {
             events.toolCall(call.name(), argumentsJson);
             // 用户身份随调用下穿工具层：闸门 2（执行点鉴权）在那里校验 required_permission

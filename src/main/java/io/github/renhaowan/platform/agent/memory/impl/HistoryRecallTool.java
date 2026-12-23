@@ -7,16 +7,18 @@ import io.github.renhaowan.platform.agent.memory.entity.Checkpoint;
 import io.github.renhaowan.platform.agent.memory.entity.ChatMessage;
 import io.github.renhaowan.platform.agent.memory.mapper.CheckpointMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.ChatMessageMapper;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinTool;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolContext;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolResult;
 import io.github.renhaowan.platform.common.PlatformToolNames;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.stereotype.Service;
 
 /**
@@ -28,13 +30,13 @@ import org.springframework.stereotype.Service;
  * 检索成本从"每条消息一次嵌入"降为"缺了才查一次"。
  * <p>
  * 定位约束：领域中立（只查对话历史，无任何业务语义）；角色无关（只查当前 sessionKey
- * 的数据，天然无越权面）；平台自有（不进工具层、不参与业务工具路由/确认/鉴权，
- * 由 AgentRunner 本地执行）。
+ * 的数据，天然无越权面）；平台自有（不进工具层、不参与业务契约与确认/鉴权，
+ * 作为内置工具由 AgentRunner 经内置注册表本地执行）。
  */
 @Slf4j
 @RequiredArgsConstructor
 @Service
-public class HistoryRecallTool {
+public class HistoryRecallTool implements BuiltinTool {
 
     public static final String TOOL_NAME = PlatformToolNames.RECALL_HISTORY;
 
@@ -58,29 +60,30 @@ public class HistoryRecallTool {
     private final ChatMessageMapper chatMessageMapper;
     private final CheckpointMapper checkpointMapper;
 
-    /** 执行分派用：是否本内部工具。 */
-    public boolean handles(String toolName) {
-        return TOOL_NAME.equals(toolName);
+    @Override
+    public String name() {
+        return TOOL_NAME;
     }
 
-    /** schema 广告位：进 Planner 工具清单供模型发现；执行不经此路径（AgentRunner 本地分派）。 */
-    public ToolCallback callback() {
-        return new ToolCallback() {
-            @Override
-            public ToolDefinition getToolDefinition() {
-                return ToolDefinition.builder().name(TOOL_NAME).description(DESCRIPTION)
-                        .inputSchema(INPUT_SCHEMA).build();
-            }
+    @Override
+    public String description() {
+        return DESCRIPTION;
+    }
 
-            @Override
-            public String call(String toolInput) {
-                throw new IllegalStateException("recallHistory 由 ReAct 循环本地执行，不经 ToolCallback.call()");
-            }
-        };
+    @Override
+    public String inputSchema() {
+        return INPUT_SCHEMA;
+    }
+
+    @Override
+    public Set<String> selectionKeywords() {
+        return Set.of("之前", "上次", "刚才", "刚刚", "前面", "早先", "历史", "聊过", "检索", "记录", "回忆");
     }
 
     /** 按关键词检索当前会话的消息与里程碑，按时间正序合并返回；失败降级为提示文本，不抛异常。 */
-    public String execute(String sessionKey, String argumentsJson) {
+    @Override
+    public BuiltinToolResult execute(BuiltinToolContext context, String argumentsJson) {
+        String sessionKey = context == null ? null : context.sessionKey();
         String keyword;
         int limit;
         try {
@@ -88,10 +91,10 @@ public class HistoryRecallTool {
             keyword = args.path("keyword").asText("");
             limit = args.path("limit").asInt(DEFAULT_LIMIT);
         } catch (Exception e) {
-            return USAGE_HINT;
+            return BuiltinToolResult.error(USAGE_HINT);
         }
         if (keyword.isBlank()) {
-            return USAGE_HINT;
+            return BuiltinToolResult.error(USAGE_HINT);
         }
         limit = Math.max(1, Math.min(MAX_LIMIT, limit));
         try {
@@ -111,7 +114,8 @@ public class HistoryRecallTool {
                         "[里程碑 #" + c.getId() + "][" + TIME_FMT.format(c.getCreatedAt()) + "] " + snippet(c.getSummary())));
             }
             if (hits.isEmpty()) {
-                return "未在当前会话历史中检索到与「" + keyword + "」相关的记录，可换关键词重试或向用户确认。";
+                return BuiltinToolResult.ok(
+                        "未在当前会话历史中检索到与「" + keyword + "」相关的记录，可换关键词重试或向用户确认。");
             }
             hits.sort(Comparator.comparing(Hit::at,
                     Comparator.nullsLast(Comparator.<LocalDateTime>naturalOrder())));
@@ -124,10 +128,10 @@ public class HistoryRecallTool {
             if (hits.size() > shown) {
                 out.append("（另有 ").append(hits.size() - shown).append(" 条未展示，可换更具体的关键词）");
             }
-            return out.toString().strip();
+            return BuiltinToolResult.ok(out.toString().strip());
         } catch (Exception e) {
             log.warn("recallHistory failed, session {}: {}", sessionKey, e.getMessage());
-            return "历史检索暂不可用，请直接向用户确认相关信息。";
+            return BuiltinToolResult.error("历史检索暂不可用，请直接向用户确认相关信息。");
         }
     }
 

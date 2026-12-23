@@ -32,6 +32,12 @@ import io.github.renhaowan.platform.agent.memory.TokenRecorder;
 import io.github.renhaowan.platform.agent.sse.AgentEventEmitter;
 import io.github.renhaowan.platform.agent.tool.DynamicToolRegistry;
 import io.github.renhaowan.platform.agent.tool.ToolGateway;
+import io.github.renhaowan.platform.agent.tool.ToolSelectionService;
+import io.github.renhaowan.platform.agent.tool.builtin.BuiltinTool;
+import io.github.renhaowan.platform.agent.tool.builtin.impl.BuiltinToolRegistryImpl;
+import io.github.renhaowan.platform.agent.tool.builtin.impl.LexicalBuiltinToolSelector;
+import io.github.renhaowan.platform.agent.tool.impl.DefaultToolSelectionService;
+import io.github.renhaowan.platform.agent.tool.impl.ToolSelectorChain;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.Set;
@@ -78,10 +84,16 @@ class AgentRunnerTest {
     private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 
     private AgentRunner runner() {
-        // 空责任链 + 阈值置最大 = 不路由、全量直通（等价原 NoopToolSelector）
-        return new AgentRunner(planner,
-                new io.github.renhaowan.platform.agent.tool.impl.ToolSelectorChain(List.of(), Integer.MAX_VALUE),
-                toolRegistry, toolGateway, new HistoryRecallTool(chatMessageMapper, checkpointMapper),
+        return runner(List.of());
+    }
+
+    private AgentRunner runner(List<BuiltinTool> builtins) {
+        BuiltinToolRegistryImpl builtinRegistry = new BuiltinToolRegistryImpl(builtins);
+        // 空责任链 + 阈值置最大 = 业务工具不路由、全量直通
+        ToolSelectionService selection = new DefaultToolSelectionService(toolRegistry,
+                new ToolSelectorChain(List.of(), Integer.MAX_VALUE),
+                builtinRegistry, new LexicalBuiltinToolSelector());
+        return new AgentRunner(planner, selection, toolRegistry, toolGateway, builtinRegistry,
                 sessionService, new ContextTrimmerImpl(6000), confirmManager, tokenRecorder,
                 properties, meterRegistry);
     }
@@ -136,9 +148,10 @@ class AgentRunnerTest {
         hit.setCreatedAt(java.time.LocalDateTime.of(2026, 10, 1, 10, 0));
         when(chatMessageMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(hit));
 
-        runner().run("s1", "我刚才是不是看过 B305", events, staff);
+        runner(List.of(new HistoryRecallTool(chatMessageMapper, checkpointMapper)))
+                .run("s1", "我刚才是不是看过 B305", events, staff);
 
-        // 内部工具本地执行：工具层零调用；工具清单里始终带 recallHistory 广告位
+        // 内置工具本地执行：工具层零调用；本轮话术命中历史检索，工具清单出现 recallHistory
         verify(toolGateway, never()).callToolWithStatus(anyString(), anyString(), any());
         verify(planner, atLeast(1)).decide(anyList(), argThat(tools -> tools.stream()
                 .anyMatch(t -> HistoryRecallTool.TOOL_NAME.equals(t.getToolDefinition().name()))));
@@ -146,6 +159,20 @@ class AgentRunnerTest {
         verify(sessionService).appendMessage(eq("s1"), eq(ChatMessage.ROLE_TOOL),
                 contains("B305"), eq("recallHistory"), any());
         verify(events).answer("你之前查过 B305，当时还有空位");
+    }
+
+    @Test
+    void irrelevantTurnDoesNotExposeBuiltinTool() {
+        when(sessionService.loadHistory("s1")).thenReturn(List.of());
+        when(planner.decide(anyList(), any())).thenReturn(answerResponse("好的"));
+        when(toolRegistry.callbacks()).thenReturn(List.of());
+
+        runner(List.of(new HistoryRecallTool(chatMessageMapper, checkpointMapper)))
+                .run("s1", "帮我订一间会议室", events, staff);
+
+        verify(planner).decide(anyList(), argThat(tools -> tools.stream()
+                .noneMatch(t -> HistoryRecallTool.TOOL_NAME.equals(t.getToolDefinition().name()))));
+        verify(events).answer("好的");
     }
 
     @Test

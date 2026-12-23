@@ -11,6 +11,7 @@ import io.github.renhaowan.platform.agent.memory.entity.LlmUsage;
 import io.github.renhaowan.platform.agent.memory.mapper.CheckpointMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.LlmUsageMapper;
 import jakarta.annotation.PreDestroy;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,8 +66,29 @@ public class AgentSessionServiceImpl implements AgentSessionService {
 
     @Override
     public UsageSummary usageOf(String sessionKey) {
-        List<LlmUsage> rows = usageMapper.selectList(new QueryWrapper<LlmUsage>()
-                .eq("session_key", sessionKey));
+        return summarizeUsage(usageMapper.selectList(new QueryWrapper<LlmUsage>()
+                .eq("session_key", sessionKey)));
+    }
+
+    @Override
+    public UsageSummary usageOfUser(Long userId, LocalDateTime since) {
+        if (userId == null) {
+            return new UsageSummary(0, 0, 0, 0);
+        }
+        List<String> sessionKeys = sessionMapper.selectList(new QueryWrapper<ChatSession>()
+                        .eq("user_id", userId))
+                .stream().map(ChatSession::getSessionKey).toList();
+        if (sessionKeys.isEmpty()) {
+            return new UsageSummary(0, 0, 0, 0);
+        }
+        QueryWrapper<LlmUsage> query = new QueryWrapper<LlmUsage>().in("session_key", sessionKeys);
+        if (since != null) {
+            query.ge("created_at", since);
+        }
+        return summarizeUsage(usageMapper.selectList(query));
+    }
+
+    private static UsageSummary summarizeUsage(List<LlmUsage> rows) {
         int prompt = 0;
         int completion = 0;
         for (LlmUsage row : rows) {
@@ -125,13 +147,7 @@ public class AgentSessionServiceImpl implements AgentSessionService {
         }
         List<LlmUsage> rows = usageMapper.selectList(new QueryWrapper<LlmUsage>()
                 .eq("client_id", clientId));
-        int prompt = 0;
-        int completion = 0;
-        for (LlmUsage row : rows) {
-            prompt += row.getPromptTokens() == null ? 0 : row.getPromptTokens();
-            completion += row.getCompletionTokens() == null ? 0 : row.getCompletionTokens();
-        }
-        return new UsageSummary(prompt, completion, prompt + completion, rows.size());
+        return summarizeUsage(rows);
     }
 
     /** 会话列表标题：压平空白并截断，完整内容仍在该会话的消息里。 */

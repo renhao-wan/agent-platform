@@ -60,6 +60,14 @@ public class UserTokenStateService {
         }
     }
 
+    public UserTokenService.TokenStatus tokenStatus(String sourceKey, Long userId) {
+        return switch (resolveForInvocation(sourceKey, userId).status()) {
+            case ACTIVE -> UserTokenService.TokenStatus.ACTIVE;
+            case MISSING -> UserTokenService.TokenStatus.MISSING;
+            case INVALID -> UserTokenService.TokenStatus.INVALID;
+        };
+    }
+
     public void markInvalid(String sourceKey, Long userId, String failedToken, String reason) {
         if (sourceKey == null || sourceKey.isBlank() || userId == null) {
             return;

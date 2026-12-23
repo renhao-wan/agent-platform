@@ -61,7 +61,7 @@
 │  ② Agent 运行时【已实现】                                         │
 │     ReAct 显式循环：规划 → 工具调用 → 观察 → 反思 → 回答             │
 │     SSE 分阶段直播 · 上下文裁剪 · Token 打点 · 敏感操作挂起等确认     │
-│     内部工具本地执行：recallHistory（会话记忆）                     │
+│     平台内置工具按需本地执行：recallHistory / 能力 / 可用系统 / Token 用量   │
 │                    │ ToolGateway（进程内方法调用）                  │
 │  ③ 工具层【已实现】                                               │
 │     OpenAPI → Tool 自动注册                                       │
@@ -158,7 +158,7 @@
 ### 3.1 当前代码中的执行边界
 
 - `ChatTurnService` 负责会话归属、会话锁、线程池与 traceId 跨线程；SSE 与飞书只提供不同的 `AgentEventListener` 和完成回调。
-- `AgentRunner.runLoop` 负责上下文裁剪、模型决策、步数上限与 `ToolResponseMessage` 回填；`executeToolCall` 负责权限预判、敏感确认、`recallHistory` 本地执行和网关调用；`awaitApproval` 在连接关闭时立即按拒绝处理。
+- `AgentRunner.runLoop` 负责上下文裁剪、模型决策、步数上限与 `ToolResponseMessage` 回填；工具清单由 `ToolSelectionService` 统一装配（业务工具走 `ToolSelectorChain`，内置工具经 `BuiltinToolSelector` 按需筛选、未命中不回落全量），不再在路由后无条件追加 `recallHistory`；`executeToolCall` 负责权限预判、敏感确认、内置工具注册表本地执行和网关调用；`awaitApproval` 在连接关闭时立即按拒绝处理。
 - 工具执行进入 `ToolAccessService`：参数 JSON 与 schema 校验 → 闸门 2 → 按来源配置解析出站身份；出站身份策略只负责得出代表用户头/共享账号/个人令牌身份，不一致时 fail-closed 且不发请求。
 - `GenericHttpForwarder` 再准备来源凭证或用户令牌、构造请求、发送并处理响应：每用户令牌 401 标记失效、403 不标记；来源凭证 401 在策略支持刷新时只重发一次，403 不刷新；传输失败按未送达/结果未知/调用未发出三态回喂。
 
@@ -267,7 +267,7 @@ if (required != null && !required.isBlank() && !user.hasPermission(required)) {
 | 决策 | 一句话理由 |
 |---|---|
 | 滑窗 + 计数压缩标记（决策 03） | 纯滑窗丢关键事实、纯 LLM 摘要成本翻倍；标记只留规模，细节靠 `recallHistory` 调回。裁剪收益与代价的实测数字见 [README 性能数据](../../README.md#性能数据) |
-| 工具前置路由接口先行、默认休眠（决策 04） | 工具数未达阈值时整链休眠、全量直通，规模化前零开销，规模化后自动启用 |
+| 工具前置路由接口先行、默认休眠（决策 04） | 业务工具按阈值启用责任链、弃权兜底全量；内置工具走独立本地按需选择，未命中不占上下文，见 [决策 04](../decisions/04-工具前置路由.md) |
 | 会话记忆用内部工具调回而非 RAG（决策 05） | 对话消息短碎、上下文依赖强，嵌入质量天然差；把 RAG 推迟到规模证明它必要的时刻 |
 | 进程内工具调用，删除 MCP 协议层与自环（决策 06） | 自环理由只有"预留拆分部署"且从未兑现，代价是每次调用多一跳网络、异常跨协议层 |
 | 权限要求与工具来源从业务契约读取（决策 07） | 权限码和敏感度可由业务方声明，契约启动时自动拉取，平台不编码业务语义，接入方零改平台；对改不了源码的后台由管理员治理策略补齐（决策 15） |

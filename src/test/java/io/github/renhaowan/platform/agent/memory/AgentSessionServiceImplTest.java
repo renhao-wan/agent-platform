@@ -211,6 +211,32 @@ class AgentSessionServiceImplTest {
     }
 
     @Test
+    void usageOfUserAggregatesSessionsOwnedByUserSinceCutoff() {
+        when(sessionMapper.selectList(any())).thenReturn(List.of(
+                session("sk-a", 7L, LocalDateTime.of(2026, 10, 20, 10, 0)),
+                session("sk-b", 7L, LocalDateTime.of(2026, 10, 19, 9, 0))));
+        when(usageMapper.selectList(any())).thenReturn(List.of(usage(100, 20), usage(50, 10)));
+
+        AgentSessionService.UsageSummary usage =
+                service.usageOfUser(7L, LocalDateTime.of(2026, 10, 20, 0, 0));
+
+        assertThat(usage).isEqualTo(new AgentSessionService.UsageSummary(150, 30, 180, 2));
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.QueryWrapper> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper.class);
+        verify(usageMapper).selectList(captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("session_key").contains("created_at");
+    }
+
+    @Test
+    void usageOfUserWithoutSessionsReturnsZeros() {
+        when(sessionMapper.selectList(any())).thenReturn(List.of());
+
+        assertThat(service.usageOfUser(7L, LocalDateTime.now()))
+                .isEqualTo(new AgentSessionService.UsageSummary(0, 0, 0, 0));
+        verifyNoInteractions(usageMapper);
+    }
+
+    @Test
     void appendMessagePersistsToolNameAndArguments() {
         service.appendMessage("sk-mine", ChatMessage.ROLE_TOOL, "{\"code\":0}",
                 "cancel_booking", "{\"bookingId\":3}");
