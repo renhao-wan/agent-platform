@@ -10,7 +10,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -23,6 +25,9 @@ public class SessionController {
 
     /** 只回 USER / ASSISTANT 两类消息：工具调用与结果属于本轮执行轨迹，不进入历史对话。 */
     public record SessionMessage(String role, String content, LocalDateTime createdAt) {
+    }
+
+    public record RenameRequest(String title) {
     }
 
     private final AgentSessionService sessionService;
@@ -55,6 +60,18 @@ public class SessionController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         return ResponseEntity.ok(sessionService.usageOf(sessionKey));
+    }
+
+    @PatchMapping("/api/v1/sessions/{sessionKey}")
+    public ResponseEntity<AgentSessionService.SessionSummary> rename(@PathVariable String sessionKey,
+                                                                     @RequestBody RenameRequest request) {
+        UserPrincipal principal = UserContext.get();
+        if (!sessionService.ownsSession(sessionKey, principal.uid())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        return sessionService.renameSession(sessionKey, principal.uid(), request == null ? null : request.title())
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     @DeleteMapping("/api/v1/sessions/{sessionKey}")

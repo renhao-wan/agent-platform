@@ -63,5 +63,8 @@ public interface AgentSessionService {
      */
     boolean deleteSession(String sessionKey, Long userId);
 
+    /** 重命名本人会话；名称为空或超长抛 IllegalArgumentException，会话不存在或非本人返回 empty。 */
+    Optional<SessionSummary> renameSession(String sessionKey, Long userId, String title);
+
     void shutdown();
 }

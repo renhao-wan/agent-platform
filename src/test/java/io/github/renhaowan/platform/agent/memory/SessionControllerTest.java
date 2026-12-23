@@ -5,6 +5,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -167,6 +169,56 @@ class SessionControllerTest {
         mockMvc.perform(delete("/api/v1/sessions/sk-mine")
                         .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void renameWithoutTokenRejectedWith401() throws Exception {
+        mockMvc.perform(patch("/api/v1/sessions/sk-mine")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"新的会话名\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void renameForeignSessionRejectedWith403() throws Exception {
+        when(sessionService.ownsSession("sk-other", 7L)).thenReturn(false);
+
+        mockMvc.perform(patch("/api/v1/sessions/sk-other")
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"新的会话名\"}"))
+                .andExpect(status().isForbidden());
+
+        verify(sessionService, never()).renameSession("sk-other", 7L, "新的会话名");
+    }
+
+    @Test
+    void renameOwnSessionReturnsUpdatedSummary() throws Exception {
+        when(sessionService.ownsSession("sk-mine", 7L)).thenReturn(true);
+        when(sessionService.renameSession("sk-mine", 7L, "查招新方向"))
+                .thenReturn(Optional.of(new AgentSessionService.SessionSummary(
+                        "sk-mine", "查招新方向", LocalDateTime.of(2026, 10, 20, 10, 0))));
+
+        mockMvc.perform(patch("/api/v1/sessions/sk-mine")
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"查招新方向\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sessionKey").value("sk-mine"))
+                .andExpect(jsonPath("$.title").value("查招新方向"));
+    }
+
+    @Test
+    void renameWithInvalidTitleReturns400() throws Exception {
+        when(sessionService.ownsSession("sk-mine", 7L)).thenReturn(true);
+        when(sessionService.renameSession("sk-mine", 7L, " "))
+                .thenThrow(new IllegalArgumentException("会话名称不能为空且不超过 60 字符"));
+
+        mockMvc.perform(patch("/api/v1/sessions/sk-mine")
+                        .header("Authorization", "Bearer " + jwtService.issue(7L, "console"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\" \"}"))
+                .andExpect(status().isBadRequest());
     }
 
     private ChatMessage message(String role, String content) {

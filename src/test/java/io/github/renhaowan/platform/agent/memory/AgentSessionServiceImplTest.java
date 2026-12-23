@@ -1,6 +1,7 @@
 package io.github.renhaowan.platform.agent.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -56,6 +57,19 @@ class AgentSessionServiceImplTest {
                 .containsExactly("sk-new", "sk-old");
         assertThat(sessions).extracting(AgentSessionService.SessionSummary::title)
                 .containsExactly("帮我订明天下午的会议室", "查一下我的报销单");
+    }
+
+    @Test
+    void listSessionsPrefersCustomTitle() {
+        ChatSession renamed = session("sk-renamed", 7L, LocalDateTime.of(2026, 10, 20, 10, 0));
+        renamed.setTitle("我的排查记录");
+        when(sessionMapper.selectList(any())).thenReturn(List.of(renamed));
+        when(messageMapper.selectList(any())).thenReturn(List.of(
+                message("sk-renamed", ChatMessage.ROLE_USER, "帮我查一下报销单")));
+
+        assertThat(service.listSessions(7L, "console"))
+                .extracting(AgentSessionService.SessionSummary::title)
+                .containsExactly("我的排查记录");
     }
 
     @Test
@@ -160,6 +174,36 @@ class AgentSessionServiceImplTest {
                 ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper.class);
         verify(messageMapper).selectList(captor.capture());
         assertThat(captor.getValue().getSqlSegment()).contains("ORDER BY id DESC").contains("LIMIT 200");
+    }
+
+    @Test
+    void renameSessionTrimsAndUpdatesTitle() {
+        ChatSession session = session("sk-mine", 7L, LocalDateTime.of(2026, 10, 20, 10, 0));
+        when(sessionMapper.selectOne(any())).thenReturn(session);
+
+        Optional<AgentSessionService.SessionSummary> summary = service.renameSession("sk-mine", 7L, "  查招新方向  ");
+
+        assertThat(summary).isPresent();
+        assertThat(summary.get().title()).isEqualTo("查招新方向");
+        assertThat(session.getTitle()).isEqualTo("查招新方向");
+        verify(sessionMapper).updateById(session);
+    }
+
+    @Test
+    void renameSessionRejectsBlankOrTooLongTitle() {
+        assertThatThrownBy(() -> service.renameSession("sk-mine", 7L, "   "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.renameSession("sk-mine", 7L, "a".repeat(61)))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(sessionMapper);
+    }
+
+    @Test
+    void renameSessionRefusesForeignAndMissingSession() {
+        when(sessionMapper.selectOne(any())).thenReturn(session("sk-other", 8L, null));
+
+        assertThat(service.renameSession("sk-other", 7L, "改名")).isEmpty();
+        verify(sessionMapper, org.mockito.Mockito.never()).updateById(any(ChatSession.class));
     }
 
     @Test

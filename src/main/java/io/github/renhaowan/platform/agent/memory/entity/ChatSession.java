@@ -20,5 +20,7 @@ public class ChatSession {
     private Long userId;
     /** 调用方标识（哪个入口发起）：控制台默认 console；同一用户在不同调用方的会话天然分开 */
     private String clientId;
+    /** 管理员/用户自定义的会话名称；为空时列表标题取首条用户消息 */
+    private String title;
     private LocalDateTime createdAt;
 }

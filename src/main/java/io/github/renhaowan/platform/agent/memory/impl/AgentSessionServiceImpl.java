@@ -120,11 +120,30 @@ public class AgentSessionServiceImpl implements AgentSessionService {
         }
 
         return sessions.stream()
-                .map(session -> new SessionSummary(
-                        session.getSessionKey(),
-                        titles.getOrDefault(session.getSessionKey(), "新对话"),
-                        session.getCreatedAt()))
+                .map(session -> {
+                    String custom = session.getTitle() == null ? "" : session.getTitle().trim();
+                    return new SessionSummary(
+                            session.getSessionKey(),
+                            custom.isEmpty() ? titles.getOrDefault(session.getSessionKey(), "新对话") : custom,
+                            session.getCreatedAt());
+                })
                 .toList();
+    }
+
+    @Override
+    public Optional<SessionSummary> renameSession(String sessionKey, Long userId, String title) {
+        String normalized = title == null ? "" : title.replaceAll("\\s+", " ").trim();
+        if (normalized.isEmpty() || normalized.length() > 60) {
+            throw new IllegalArgumentException("会话名称不能为空且不超过 60 字符");
+        }
+        ChatSession session = sessionMapper.selectOne(
+                new QueryWrapper<ChatSession>().eq("session_key", sessionKey));
+        if (session == null || session.getUserId() == null || !session.getUserId().equals(userId)) {
+            return Optional.empty();
+        }
+        session.setTitle(normalized);
+        sessionMapper.updateById(session);
+        return Optional.of(new SessionSummary(sessionKey, normalized, session.getCreatedAt()));
     }
 
     @Override
