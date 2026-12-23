@@ -5,6 +5,7 @@ import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolContext;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolRegistry;
 import io.github.renhaowan.platform.agent.tool.builtin.BuiltinToolResult;
 import io.github.renhaowan.platform.common.PlatformToolNames;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -18,6 +19,7 @@ public class BuiltinToolRegistryImpl implements BuiltinToolRegistry {
 
     private final List<BuiltinTool> tools;
     private final Map<String, BuiltinTool> byName;
+    private final LocalDateTime loadedAt;
 
     public BuiltinToolRegistryImpl(List<BuiltinTool> tools) {
         Map<String, BuiltinTool> sorted = new TreeMap<>();
@@ -35,11 +37,17 @@ public class BuiltinToolRegistryImpl implements BuiltinToolRegistry {
         }
         this.byName = Map.copyOf(sorted);
         this.tools = List.copyOf(sorted.values());
+        this.loadedAt = LocalDateTime.now();
     }
 
     @Override
     public List<BuiltinTool> tools() {
         return tools;
+    }
+
+    @Override
+    public LocalDateTime loadedAt() {
+        return loadedAt;
     }
 
     @Override

@@ -45,6 +45,7 @@ class ProtocolAdminControllerTest {
     @BeforeEach
     void setUp() {
         properties.setGatewayId("gw1");
+        when(builtinTools.loadedAt()).thenReturn(LocalDateTime.of(2026, 12, 23, 9, 0));
         mvc = MockMvcBuilders.standaloneSetup(
                         new ProtocolAdminController(registry, events, properties, builtinTools))
                 .setControllerAdvice(new GlobalExceptionHandler())
@@ -70,6 +71,7 @@ class ProtocolAdminControllerTest {
                 .andExpect(jsonPath("$.data.items[0].parameters[0].type").value("integer"))
                 .andExpect(jsonPath("$.data.items[0].parameters[0].required").value(true))
                 .andExpect(jsonPath("$.data.items[0].parameters[0].description").value("预订编号"))
+                .andExpect(jsonPath("$.data.items[0].updatedAt").exists())
                 .andExpect(jsonPath("$.data.items[0].business.requiredPermission").value("iot:read"))
                 .andExpect(jsonPath("$.data.items[0].business.contractRequiredPermission").value("booking:cancel"))
                 .andExpect(jsonPath("$.data.items[0].business.permissionOverridden").value(true))
@@ -121,6 +123,7 @@ class ProtocolAdminControllerTest {
                 .andExpect(jsonPath("$.data.items[0].parameters[0].required").value(true))
                 .andExpect(jsonPath("$.data.items[0].parameters[0].enumValues",
                         containsInAnyOrder("today", "7d")))
+                .andExpect(jsonPath("$.data.items[0].updatedAt").exists())
                 .andExpect(jsonPath("$.data.items[0].business").doesNotExist())
                 .andExpect(jsonPath("$.data.items[0].builtin").doesNotExist());
         verify(registry, never()).listAll(any(), any(), any(), any());

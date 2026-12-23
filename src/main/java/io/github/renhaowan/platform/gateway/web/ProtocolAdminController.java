@@ -37,8 +37,8 @@ import org.springframework.web.bind.annotation.RestController;
  * 统一工具目录与管理员治理（管理端）。
  * <p>
  * 列表接口把业务工具与内置工具合并为统一的查询入口与分页，两种工具只暴露同一组公共字段
- * （名称、描述、类型、输入 Schema 与结构化参数）；业务来源的治理信息放在可选 business 块，
- * 内置工具没有额外管理属性。
+ * （名称、描述、类型、输入 Schema、结构化参数与更新时间）；业务来源的治理信息放在可选
+ * business 块，内置工具没有额外管理属性，更新时间取进程加载内置注册表的时间。
  */
 @RequiredArgsConstructor
 @RestController
@@ -49,12 +49,12 @@ public class ProtocolAdminController {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ToolView(String name, String description, String origin,
                            String inputSchema, List<ToolParameterView> parameters,
-                           BusinessToolDetail business) {
+                           LocalDateTime updatedAt, BusinessToolDetail business) {
 
         public static ToolView of(ToolDefinition t) {
             String schema = normalizeSchema(t.getInputSchema());
             return new ToolView(t.getName(), t.getDescription(), ToolOrigin.BUSINESS.value(),
-                    schema, parseParameters(schema),
+                    schema, parseParameters(schema), t.getUpdatedAt(),
                     new BusinessToolDetail(
                             t.getId(), t.getHttpMethod(), t.getUrlTemplate(), t.getSourceKey(),
                             t.getContractHash(),
@@ -64,14 +64,13 @@ public class ProtocolAdminController {
                             t.getPermissionOverridden() != null && t.getPermissionOverridden() == 1,
                             t.getConfirmOverridden() != null && t.getConfirmOverridden() == 1,
                             t.getPresent() == null || t.getPresent() == 1,
-                            t.getEnabled() != null && t.getEnabled() == 1,
-                            t.getUpdatedAt()));
+                            t.getEnabled() != null && t.getEnabled() == 1));
         }
 
-        public static ToolView ofBuiltin(BuiltinTool tool) {
+        public static ToolView ofBuiltin(BuiltinTool tool, LocalDateTime loadedAt) {
             String schema = normalizeSchema(tool.inputSchema());
             return new ToolView(tool.name(), tool.description(),
-                    ToolOrigin.BUILTIN.value(), schema, parseParameters(schema), null);
+                    ToolOrigin.BUILTIN.value(), schema, parseParameters(schema), loadedAt, null);
         }
     }
 
@@ -81,7 +80,7 @@ public class ProtocolAdminController {
                                      boolean requireConfirm, String requiredPermission,
                                      boolean contractRequireConfirm, String contractRequiredPermission,
                                      boolean permissionOverridden, boolean confirmOverridden,
-                                     boolean present, boolean enabled, LocalDateTime updatedAt) {
+                                     boolean present, boolean enabled) {
     }
 
     public record ToolPolicyRequest(Boolean enabled, String permissionMode, String requiredPermission,
@@ -170,9 +169,10 @@ public class ProtocolAdminController {
                     .map(ToolView::of).toList());
         }
         if (wantBuiltin && builtinSourceAllowed && builtinStateAllowed) {
+            LocalDateTime loadedAt = builtinToolRegistry.loadedAt();
             for (BuiltinTool tool : builtinToolRegistry.tools()) {
                 if (matchesBuiltin(tool, kw)) {
-                    rows.add(ToolView.ofBuiltin(tool));
+                    rows.add(ToolView.ofBuiltin(tool, loadedAt));
                 }
             }
         }

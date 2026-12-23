@@ -1,5 +1,6 @@
 package io.github.renhaowan.platform.agent.tool.builtin;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -7,6 +8,9 @@ import java.util.Optional;
 public interface BuiltinToolRegistry {
 
     List<BuiltinTool> tools();
+
+    /** 当前进程加载内置工具的登记时间；内置工具由代码注册，无数据库更新时间。 */
+    LocalDateTime loadedAt();
 
     Optional<BuiltinTool> find(String name);
 
