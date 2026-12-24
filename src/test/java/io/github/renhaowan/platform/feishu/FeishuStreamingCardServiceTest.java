@@ -305,6 +305,17 @@ class FeishuStreamingCardServiceTest {
     }
 
     @Test
+    void linkCardFallsBackToPlainTextWhenCreationFails() {
+        createService(new ConfirmManagerImpl(), fastProperties());
+        api.failCreate = true;
+
+        service.sendLinkCard("oc_chat", "请打开以下链接", "https://ai.example.com/bind-account?code=x");
+
+        assertThat(api.sentTexts).hasSize(1);
+        assertThat(api.sentTexts.get(0)).contains("https://ai.example.com/bind-account?code=x");
+    }
+
+    @Test
     void clickAfterConfirmTimeoutReturnsExpiredToast() throws Exception {
         ConfirmManager confirmManager = new ConfirmManagerImpl();
         createService(confirmManager, fastProperties());

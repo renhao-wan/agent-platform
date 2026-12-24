@@ -222,8 +222,8 @@ class FeishuMessageHandlerTest {
 
         handler.handle(event("text", "{\"text\":\"/bind\"}"));
 
-        verify(api).sendText(eq("oc_chat"), org.mockito.ArgumentMatchers.contains(
-                "http://platform.local/bind-token?code=abc"));
+        verify(cardService).sendLinkCard(eq("oc_chat"), anyString(),
+                eq("http://platform.local/bind-token?code=abc"));
         verify(conversationService, never()).findOrCreate(org.mockito.ArgumentMatchers.anyLong(),
                 anyString(), anyString());
         verify(chatTurnService, never()).submit(any(), any(), any(), any(), any());
@@ -239,7 +239,8 @@ class FeishuMessageHandlerTest {
         handler.handle(event("text", "{\"text\":\"绑定令牌 iot\"}"));
 
         verify(userTokenService).issueBindLink("iot", 2L);
-        verify(api).sendText(eq("oc_chat"), org.mockito.ArgumentMatchers.contains("code=xyz"));
+        verify(cardService).sendLinkCard(eq("oc_chat"), anyString(),
+                eq("http://platform.local/bind-token?code=xyz"));
         verify(chatTurnService, never()).submit(any(), any(), any(), any(), any());
     }
 
@@ -252,7 +253,8 @@ class FeishuMessageHandlerTest {
         handler.handle(event("text", "{\"text\":\"/bind\u3000meeting-booking\"}"));
 
         verify(userTokenService).issueBindLink("meeting-booking", 2L);
-        verify(api).sendText(eq("oc_chat"), org.mockito.ArgumentMatchers.contains("code=fw"));
+        verify(cardService).sendLinkCard(eq("oc_chat"), anyString(),
+                eq("http://platform.local/bind-token?code=fw"));
         verify(chatTurnService, never()).submit(any(), any(), any(), any(), any());
     }
 

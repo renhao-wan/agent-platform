@@ -217,7 +217,8 @@ public class FeishuMessageHandler {
     private void handleBindCommand(String chatId, Long userId, String sourceKey) {
         try {
             String link = userTokenService.issueBindLink(sourceKey, userId);
-            sendTextSafe(chatId, "请在浏览器打开以下一次性链接绑定个人令牌（链接请勿转发）：\n" + link);
+            cardService.sendLinkCard(chatId,
+                    "请在浏览器打开以下一次性链接绑定个人令牌（链接请勿转发）：", link);
         } catch (IllegalArgumentException e) {
             sendTextSafe(chatId, e.getMessage());
         } catch (Exception e) {

@@ -69,6 +69,24 @@ public final class FeishuCardTemplates {
         return toJson(card);
     }
 
+    /** 一次性链接引导卡片：说明文字 + 「打开绑定页」链接按钮（open_url，不产生回调）。 */
+    public static String linkCard(String text, String url) {
+        Map<String, Object> behavior = new LinkedHashMap<>();
+        behavior.put("type", "open_url");
+        behavior.put("default_url", url);
+        Map<String, Object> button = new LinkedHashMap<>();
+        button.put("tag", "button");
+        button.put("text", Map.of("tag", "plain_text", "content", "打开绑定页"));
+        button.put("type", "primary");
+        button.put("behaviors", List.of(behavior));
+        Map<String, Object> card = new LinkedHashMap<>();
+        card.put("schema", "2.0");
+        card.put("body", Map.of("elements", List.of(
+                Map.of("tag", "markdown", "content", text),
+                button)));
+        return toJson(card);
+    }
+
     private static Map<String, Object> markdownElement(String elementId, String content) {
         Map<String, Object> element = new LinkedHashMap<>();
         element.put("tag", "markdown");

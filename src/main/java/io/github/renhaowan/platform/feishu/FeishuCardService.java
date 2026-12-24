@@ -106,6 +106,21 @@ public class FeishuCardService {
         }
     }
 
+    /** 发送一次性链接引导卡片；创建失败降级为纯文本（文字 + 链接）。 */
+    public void sendLinkCard(String chatId, String text, String url) {
+        try {
+            String cardId = api.createCard(FeishuCardTemplates.linkCard(text, url));
+            api.sendCard(chatId, cardId);
+        } catch (Exception e) {
+            log.warn("发送飞书链接卡片失败 chatId={}，降级为文本：{}", chatId, e.getMessage());
+            try {
+                api.sendText(chatId, text + "\n" + url);
+            } catch (Exception fallbackError) {
+                log.warn("发送飞书链接文本失败 chatId={}：{}", chatId, fallbackError.getMessage());
+            }
+        }
+    }
+
     void forgetConfirms(Collection<String> tokens) {
         if (tokens != null) {
             tokens.forEach(pendingConfirms::remove);

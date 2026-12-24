@@ -26,6 +26,21 @@ class FeishuCardTemplatesTest {
     }
 
     @Test
+    void linkCardHasMarkdownAndOpenUrlButton() throws Exception {
+        JsonNode card = mapper.readTree(FeishuCardTemplates.linkCard(
+                "请在浏览器打开以下链接", "https://ai.example.com/bind-token?code=abc"));
+
+        assertThat(card.path("schema").asText()).isEqualTo("2.0");
+        JsonNode elements = card.path("body").path("elements");
+        assertThat(elements.get(0).path("tag").asText()).isEqualTo("markdown");
+        JsonNode button = elements.get(1);
+        assertThat(button.path("tag").asText()).isEqualTo("button");
+        assertThat(button.path("behaviors").get(0).path("type").asText()).isEqualTo("open_url");
+        assertThat(button.path("behaviors").get(0).path("default_url").asText())
+                .isEqualTo("https://ai.example.com/bind-token?code=abc");
+    }
+
+    @Test
     void confirmCardHasIndependentCallbackButtons() throws Exception {
         JsonNode card = mapper.readTree(FeishuCardTemplates.confirmCard("tok-1", "即将执行：cancel_booking"));
 
