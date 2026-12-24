@@ -32,11 +32,16 @@ public interface UserIdentityService {
 
     boolean unbind(String provider, String externalUserId);
 
+    /** 重新解析外部身份的可读名称并写入快照；提供方不支持或解析失败抛 IllegalArgumentException。 */
+    IdentityView refreshProfile(String provider, String externalUserId);
+
     record IdentityView(Long id, String provider, String externalUserId, Long userId,
-                        String username, LocalDateTime updatedAt) {
+                        String username, String displayName, String boundVia,
+                        LocalDateTime updatedAt) {
     }
 
     record ProviderView(String provider, String label, boolean manualBinding,
-                        String manualBindingDisabledReason, String externalIdHint) {
+                        String manualBindingDisabledReason, String externalIdHint,
+                        boolean autoProvisionedIdentity, boolean displayNameLookup) {
     }
 }

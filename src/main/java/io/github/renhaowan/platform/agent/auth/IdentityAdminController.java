@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -52,6 +53,12 @@ public class IdentityAdminController {
             @PathVariable String provider, @PathVariable String externalUserId,
             @RequestBody @Valid BindRequest request) {
         return ApiResponse.ok(userIdentityService.bind(provider, externalUserId, request.userId()));
+    }
+
+    @PostMapping("/{provider}/{externalUserId}/refresh-profile")
+    public ApiResponse<UserIdentityService.IdentityView> refreshProfile(
+            @PathVariable String provider, @PathVariable String externalUserId) {
+        return ApiResponse.ok(userIdentityService.refreshProfile(provider, externalUserId));
     }
 
     @DeleteMapping("/{provider}/{externalUserId}")

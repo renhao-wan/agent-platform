@@ -37,7 +37,8 @@ public class UserIdentityServiceImpl implements UserIdentityService {
                 .map(provider -> new ProviderView(provider.provider(), provider.displayName(),
                         provider.supportsManualBinding(),
                         provider.supportsManualBinding() ? null : provider.manualBindingDisabledReason(),
-                        provider.externalIdHint()))
+                        provider.externalIdHint(),
+                        provider.autoProvisionedIdentity(), provider.supportsDisplayNameLookup()))
                 .toList();
     }
 
@@ -56,6 +57,7 @@ public class UserIdentityServiceImpl implements UserIdentityService {
                 row.setProvider(provider.provider());
                 row.setExternalUserId(externalUserId.strip());
                 row.setUserId(userId);
+                row.setBoundVia(UserIdentity.BOUND_VIA_AUTO);
                 row.setCreatedAt(now);
                 row.setUpdatedAt(now);
                 identityMapper.insert(row);
@@ -114,7 +116,8 @@ public class UserIdentityServiceImpl implements UserIdentityService {
 
     @Override
     public IdentityView bind(String provider, String externalUserId, Long userId) {
-        String prov = requireManualProvider(provider).provider();
+        IdentityProvider resolved = requireManualProvider(provider);
+        String prov = resolved.provider();
         String external = requireExternal(externalUserId);
         if (userId == null) {
             throw new IllegalArgumentException("用户 id 不能为空");
@@ -123,11 +126,16 @@ public class UserIdentityServiceImpl implements UserIdentityService {
         if (user == null) {
             throw new IllegalArgumentException("平台用户不存在：" + userId);
         }
+        String resolvedName = resolved.resolveDisplayName(external).orElse(null);
         UserIdentity existing = identityMapper.selectOne(new QueryWrapper<UserIdentity>()
                 .eq("provider", prov).eq("external_user_id", external));
         LocalDateTime now = LocalDateTime.now();
         if (existing != null) {
             existing.setUserId(userId);
+            existing.setBoundVia(UserIdentity.BOUND_VIA_MANUAL);
+            if (resolvedName != null) {
+                existing.setDisplayName(resolvedName);
+            }
             existing.setUpdatedAt(now);
             identityMapper.updateById(existing);
             return view(existing, user.getUsername());
@@ -136,9 +144,35 @@ public class UserIdentityServiceImpl implements UserIdentityService {
         row.setProvider(prov);
         row.setExternalUserId(external);
         row.setUserId(userId);
+        row.setDisplayName(resolvedName);
+        row.setBoundVia(UserIdentity.BOUND_VIA_MANUAL);
+        row.setCreatedAt(now);
         row.setUpdatedAt(now);
         identityMapper.insert(row);
         return view(row, user.getUsername());
+    }
+
+    @Override
+    public IdentityView refreshProfile(String provider, String externalUserId) {
+        String prov = requireProvider(provider);
+        String external = requireExternal(externalUserId);
+        IdentityProvider found = providerRegistry.find(prov)
+                .orElseThrow(() -> new IllegalArgumentException("不支持的身份提供方：" + prov));
+        if (!found.supportsDisplayNameLookup()) {
+            throw new IllegalArgumentException("该身份提供方不支持刷新资料");
+        }
+        UserIdentity existing = identityMapper.selectOne(new QueryWrapper<UserIdentity>()
+                .eq("provider", prov).eq("external_user_id", external));
+        if (existing == null) {
+            throw new IllegalArgumentException("绑定不存在：" + prov + "/" + external);
+        }
+        String resolved = found.resolveDisplayName(external)
+                .orElseThrow(() -> new IllegalArgumentException("未获取到可读名称，可能未开通通讯录权限或用户不存在"));
+        existing.setDisplayName(resolved);
+        existing.setUpdatedAt(LocalDateTime.now());
+        identityMapper.updateById(existing);
+        AppUser user = existing.getUserId() == null ? null : userMapper.selectById(existing.getUserId());
+        return view(existing, user == null ? null : user.getUsername());
     }
 
     @Override
@@ -179,6 +213,6 @@ public class UserIdentityServiceImpl implements UserIdentityService {
 
     private static IdentityView view(UserIdentity row, String username) {
         return new IdentityView(row.getId(), row.getProvider(), row.getExternalUserId(),
-                row.getUserId(), username, row.getUpdatedAt());
+                row.getUserId(), username, row.getDisplayName(), row.getBoundVia(), row.getUpdatedAt());
     }
 }

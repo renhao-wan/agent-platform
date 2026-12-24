@@ -78,15 +78,50 @@ class UserIdentityServiceImplTest {
                 provider("feishu", "飞书", true))));
     }
 
+    private IdentityProvider lookupProvider(String name, String label, String displayName) {
+        return new IdentityProvider() {
+            @Override
+            public String provider() {
+                return name;
+            }
+
+            @Override
+            public String displayName() {
+                return label;
+            }
+
+            @Override
+            public boolean supportsDisplayNameLookup() {
+                return true;
+            }
+
+            @Override
+            public Optional<String> resolveDisplayName(String externalUserId) {
+                return Optional.of(displayName);
+            }
+
+            @Override
+            public Optional<String> verify(IdentityCredentials credentials) {
+                return Optional.empty();
+            }
+        };
+    }
+
+    private UserIdentityServiceImpl lookupService() {
+        return new UserIdentityServiceImpl(identityMapper, userMapper, new IdentityProviderRegistry(List.of(
+                provider("platform", "平台账号", false),
+                lookupProvider("feishu", "飞书", "张三"))));
+    }
+
     @Test
     void providersExposeLabelAndBindingMetadata() {
         List<UserIdentityService.ProviderView> providers = service().providers();
 
         assertThat(providers).containsExactly(
                 new UserIdentityService.ProviderView("platform", "平台账号", false,
-                        "平台账号不支持手工绑定或解绑", "平台账号用户标识提示"),
+                        "平台账号不支持手工绑定或解绑", "平台账号用户标识提示", false, false),
                 new UserIdentityService.ProviderView("feishu", "飞书", true,
-                        null, "飞书用户标识提示"));
+                        null, "飞书用户标识提示", false, false));
     }
 
     @Test
@@ -123,7 +158,47 @@ class UserIdentityServiceImplTest {
         assertThat(captor.getValue().getProvider()).isEqualTo("feishu");
         assertThat(captor.getValue().getExternalUserId()).isEqualTo("ou_1");
         assertThat(captor.getValue().getUserId()).isEqualTo(7L);
+        assertThat(captor.getValue().getBoundVia()).isEqualTo(UserIdentity.BOUND_VIA_MANUAL);
         assertThat(view.externalUserId()).isEqualTo("ou_1");
+        assertThat(view.username()).isEqualTo("staff01");
+    }
+
+    @Test
+    void bindStoresDisplayNameSnapshotAndManualBoundVia() {
+        AppUser user = new AppUser();
+        user.setId(7L);
+        user.setUsername("staff01");
+        when(userMapper.selectById(7L)).thenReturn(user);
+        when(identityMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+
+        UserIdentityService.IdentityView view = lookupService().bind("feishu", "ou_1", 7L);
+
+        ArgumentCaptor<UserIdentity> captor = ArgumentCaptor.forClass(UserIdentity.class);
+        verify(identityMapper).insert(captor.capture());
+        assertThat(captor.getValue().getDisplayName()).isEqualTo("张三");
+        assertThat(captor.getValue().getBoundVia()).isEqualTo(UserIdentity.BOUND_VIA_MANUAL);
+        assertThat(view.displayName()).isEqualTo("张三");
+        assertThat(view.boundVia()).isEqualTo(UserIdentity.BOUND_VIA_MANUAL);
+    }
+
+    @Test
+    void refreshProfileUpdatesDisplayNameFromProvider() {
+        UserIdentity existing = new UserIdentity();
+        existing.setId(3L);
+        existing.setProvider("feishu");
+        existing.setExternalUserId("ou_1");
+        existing.setUserId(7L);
+        when(identityMapper.selectOne(any(QueryWrapper.class))).thenReturn(existing);
+        AppUser user = new AppUser();
+        user.setId(7L);
+        user.setUsername("staff01");
+        when(userMapper.selectById(7L)).thenReturn(user);
+
+        UserIdentityService.IdentityView view = lookupService().refreshProfile("feishu", "ou_1");
+
+        verify(identityMapper).updateById(existing);
+        assertThat(existing.getDisplayName()).isEqualTo("张三");
+        assertThat(view.displayName()).isEqualTo("张三");
         assertThat(view.username()).isEqualTo("staff01");
     }
 
@@ -144,5 +219,6 @@ class UserIdentityServiceImplTest {
         assertThat(captor.getValue().getProvider()).isEqualTo("platform");
         assertThat(captor.getValue().getExternalUserId()).isEqualTo("newbie");
         assertThat(captor.getValue().getUserId()).isEqualTo(9L);
+        assertThat(captor.getValue().getBoundVia()).isEqualTo(UserIdentity.BOUND_VIA_AUTO);
     }
 }
