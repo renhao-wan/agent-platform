@@ -85,6 +85,7 @@ class ToolRegistryServiceTest {
         assertThat(inserted.getPermissionOverridden()).isZero();
         assertThat(inserted.getConfirmOverridden()).isZero();
         assertThat(inserted.getContractHash()).isEqualTo(ContractHashes.of(desired));
+        assertThat(inserted.getUpdatedAt()).isNotNull().isEqualTo(inserted.getCreatedAt());
     }
 
     @Test
@@ -129,6 +130,52 @@ class ToolRegistryServiceTest {
         assertThat(written.getRequireConfirm()).isEqualTo(1);
         assertThat(written.getDescription()).isEqualTo("查询可用会议室（新描述）");
         assertThat(written.getCreatedAt()).isEqualTo(LocalDateTime.of(2026, 1, 1, 0, 0));
+    }
+
+    @Test
+    void contractPermissionRemovalRetainsLastPermissionPendingReview() {
+        ToolDefinition oldDesired = tool("search_rooms");
+        oldDesired.setContractRequiredPermission("booking:cancel");
+        ToolDefinition old = stored(oldDesired, "booking");
+        ToolDefinition desired = tool("search_rooms");
+        when(mapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(old), List.of(old));
+
+        ToolRegistryService.SnapshotResult result =
+                service.applySnapshot("gw1", "booking", List.of(desired));
+
+        assertThat(result.updated()).isEqualTo(1);
+        assertThat(result.breakingChanges()).extracting(ToolRegistryService.BreakingChange::type)
+                .contains("PERMISSION_REMOVED");
+        ArgumentCaptor<ToolDefinition> captor = ArgumentCaptor.forClass(ToolDefinition.class);
+        verify(mapper).updateById(captor.capture());
+        ToolDefinition written = captor.getValue();
+        assertThat(written.getContractRequiredPermission()).isNull();
+        assertThat(written.getPermissionReviewRequired()).isEqualTo(1);
+        assertThat(written.getRetainedRequiredPermission()).isEqualTo("booking:cancel");
+        assertThat(written.effectiveRequiredPermission()).isEqualTo("booking:cancel");
+    }
+
+    @Test
+    void adminConfirmingContractClearsPermissionReviewAndAllowsPublicTool() {
+        ToolDefinition reviewed = tool("search_rooms");
+        reviewed.setId(42L);
+        reviewed.setContractRequiredPermission(null);
+        reviewed.setPermissionOverridden(0);
+        reviewed.setPermissionReviewRequired(1);
+        reviewed.setRetainedRequiredPermission("booking:cancel");
+        reviewed.setConfirmOverridden(0);
+        reviewed.setRequireConfirm(0);
+        when(mapper.selectById(42L)).thenReturn(reviewed);
+
+        service.updatePolicy(42L, new ToolRegistryService.ToolPolicyCommand(
+                null, "contract", null, null, null));
+
+        ArgumentCaptor<ToolDefinition> captor = ArgumentCaptor.forClass(ToolDefinition.class);
+        verify(mapper).updateById(captor.capture());
+        ToolDefinition written = captor.getValue();
+        assertThat(written.getPermissionReviewRequired()).isZero();
+        assertThat(written.getRetainedRequiredPermission()).isNull();
+        assertThat(written.effectiveRequiredPermission()).isNull();
     }
 
     @Test

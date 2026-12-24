@@ -32,6 +32,7 @@ public class AgentSessionServiceImpl implements AgentSessionService {
     private final ChatMessageMapper messageMapper;
     private final CheckpointMapper checkpointMapper;
     private final LlmUsageMapper usageMapper;
+    private final ChatHistoryCleaner historyCleaner;
 
     @Override
     public String createSession(Long userId, String clientId) {
@@ -272,10 +273,8 @@ public class AgentSessionServiceImpl implements AgentSessionService {
         if (session.getUserId() != null && !session.getUserId().equals(userId)) {
             return false;
         }
-        checkpointMapper.delete(new QueryWrapper<Checkpoint>().eq("session_key", sessionKey));
-        messageMapper.delete(new QueryWrapper<ChatMessage>().eq("session_key", sessionKey));
         // 用业务键删除而不是 id：调用方拿到的就是 sessionKey，少一次主键转换
-        sessionMapper.delete(new QueryWrapper<ChatSession>().eq("session_key", sessionKey));
+        historyCleaner.deleteSessions(List.of(sessionKey));
         return true;
     }
 

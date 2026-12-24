@@ -3,11 +3,13 @@ package io.github.renhaowan.platform.agent.auth.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.agent.auth.ApiClientService;
+import io.github.renhaowan.platform.agent.auth.RbacAuditService;
 import io.github.renhaowan.platform.agent.auth.entity.ApiClient;
 import io.github.renhaowan.platform.agent.auth.mapper.ApiClientMapper;
 import java.util.List;
@@ -23,12 +25,14 @@ class ApiClientServiceImplTest {
 
     @Mock
     private ApiClientMapper clientMapper;
+    @Mock
+    private RbacAuditService auditService;
 
     private ApiClientServiceImpl service() {
         return new ApiClientServiceImpl(clientMapper, new CallerAuthStrategyRegistry(List.of(
                 new AccountSessionCallerAuthStrategy(),
                 new FeishuEventCallerAuthStrategy(),
-                new ClientSecretCallerAuthStrategy())));
+                new ClientSecretCallerAuthStrategy())), auditService);
     }
 
     @Test
@@ -107,6 +111,36 @@ class ApiClientServiceImplTest {
         assertThat(service().setEnabled("crm-portal", false)).isTrue();
         assertThat(external.getEnabled()).isZero();
         verify(clientMapper).updateById(external);
+    }
+
+    @Test
+    void deleteRequiresDisabledCustomClientAndRejectsPlatformManaged() {
+        ApiClient console = new ApiClient();
+        console.setClientId("console");
+        console.setAuthType(ApiClientService.AUTH_ACCOUNT_SESSION);
+        console.setEnabled(0);
+        when(clientMapper.selectById("console")).thenReturn(console);
+        assertThatThrownBy(() -> service().delete("console"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("平台维护");
+        verify(clientMapper, never()).deleteById(anyString());
+
+        ApiClient enabled = new ApiClient();
+        enabled.setClientId("crm-portal");
+        enabled.setAuthType(ApiClientService.AUTH_CLIENT_SECRET);
+        enabled.setEnabled(ApiClient.STATUS_ENABLED);
+        when(clientMapper.selectById("crm-portal")).thenReturn(enabled);
+        assertThatThrownBy(() -> service().delete("crm-portal"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("先停用");
+
+        enabled.setEnabled(0);
+        assertThat(service().delete("crm-portal")).isTrue();
+        verify(clientMapper).deleteById("crm-portal");
+        verify(auditService).record(org.mockito.ArgumentMatchers.eq("client.delete"),
+                org.mockito.ArgumentMatchers.eq("client"), org.mockito.ArgumentMatchers.eq("crm-portal"),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(null));
+        assertThat(service().delete("missing")).isFalse();
     }
 
     @Test

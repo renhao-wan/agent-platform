@@ -17,20 +17,24 @@ class MeControllerTest {
     }
 
     @Test
-    void returnsCurrentPrincipalIdentityAndPermissions() {
-        UserContext.set(new UserPrincipal(7L, "zhang", Set.of("STAFF"), Set.of("booking:list")));
+    void returnsCurrentPrincipalIdentityAndBothPermissionDomains() {
+        UserContext.set(new UserPrincipal(7L, "zhang",
+                Set.of("USER_ADMIN"), Set.of("STAFF"),
+                Set.of("admin:users"), Set.of("booking:list")));
 
         MeController.MeView view = new MeController(mock(PasswordService.class)).me();
 
         assertThat(view.uid()).isEqualTo(7L);
         assertThat(view.username()).isEqualTo("zhang");
-        assertThat(view.roles()).containsExactly("STAFF");
-        assertThat(view.permissions()).containsExactly("booking:list");
+        assertThat(view.platformRoles()).containsExactly("USER_ADMIN");
+        assertThat(view.businessRoles()).containsExactly("STAFF");
+        assertThat(view.platformPermissions()).containsExactly("admin:users");
+        assertThat(view.businessPermissions()).containsExactly("booking:list");
     }
 
     @Test
     void changePasswordDelegatesCurrentUserAndReturnsOk() {
-        UserContext.set(new UserPrincipal(7L, "zhang", Set.of("STAFF"), Set.of()));
+        UserContext.set(UserPrincipal.platformOnly(7L, "zhang", Set.of(), Set.of()));
         PasswordService passwordService = mock(PasswordService.class);
         MeController controller = new MeController(passwordService);
 

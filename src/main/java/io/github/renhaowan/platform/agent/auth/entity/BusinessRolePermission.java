@@ -5,13 +5,10 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
-/**
- * 角色-权限映射。权限码由平台内置（admin:*）、业务契约声明或管理员工具治理配置产生，
- * 平台只存储与比对，不解释业务语义。
- */
+/** 业务角色-工具权限映射（app_business_role_permission）。 */
 @Data
-@TableName("app_role_permission")
-public class AppRolePermission {
+@TableName("app_business_role_permission")
+public class BusinessRolePermission {
 
     @TableId(type = IdType.INPUT)
     private String roleCode;

@@ -2,7 +2,7 @@
 
 基于 Java / Spring Boot 3 的 AI 助手平台。后台服务提供一份 OpenAPI 文档，接口即可注册为大模型工具；Agent 运行时在越权拦截、敏感确认和上下文裁剪的约束下调用这些工具完成业务操作，推理过程通过 SSE 实时推送。
 
-当前形态是自带管理后台与飞书机器人门面的单企业入口：管理后台（Vue 3 + Element Plus）只服务管理员、运维与对话调试，终端用户侧走飞书机器人；业务系统不做 AI 改造，面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。连接凭证与出站身份已分离（决策 16）：凭证加密存储（`CREDENTIAL_ENCRYPTION_KEY` 必填、支持密钥轮换），来源显式声明身份模式（代表用户头 / 共享服务账号 / 每用户令牌），出站策略支持 `none` / `static-header` / `form-login-token`（登录换令牌、内存缓存、401 刷新重试一次）与 `per-user-token`（飞书 `/bind` 一次性链接绑定个人令牌或可选 OAuth2 授权码绑定、401 失效/403 权限不足、不回退连接凭证），支持 OpenAPI 3 / Swagger 2.0 契约导入；其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。2026-12-22 已统一调用方与入站身份模型，并完成四批后端架构收敛（策略边界、转发管线、令牌状态与长服务拆分、执行链路与飞书适配整理），设计模式与当前组件见 [DESIGN-PATTERNS.md](docs/architecture/DESIGN-PATTERNS.md)。2026-12-23 收敛工具模型：业务工具与平台内置工具归一为同一种 `ToolDescriptor`，不再按类型拆分描述，也不保存触发关键词；`ToolSelectionService` 当前将全部启用工具放入同一候选通道全量下发，具体选择策略后续统一设计。
+当前形态是自带管理后台与飞书机器人门面的单企业入口：管理后台（Vue 3 + Element Plus）只服务管理员、运维与对话调试，终端用户侧走飞书机器人；业务系统不做 AI 改造，面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。连接凭证与出站身份已分离（决策 16）：凭证加密存储（`CREDENTIAL_ENCRYPTION_KEY` 必填、支持密钥轮换），来源显式声明身份模式（代表用户头 / 共享服务账号 / 每用户令牌），出站策略支持 `none` / `static-header` / `form-login-token`（登录换令牌、内存缓存、401 刷新重试一次）与 `per-user-token`（飞书 `/bind` 一次性链接绑定个人令牌或可选 OAuth2 授权码绑定、401 失效/403 权限不足、不回退连接凭证），支持 OpenAPI 3 / Swagger 2.0 契约导入；其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。2026-12-22 已统一调用方与入站身份模型，并完成四批后端架构收敛（策略边界、转发管线、令牌状态与长服务拆分、执行链路与飞书适配整理），设计模式与当前组件见 [DESIGN-PATTERNS.md](docs/architecture/DESIGN-PATTERNS.md)。2026-12-23 收敛工具模型：业务工具与平台内置工具归一为同一种 `ToolDescriptor`，不再按类型拆分描述，也不保存触发关键词；`ToolSelectionService` 当前将全部启用工具放入同一候选通道全量下发，具体选择策略后续统一设计。2026-12-24 补齐删除生命周期：用户注销、已下线管理端来源彻底删除、自定义调用方删除均要求先停用/下线并做服务端级联保护，匿名用量与审计日志保留（见 [决策 21](docs/decisions/21-实体删除与生命周期分层.md)）。
 
 管理后台工程在独立仓库 `agent-platform-admin-ui`（Vue 3 + Vite + Element Plus），镜像只托管静态页面；入口网关（TLS、Basic Auth、`/api/`、`/admin/` 反代、`/api/v1/chat` SSE 不缓冲）与 compose/监控/证书目录约定在独立部署仓库 `agent-platform-deploy`。本仓库只包含后端源码、测试与平台镜像构建，不托管静态页面，也不保存部署编排与服务器密钥，见 [决策 14](docs/decisions/14-管理后台与入口.md)。
 
@@ -72,7 +72,7 @@ docker compose --profile monitoring up -d
 # 飞书告警需在 .env 配 FEISHU_WEBHOOK_URL（及关键词/签名），详见 docs/architecture/OBSERVABILITY.md
 ```
 
-种子账号：`admin/admin123`（ADMIN）、`staff01/staff123`（STAFF）。
+种子账号：`admin/admin123`（平台角色 ADMIN、业务角色 BUSINESS_ADMIN）、`staff01/staff123`（无预置角色）。
 
 本仓库的 `Dockerfile` 多阶段构建自带 jar。管理后台镜像由独立前端仓库 `agent-platform-admin-ui` 的 `Dockerfile`（node:22-alpine 构建 dist → nginx:1.27-alpine 纯静态托管）构建；入口网关（TLS、Basic Auth、`/api/` 与 `/admin/` 反代、SSE 缓冲策略）在部署仓库 `agent-platform-deploy` 的 `gateway/` 中维护。部署细节见部署仓库的 `README.md`。
 

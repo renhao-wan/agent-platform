@@ -6,13 +6,10 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.LocalDateTime;
 import lombok.Data;
 
-/**
- * RBAC 角色。用户与角色多对多（app_user_role）；builtin=1 为内置角色（不可删除、编码不可改）；
- * seeded 只用于初始化默认权限，人工编辑后重启不覆盖。
- */
+/** 业务角色：只承载工具调用权限码（随工具契约与治理配置动态变化）。 */
 @Data
-@TableName("app_role")
-public class AppRole {
+@TableName("app_business_role")
+public class BusinessRole {
 
     @TableId(type = IdType.INPUT)
     private String code;
@@ -21,7 +18,7 @@ public class AppRole {
 
     private String description;
 
-    /** 1 = 平台内置角色（当前不做角色 CRUD，内置角色只读） */
+    /** 1 = 内置角色（不可改名称/描述/删除） */
     private Integer builtin;
 
     /** 1 = 默认权限已经初始化过；管理员后续的编辑不重置 */

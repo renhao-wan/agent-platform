@@ -63,6 +63,8 @@ public class ProtocolAdminController {
                             t.getContractRequiredPermission(),
                             t.getPermissionOverridden() != null && t.getPermissionOverridden() == 1,
                             t.getConfirmOverridden() != null && t.getConfirmOverridden() == 1,
+                            t.getPermissionReviewRequired() != null && t.getPermissionReviewRequired() == 1,
+                            t.getRetainedRequiredPermission(),
                             t.getPresent() == null || t.getPresent() == 1,
                             t.getEnabled() != null && t.getEnabled() == 1));
         }
@@ -81,6 +83,7 @@ public class ProtocolAdminController {
                                      boolean requireConfirm, String requiredPermission,
                                      boolean contractRequireConfirm, String contractRequiredPermission,
                                      boolean permissionOverridden, boolean confirmOverridden,
+                                     boolean permissionReviewRequired, String retainedRequiredPermission,
                                      boolean present, boolean enabled) {
     }
 

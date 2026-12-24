@@ -51,7 +51,8 @@ class SessionControllerTest {
 
     @BeforeEach
     void authorizeStaff() {
-        when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(new UserPrincipal(7L, "STAFF", Set.of())));
+        when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(
+                UserPrincipal.businessOnly(7L, "STAFF", Set.of(), Set.of())));
     }
 
     @Test

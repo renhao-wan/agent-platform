@@ -41,6 +41,11 @@ public interface SourceConnectionService {
 
     void deleteCredential(String sourceKey, String purpose);
 
+    /**
+     * 清空来源的全部连接配置与凭证（来源彻底删除时使用），并发布动态令牌失效事件。
+     */
+    void purgeForSource(String sourceKey);
+
     Optional<CredentialSummary> credentialSummary(String sourceKey, String purpose);
 
     /**

@@ -11,6 +11,7 @@ import io.github.renhaowan.platform.agent.memory.entity.ChatMessage;
 import io.github.renhaowan.platform.agent.memory.entity.ChatSession;
 import io.github.renhaowan.platform.agent.memory.entity.LlmUsage;
 import io.github.renhaowan.platform.agent.memory.impl.AgentSessionServiceImpl;
+import io.github.renhaowan.platform.agent.memory.impl.ChatHistoryCleaner;
 import io.github.renhaowan.platform.agent.memory.mapper.ChatMessageMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.ChatSessionMapper;
 import io.github.renhaowan.platform.agent.memory.mapper.CheckpointMapper;
@@ -38,6 +39,8 @@ class AgentSessionServiceImplTest {
     private CheckpointMapper checkpointMapper;
     @Mock
     private LlmUsageMapper usageMapper;
+    @Mock
+    private ChatHistoryCleaner historyCleaner;
 
     @InjectMocks
     private AgentSessionServiceImpl service;
@@ -283,9 +286,7 @@ class AgentSessionServiceImplTest {
 
         assertThat(service.deleteSession("sk-mine", 7L)).isTrue();
 
-        verify(messageMapper).delete(any(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper.class));
-        verify(checkpointMapper).delete(any(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper.class));
-        verify(sessionMapper).delete(any(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper.class));
+        verify(historyCleaner).deleteSessions(List.of("sk-mine"));
     }
 
     @Test
@@ -293,7 +294,7 @@ class AgentSessionServiceImplTest {
         when(sessionMapper.selectOne(any())).thenReturn(session("sk-other", 8L, null));
 
         assertThat(service.deleteSession("sk-other", 7L)).isFalse();
-        verifyNoInteractions(messageMapper, checkpointMapper);
+        verifyNoInteractions(historyCleaner);
     }
 
     @Test
@@ -301,7 +302,7 @@ class AgentSessionServiceImplTest {
         when(sessionMapper.selectOne(any())).thenReturn(null);
 
         assertThat(service.deleteSession("sk-missing", 7L)).isFalse();
-        verifyNoInteractions(messageMapper, checkpointMapper);
+        verifyNoInteractions(historyCleaner);
     }
 
     @Test

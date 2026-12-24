@@ -113,7 +113,8 @@ class FeishuFlowTest {
         UserIdentityService identityService = mock(UserIdentityService.class);
         when(identityService.findUserId("feishu", "ou_user")).thenReturn(Optional.of(2L));
         RbacService rbacService = mock(RbacService.class);
-        when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(new UserPrincipal(2L, "STAFF", Set.of())));
+        when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(
+                UserPrincipal.businessOnly(2L, "STAFF", Set.of(), Set.of())));
 
         doAnswer(invocation -> {
             AgentEventListener events = invocation.getArgument(2);

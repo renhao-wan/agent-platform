@@ -91,13 +91,14 @@
 x-required-permission: booking:cancel
 ```
 
-- 权限码与平台 `app_role_permission.permission_code` 完全一致；建议用 `<系统>:<动作>` 命名（`booking:cancel`、`expense:approve`、`repair:assign`）。
+- 权限码进入业务权限目录后与业务角色的 `app_business_role_permission.permission_code` 比对；建议用 `<系统>:<动作>` 命名（`booking:cancel`、`expense:approve`、`repair:assign`）。
 - 平台兼容两种形状：
   - 裸值：`"x-required-permission": "booking:cancel"`（手写契约）。
   - springdoc 嵌套对象：`{"value": "booking:cancel"}`（`@Extension` 生成）。
 - 未声明时契约默认不要求权限；管理员可在工具目录把权限要求设为管理员设置，显式填写权限码或留空（全员可用）。管理员设置优先于契约声明，也可恢复跟随契约。
 - 平台不会因为接口是写操作、或名字里有"取消/审批/删除"就自动加权限。这是有意的：平台不编码业务语义。
-- "哪些角色拥有这个权限"不在契约里，也不在工具治理里：管理员在平台 `/admin/rbac` 的矩阵里把权限码授予角色。业务系统不需要知道、也不应该硬编码"ADMIN 能取消"。
+- "哪些业务角色拥有这个权限"不在契约里，也不在工具治理里：管理员在平台 `/admin/business-roles` 的矩阵里把业务权限码授予业务角色（该页需要平台权限 `admin:tool-permissions`）。平台角色只管理管理后台权限，不授予工具权限。业务系统不需要知道、也不应该硬编码"ADMIN 能取消"。
+- 权限变化规则：新增权限码只进入目录、不自动授予；权限码改名时旧码进入「已失效」区；权限声明被删除时平台保留上次生效权限并标记「待管理员确认」（fail-closed），直到管理员在工具目录明确确认。
 
 springdoc（与 meeting-booking 的写法一致）：
 

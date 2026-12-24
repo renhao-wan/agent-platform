@@ -44,6 +44,15 @@ class ApiClientAdminControllerTest {
     }
 
     @Test
+    void deleteUnknownClientReturns404AndKnownReturns200() {
+        when(clients.delete("ghost")).thenReturn(false);
+        when(clients.delete("crm-portal")).thenReturn(true);
+
+        assertThat(controller.delete("ghost").getStatusCode().value()).isEqualTo(404);
+        assertThat(controller.delete("crm-portal").getStatusCode().value()).isEqualTo(200);
+    }
+
+    @Test
     void sessionsAndUsageAreQueriedByCaller() {
         when(sessions.listSessionsByClient("feishu-app")).thenReturn(List.of(
                 new AgentSessionService.ClientSessionView("sk-1", "查报销单", 7L, "feishu-app",

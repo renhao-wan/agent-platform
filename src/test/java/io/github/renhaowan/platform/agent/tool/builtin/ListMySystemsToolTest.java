@@ -35,7 +35,7 @@ class ListMySystemsToolTest {
     @Mock
     private ToolGateway toolGateway;
 
-    private final UserPrincipal staff = new UserPrincipal(7L, "staff01", Set.of(), Set.of("booking:search"));
+    private final UserPrincipal staff = UserPrincipal.businessOnly(7L, "staff01", Set.of(), Set.of("booking:search"));
 
     private ListMySystemsTool tool() {
         return new ListMySystemsTool(sourceRegistry, connectionService, userMappingService,

@@ -2,6 +2,7 @@ package io.github.renhaowan.platform.gateway.registry.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.gateway.registry.SourceRegistryService;
+import io.github.renhaowan.platform.gateway.registry.SourcePurgeService;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
 import io.github.renhaowan.platform.gateway.registry.mapper.ToolSourceMapper;
 import java.util.List;
@@ -15,13 +16,16 @@ public class SourceRegistryServiceImpl implements SourceRegistryService {
     private final SourceConfigSeedService seedService;
     private final SourceCommandService commandService;
     private final ToolSourceMapper sourceMapper;
+    private final SourcePurgeService purgeService;
 
     public SourceRegistryServiceImpl(SourceConfigSeedService seedService,
                                      SourceCommandService commandService,
-                                     ToolSourceMapper sourceMapper) {
+                                     ToolSourceMapper sourceMapper,
+                                     SourcePurgeService purgeService) {
         this.seedService = seedService;
         this.commandService = commandService;
         this.sourceMapper = sourceMapper;
+        this.purgeService = purgeService;
     }
 
     @Override
@@ -60,5 +64,10 @@ public class SourceRegistryServiceImpl implements SourceRegistryService {
     @Override
     public boolean retire(String sourceKey) {
         return commandService.retire(sourceKey);
+    }
+
+    @Override
+    public boolean purge(String sourceKey) {
+        return purgeService.purge(sourceKey);
     }
 }

@@ -19,7 +19,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class MeController {
 
-    public record MeView(long uid, String username, Set<String> roles, Set<String> permissions) {
+    public record MeView(long uid, String username,
+                         Set<String> platformRoles, Set<String> businessRoles,
+                         Set<String> platformPermissions, Set<String> businessPermissions) {
     }
 
     public record ChangePasswordRequest(
@@ -34,7 +36,8 @@ public class MeController {
     public MeView me() {
         UserPrincipal principal = UserContext.get();
         return new MeView(principal.uid(), principal.username(),
-                principal.roles(), principal.permissions());
+                principal.platformRoles(), principal.businessRoles(),
+                principal.platformPermissions(), principal.businessPermissions());
     }
 
     @PutMapping("/api/v1/me/password")

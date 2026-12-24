@@ -185,6 +185,25 @@ class SourceConnectionServiceImplTest {
     }
 
     @Test
+    void purgeForSourceDeletesAllCredentialsAndConnectionAndInvalidatesTokens() {
+        service.saveCredential("booking", SourceConnectionService.PURPOSE_INVOKE, "static-header",
+                Map.of("headerName", "X-Service-Key"), Map.of("headerValue", "super-secret"));
+        org.mockito.Mockito.clearInvocations(events);
+
+        service.purgeForSource("booking");
+
+        verify(credentialMapper).delete(any());
+        verify(connectionMapper).deleteById("booking");
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(events).publishEvent(event.capture());
+        assertThat(event.getValue()).isInstanceOf(SourceCredentialChangedEvent.class);
+        SourceCredentialChangedEvent changed = (SourceCredentialChangedEvent) event.getValue();
+        assertThat(changed.sourceKey()).isEqualTo("booking");
+        assertThat(changed.purpose()).isEqualTo("*");
+        assertThat(changed.version()).isZero();
+    }
+
+    @Test
     void saveConnectionFillsDefaultsForMissingHeaderAndFetchMode() {
         SourceConnection connection = new SourceConnection();
         connection.setSourceKey("booking");

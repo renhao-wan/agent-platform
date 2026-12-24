@@ -66,7 +66,7 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
 
         RequiresPermission required = findAnnotation(handlerMethod, RequiresPermission.class);
         if (required != null) {
-            boolean allowed = Arrays.stream(required.value()).anyMatch(principal::hasPermission);
+            boolean allowed = Arrays.stream(required.value()).anyMatch(principal::hasPlatformPermission);
             if (!allowed) {
                 forbidden(response, "权限不足：需要 " + String.join(" 或 ", required.value()) + " 权限");
                 return false;

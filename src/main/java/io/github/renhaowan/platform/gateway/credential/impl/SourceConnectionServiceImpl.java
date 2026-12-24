@@ -112,6 +112,16 @@ public class SourceConnectionServiceImpl implements SourceConnectionService {
     }
 
     @Override
+    public void purgeForSource(String sourceKey) {
+        if (sourceKey == null || sourceKey.isBlank()) {
+            return;
+        }
+        credentialMapper.delete(new QueryWrapper<SourceCredential>().eq("source_key", sourceKey));
+        connectionMapper.deleteById(sourceKey);
+        events.publishEvent(new SourceCredentialChangedEvent(sourceKey, "*", 0));
+    }
+
+    @Override
     public Optional<CredentialSummary> credentialSummary(String sourceKey, String purpose) {
         SourceCredential row = findRow(sourceKey, purpose);
         if (row == null) {

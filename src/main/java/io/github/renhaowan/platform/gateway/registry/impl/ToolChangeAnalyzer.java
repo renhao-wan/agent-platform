@@ -62,7 +62,7 @@ final class ToolChangeAnalyzer {
             changes.add(new ToolRegistryService.BreakingChange(now.getName(), "PERMISSION_CHANGED",
                     oldPermission + " -> " + newPermission));
         } else if (!isBlank(oldPermission) && isBlank(newPermission)) {
-            // 声明被撤销通常意味着注解在重构中丢失，接口会静默放开给全员
+            // 声明被撤销通常意味着注解在重构中丢失；注册层会保留旧权限待管理员确认，不静默放开
             changes.add(new ToolRegistryService.BreakingChange(now.getName(), "PERMISSION_REMOVED",
                     oldPermission + " -> null"));
         }

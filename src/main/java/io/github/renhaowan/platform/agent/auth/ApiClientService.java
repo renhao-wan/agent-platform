@@ -36,6 +36,12 @@ public interface ApiClientService {
     /** 启停调用方；不存在返回 false，非调用方密钥认证方式不允许停用。 */
     boolean setEnabled(String clientId, boolean enabled);
 
+    /**
+     * 删除调用方记录：必须先停用，且平台维护的认证方式不允许删除。
+     * 不存在返回 false；历史会话与用量保留，仅由保留期清理。
+     */
+    boolean delete(String clientId);
+
     record ClientView(String clientId, String name, String authType, String authTypeLabel,
                       boolean secretBased, boolean toggleable, boolean enabled,
                       boolean secretConfigured, LocalDateTime createdAt) {

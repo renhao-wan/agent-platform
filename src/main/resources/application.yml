@@ -119,6 +119,16 @@ platform:
     inbound-queue-capacity: 64
     # 同用户入站消息限流（条/秒）：飞书同用户发消息 5 QPS
     inbound-max-messages-per-second-per-user: 5
+  # 数据保留期清理：每日低峰按时间窗口清理过期审计日志、对话会话/消息/摘要、LLM 用量、
+  # 过期绑定码与 OAuth 授权状态；审计日志页可手工立即清理已过期的审计记录。
+  # 配置为 0 或负数会导致启动校验失败，避免误把保留期设为 0 而清空全部数据。
+  retention:
+    enabled: ${RETENTION_CLEANUP_ENABLED:true}
+    cron: ${RETENTION_CLEANUP_CRON:0 30 3 * * *}
+    audit-days: ${RETENTION_AUDIT_DAYS:180}
+    chat-days: ${RETENTION_CHAT_DAYS:180}
+    usage-days: ${RETENTION_USAGE_DAYS:180}
+    ephemeral-hours: ${RETENTION_EPHEMERAL_HOURS:24}
   # 每用户令牌（决策 16 第三阶段）：飞书 /bind 指令生成一次性绑定链接，用户打开页面自行粘贴个人令牌。
   # bind-page-base-url 是用户浏览器可访问的平台入口根地址（由 PLATFORM_PUBLIC_BASE_URL 注入，本地运行也需显式配置）。
   # 留空时生成绑定链接/OAuth 回调会显式失败，不会静默发出 http://localhost 链接。

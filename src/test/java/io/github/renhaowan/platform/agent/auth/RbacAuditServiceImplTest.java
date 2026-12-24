@@ -33,7 +33,7 @@ class RbacAuditServiceImplTest {
 
     @Test
     void recordCapturesActorFromContext() {
-        UserContext.set(new UserPrincipal(1L, "admin", Set.of("ADMIN"), Set.of("*")));
+        UserContext.set(UserPrincipal.platformOnly(1L, "admin", Set.of("ADMIN"), Set.of("*")));
         RbacAuditServiceImpl service = new RbacAuditServiceImpl(mapper);
 
         service.record("role.create", "role", "reviewer", "新建角色", null);

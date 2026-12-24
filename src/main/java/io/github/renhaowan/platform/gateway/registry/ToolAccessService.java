@@ -62,12 +62,13 @@ public class ToolAccessService {
     }
 
     /**
-     * 权限判定：工具声明的权限码命中用户权限集合即放行；未声明权限的工具全员可用。
+     * 权限判定：工具声明的权限码命中用户业务权限集合即放行；未声明权限的工具全员可用。
+     * 平台管理权限与业务工具权限分属两套授权域，这里只检查业务权限。
      */
     private static Optional<String> permissionDenial(ToolDefinition tool, UserPrincipal user) {
         String requiredPermission = tool.effectiveRequiredPermission();
         if (requiredPermission != null && !requiredPermission.isBlank()
-                && (user == null || !user.hasPermission(requiredPermission))) {
+                && (user == null || !user.hasBusinessPermission(requiredPermission))) {
             return Optional.of("权限不足：需要 " + requiredPermission + " 权限");
         }
         return Optional.empty();

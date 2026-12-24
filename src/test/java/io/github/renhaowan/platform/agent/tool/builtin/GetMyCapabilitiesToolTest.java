@@ -23,17 +23,20 @@ class GetMyCapabilitiesToolTest {
     @Mock
     private ToolGateway toolGateway;
 
-    private final UserPrincipal staff = new UserPrincipal(7L, "staff01", Set.of("staff"),
-            Set.of("booking:search"), "feishu");
+    private final UserPrincipal staff = new UserPrincipal(7L, "staff01",
+            Set.of(), Set.of("STAFF"), Set.of(), Set.of("booking:search"), "feishu");
 
     @Test
-    void returnsOnlyOwnEffectivePermissionsAndToolAccessibility() {
-        when(rbacService.listRoles()).thenReturn(List.of(
-                new RbacService.RoleView("staff", "普通员工", "", true, Set.of(), 1),
-                new RbacService.RoleView("admin", "管理员", "", true, Set.of(), 1)));
-        when(rbacService.permissionCatalog()).thenReturn(new RbacService.PermissionCatalogView(List.of(
+    void returnsPlatformAndBusinessPermissionsSeparatelyAndToolAccessibility() {
+        when(rbacService.listPlatformRoles()).thenReturn(List.of(
+                new RbacService.RoleView("ADMIN", "管理员", "", true, Set.of(), 1)));
+        when(rbacService.listBusinessRoles()).thenReturn(List.of(
+                new RbacService.RoleView("STAFF", "普通员工", "", true, Set.of(), 1)));
+        when(rbacService.platformPermissionCatalog()).thenReturn(new RbacService.PermissionCatalogView(List.of(
                 new RbacService.PermissionGroup("platform", "平台管理", null, List.of(
-                        new RbacService.PermissionItem("admin:users", "用户管理", "管理平台用户", "platform", 0, false))),
+                        new RbacService.PermissionItem("admin:users", "用户管理", "管理平台用户",
+                                "platform", 0, false))))));
+        when(rbacService.businessPermissionCatalog()).thenReturn(new RbacService.PermissionCatalogView(List.of(
                 new RbacService.PermissionGroup("source:booking", "业务系统 · booking", "booking", List.of(
                         new RbacService.PermissionItem("booking:search", null, null, "contract", 1, false),
                         new RbacService.PermissionItem("booking:cancel", null, null, "contract", 1, false))))));
@@ -47,7 +50,9 @@ class GetMyCapabilitiesToolTest {
 
         assertThat(result.isError()).isFalse();
         assertThat(result.text())
-                .contains("staff01", "普通员工（staff）", "业务系统 · booking：booking:search")
+                .contains("staff01", "平台角色：无", "业务角色：普通员工（STAFF）")
+                .contains("平台管理权限：无")
+                .contains("业务工具权限：", "业务系统 · booking：booking:search")
                 .contains("可直接调用的业务工具（2 个）", "searchAvailable", "listRooms")
                 .contains("需要额外权限的业务工具（1 个）", "cancelBooking", "需要 booking:cancel")
                 .doesNotContain("admin:users", "用户管理");

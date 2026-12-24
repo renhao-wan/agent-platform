@@ -5,12 +5,16 @@ import io.github.renhaowan.platform.agent.auth.AppUserAdminService;
 import io.github.renhaowan.platform.agent.auth.RbacAuditService;
 import io.github.renhaowan.platform.agent.auth.RbacGuard;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
-import io.github.renhaowan.platform.agent.auth.entity.AppRole;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
-import io.github.renhaowan.platform.agent.auth.entity.AppUserRole;
-import io.github.renhaowan.platform.agent.auth.mapper.AppRoleMapper;
+import io.github.renhaowan.platform.agent.auth.entity.BusinessRole;
+import io.github.renhaowan.platform.agent.auth.entity.PlatformRole;
+import io.github.renhaowan.platform.agent.auth.entity.UserBusinessRole;
+import io.github.renhaowan.platform.agent.auth.entity.UserPlatformRole;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
-import io.github.renhaowan.platform.agent.auth.mapper.AppUserRoleMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.BusinessRoleMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.PlatformRoleMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.UserBusinessRoleMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.UserPlatformRoleMapper;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
 import io.github.renhaowan.platform.common.QueryKeywords;
@@ -23,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -38,14 +43,18 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
     private static final int MAX_PASSWORD_LENGTH = 128;
 
     private final AppUserMapper userMapper;
-    private final AppRoleMapper roleMapper;
-    private final AppUserRoleMapper userRoleMapper;
+    private final PlatformRoleMapper platformRoleMapper;
+    private final BusinessRoleMapper businessRoleMapper;
+    private final UserPlatformRoleMapper userPlatformRoleMapper;
+    private final UserBusinessRoleMapper userBusinessRoleMapper;
     private final UserIdentityService userIdentityService;
     private final RbacGuard rbacGuard;
     private final RbacAuditService auditService;
+    private final UserDeletionService userDeletionService;
 
     @Override
-    public PageResult<UserView> page(PageQuery page, String keyword, String role, Boolean enabled) {
+    public PageResult<UserView> page(PageQuery page, String keyword, String platformRole,
+                                     String businessRole, Boolean enabled) {
         QueryWrapper<AppUser> query = new QueryWrapper<>();
         String k = QueryKeywords.normalized(keyword);
         if (!k.isEmpty()) {
@@ -58,14 +67,21 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
                 }
             });
         }
-        if (role != null && !role.isBlank()) {
-            List<AppUserRole> bindings = userRoleMapper.selectList(
-                    new QueryWrapper<AppUserRole>().eq("role_code", role.strip()));
+        if (platformRole != null && !platformRole.isBlank()) {
+            List<UserPlatformRole> bindings = userPlatformRoleMapper.selectList(
+                    new QueryWrapper<UserPlatformRole>().eq("role_code", platformRole.strip()));
             if (bindings.isEmpty()) {
                 return PageResult.of(List.of(), 0, page);
             }
-            List<Long> ids = bindings.stream().map(AppUserRole::getUserId).distinct().toList();
-            query.in("id", ids);
+            query.in("id", bindings.stream().map(UserPlatformRole::getUserId).distinct().toList());
+        }
+        if (businessRole != null && !businessRole.isBlank()) {
+            List<UserBusinessRole> bindings = userBusinessRoleMapper.selectList(
+                    new QueryWrapper<UserBusinessRole>().eq("role_code", businessRole.strip()));
+            if (bindings.isEmpty()) {
+                return PageResult.of(List.of(), 0, page);
+            }
+            query.in("id", bindings.stream().map(UserBusinessRole::getUserId).distinct().toList());
         }
         if (enabled != null) {
             query.eq("status", enabled ? AppUser.STATUS_ENABLED : 0);
@@ -76,13 +92,28 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         }
         query.orderByAsc("id").last(page.limitClause());
         List<AppUser> users = userMapper.selectList(query);
-        Map<Long, Set<String>> rolesByUser = rolesOf(users.stream().map(AppUser::getId).toList());
-        Map<String, String> roleNames = roleNames();
+        List<Long> ids = users.stream().map(AppUser::getId).toList();
+        Map<Long, Set<String>> platformByUser = platformRolesOf(ids);
+        Map<Long, Set<String>> businessByUser = businessRolesOf(ids);
+        Map<String, String> platformNames = platformRoleNames();
+        Map<String, String> businessNames = businessRoleNames();
         List<UserView> items = users.stream()
                 .map(user -> AppUserAdminService.view(user,
-                        rolesByUser.getOrDefault(user.getId(), Set.of()), roleNames))
+                        platformByUser.getOrDefault(user.getId(), Set.of()), platformNames,
+                        businessByUser.getOrDefault(user.getId(), Set.of()), businessNames))
                 .toList();
         return PageResult.of(items, total, page);
+    }
+
+    @Override
+    public RoleOptions roleOptions() {
+        List<RoleOption> platform = platformRoleMapper.selectList(
+                        new QueryWrapper<PlatformRole>().orderByAsc("code"))
+                .stream().map(r -> new RoleOption(r.getCode(), r.getName())).toList();
+        List<RoleOption> business = businessRoleMapper.selectList(
+                        new QueryWrapper<BusinessRole>().orderByAsc("code"))
+                .stream().map(r -> new RoleOption(r.getCode(), r.getName())).toList();
+        return new RoleOptions(platform, business);
     }
 
     @Override
@@ -97,7 +128,8 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         }
         String password = command.password();
         validatePassword(password);
-        Set<String> roles = requireRoles(command.roles());
+        Set<String> platformRoles = normalizePlatformRoles(command.platformRoles());
+        Set<String> businessRoles = normalizeBusinessRoles(command.businessRoles());
         AppUser existing = userMapper.selectOne(new QueryWrapper<AppUser>().eq("username", username));
         if (existing != null) {
             throw new IllegalArgumentException("用户名已存在：" + username);
@@ -113,15 +145,21 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
             throw new IllegalArgumentException("用户名已存在：" + username);
         }
         userIdentityService.provisionForNewPlatformUser(user.getId(), username);
-        for (String roleCode : roles) {
-            AppUserRole row = new AppUserRole();
+        for (String roleCode : platformRoles) {
+            UserPlatformRole row = new UserPlatformRole();
             row.setUserId(user.getId());
             row.setRoleCode(roleCode);
-            userRoleMapper.insert(row);
+            userPlatformRoleMapper.insert(row);
+        }
+        for (String roleCode : businessRoles) {
+            UserBusinessRole row = new UserBusinessRole();
+            row.setUserId(user.getId());
+            row.setRoleCode(roleCode);
+            userBusinessRoleMapper.insert(row);
         }
         auditService.record("user.create", "user", String.valueOf(user.getId()),
-                "创建用户 " + username + "，角色 " + roles, null);
-        return AppUserAdminService.view(user, roles, roleNames());
+                "创建用户 " + username + "，平台角色 " + platformRoles + "，业务角色 " + businessRoles, null);
+        return viewOf(user, platformRoles, businessRoles);
     }
 
     @Override
@@ -146,37 +184,54 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
             auditService.record("user.enable", "user", String.valueOf(userId),
                     "启用用户 " + user.getUsername(), null);
         }
-        Set<String> roles = rolesOf(List.of(userId)).getOrDefault(userId, Set.of());
-        return Optional.of(AppUserAdminService.view(user, roles, roleNames()));
+        return Optional.of(viewOf(user,
+                platformRolesOf(List.of(userId)).getOrDefault(userId, Set.of()),
+                businessRolesOf(List.of(userId)).getOrDefault(userId, Set.of())));
     }
 
     @Override
     @Transactional
-    public Optional<UserView> setRoles(long userId, Set<String> roles, long actorUid) {
+    public Optional<UserView> setRoles(long userId, Set<String> platformRoles, Set<String> businessRoles,
+                                       long actorUid) {
         AppUser user = userMapper.selectById(userId);
         if (user == null) {
             return Optional.empty();
         }
-        Set<String> normalized = requireRoles(roles);
-        Set<String> before = rolesOf(List.of(userId)).getOrDefault(userId, Set.of());
-        if (before.equals(normalized)) {
-            return Optional.of(AppUserAdminService.view(user, before, roleNames()));
+        Set<String> normalizedPlatform = normalizePlatformRoles(platformRoles);
+        Set<String> normalizedBusiness = normalizeBusinessRoles(businessRoles);
+        Set<String> beforePlatform = platformRolesOf(List.of(userId)).getOrDefault(userId, Set.of());
+        Set<String> beforeBusiness = businessRolesOf(List.of(userId)).getOrDefault(userId, Set.of());
+        if (beforePlatform.equals(normalizedPlatform) && beforeBusiness.equals(normalizedBusiness)) {
+            return Optional.of(viewOf(user, beforePlatform, beforeBusiness));
         }
         if (userId == actorUid) {
             throw new IllegalArgumentException("不能修改当前登录账号的角色");
         }
-        rbacGuard.assertRolesChangeKeepsManager(userId, normalized);
-        userRoleMapper.delete(new QueryWrapper<AppUserRole>().eq("user_id", userId));
-        for (String roleCode : normalized) {
-            AppUserRole row = new AppUserRole();
+        rbacGuard.assertRolesChangeKeepsManager(userId, normalizedPlatform);
+        userPlatformRoleMapper.delete(new QueryWrapper<UserPlatformRole>().eq("user_id", userId));
+        for (String roleCode : normalizedPlatform) {
+            UserPlatformRole row = new UserPlatformRole();
             row.setUserId(userId);
             row.setRoleCode(roleCode);
-            userRoleMapper.insert(row);
+            userPlatformRoleMapper.insert(row);
         }
+        userBusinessRoleMapper.delete(new QueryWrapper<UserBusinessRole>().eq("user_id", userId));
+        for (String roleCode : normalizedBusiness) {
+            UserBusinessRole row = new UserBusinessRole();
+            row.setUserId(userId);
+            row.setRoleCode(roleCode);
+            userBusinessRoleMapper.insert(row);
+        }
+        Map<String, Set<String>> before = new LinkedHashMap<>();
+        before.put("platformRoles", beforePlatform);
+        before.put("businessRoles", beforeBusiness);
+        Map<String, Set<String>> after = new LinkedHashMap<>();
+        after.put("platformRoles", normalizedPlatform);
+        after.put("businessRoles", normalizedBusiness);
         auditService.record("user.roles.update", "user", String.valueOf(userId),
                 "修改用户 " + user.getUsername() + " 的角色",
-                RbacAuditService.diff(before, normalized));
-        return Optional.of(AppUserAdminService.view(user, normalized, roleNames()));
+                RbacAuditService.diff(before, after));
+        return Optional.of(viewOf(user, normalizedPlatform, normalizedBusiness));
     }
 
     @Override
@@ -194,8 +249,14 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         userMapper.updateById(user);
         auditService.record("user.password.reset", "user", String.valueOf(userId),
                 "管理员重置用户 " + user.getUsername() + " 的密码", null);
-        Set<String> roles = rolesOf(List.of(userId)).getOrDefault(userId, Set.of());
-        return Optional.of(AppUserAdminService.view(user, roles, roleNames()));
+        return Optional.of(viewOf(user,
+                platformRolesOf(List.of(userId)).getOrDefault(userId, Set.of()),
+                businessRolesOf(List.of(userId)).getOrDefault(userId, Set.of())));
+    }
+
+    @Override
+    public boolean delete(long userId, long actorUid) {
+        return userDeletionService.delete(userId, actorUid);
     }
 
     private static void validatePassword(String password) {
@@ -204,35 +265,40 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         }
     }
 
-    private Set<String> requireRoles(Set<String> roleCodes) {
-        if (roleCodes == null || roleCodes.isEmpty()) {
-            throw new IllegalArgumentException("至少选择一个角色");
-        }
+    private Set<String> normalizePlatformRoles(Set<String> roleCodes) {
+        return normalizeRoles(roleCodes, platformRoleMapper::selectById, "平台角色");
+    }
+
+    private Set<String> normalizeBusinessRoles(Set<String> roleCodes) {
+        return normalizeRoles(roleCodes, businessRoleMapper::selectById, "业务角色");
+    }
+
+    private static <T> Set<String> normalizeRoles(Set<String> roleCodes,
+                                                   Function<String, T> finder, String label) {
         Set<String> normalized = new LinkedHashSet<>();
+        if (roleCodes == null) {
+            return normalized;
+        }
         for (String roleCode : roleCodes) {
             if (roleCode == null || roleCode.isBlank()) {
                 continue;
             }
             String code = roleCode.strip();
-            AppRole role = roleMapper.selectById(code);
-            if (role == null) {
-                throw new IllegalArgumentException("角色不存在：" + code);
+            if (finder.apply(code) == null) {
+                throw new IllegalArgumentException(label + "不存在：" + code);
             }
             normalized.add(code);
-        }
-        if (normalized.isEmpty()) {
-            throw new IllegalArgumentException("至少选择一个角色");
         }
         return normalized;
     }
 
-    private Map<Long, Set<String>> rolesOf(Collection<Long> userIds) {
+    private Map<Long, Set<String>> platformRolesOf(Collection<Long> userIds) {
         if (userIds == null || userIds.isEmpty()) {
             return Map.of();
         }
         Map<Long, Set<String>> result = new LinkedHashMap<>();
-        for (AppUserRole row : userRoleMapper.selectList(
-                new QueryWrapper<AppUserRole>().in("user_id", userIds))) {
+        for (UserPlatformRole row : userPlatformRoleMapper.selectList(
+                new QueryWrapper<UserPlatformRole>().in("user_id", userIds))) {
             if (row.getUserId() != null && row.getRoleCode() != null) {
                 result.computeIfAbsent(row.getUserId(), k -> new LinkedHashSet<>()).add(row.getRoleCode());
             }
@@ -240,13 +306,42 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         return result;
     }
 
-    private Map<String, String> roleNames() {
+    private Map<Long, Set<String>> businessRolesOf(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Set<String>> result = new LinkedHashMap<>();
+        for (UserBusinessRole row : userBusinessRoleMapper.selectList(
+                new QueryWrapper<UserBusinessRole>().in("user_id", userIds))) {
+            if (row.getUserId() != null && row.getRoleCode() != null) {
+                result.computeIfAbsent(row.getUserId(), k -> new LinkedHashSet<>()).add(row.getRoleCode());
+            }
+        }
+        return result;
+    }
+
+    private Map<String, String> platformRoleNames() {
         Map<String, String> names = new HashMap<>();
-        for (AppRole role : roleMapper.selectList(new QueryWrapper<AppRole>())) {
+        for (PlatformRole role : platformRoleMapper.selectList(new QueryWrapper<PlatformRole>())) {
             if (role.getCode() != null) {
                 names.put(role.getCode(), role.getName());
             }
         }
         return names;
+    }
+
+    private Map<String, String> businessRoleNames() {
+        Map<String, String> names = new HashMap<>();
+        for (BusinessRole role : businessRoleMapper.selectList(new QueryWrapper<BusinessRole>())) {
+            if (role.getCode() != null) {
+                names.put(role.getCode(), role.getName());
+            }
+        }
+        return names;
+    }
+
+    private UserView viewOf(AppUser user, Set<String> platformRoles, Set<String> businessRoles) {
+        return AppUserAdminService.view(user, platformRoles, platformRoleNames(),
+                businessRoles, businessRoleNames());
     }
 }

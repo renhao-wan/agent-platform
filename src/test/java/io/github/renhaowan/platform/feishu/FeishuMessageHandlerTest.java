@@ -57,7 +57,7 @@ class FeishuMessageHandlerTest {
     private void bindStaff() {
         when(identityService.findUserId("feishu", "ou_user")).thenReturn(Optional.of(2L));
         when(rbacService.loadPrincipal(2L)).thenReturn(
-                Optional.of(new UserPrincipal(2L, "STAFF", Set.of())));
+                Optional.of(UserPrincipal.businessOnly(2L, "STAFF", Set.of(), Set.of())));
     }
 
     private FeishuConversation conversation() {

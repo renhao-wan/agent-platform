@@ -15,12 +15,16 @@ import io.github.renhaowan.platform.agent.auth.AppUserAdminService;
 import io.github.renhaowan.platform.agent.auth.RbacAuditService;
 import io.github.renhaowan.platform.agent.auth.RbacGuard;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
-import io.github.renhaowan.platform.agent.auth.entity.AppRole;
 import io.github.renhaowan.platform.agent.auth.entity.AppUser;
-import io.github.renhaowan.platform.agent.auth.entity.AppUserRole;
-import io.github.renhaowan.platform.agent.auth.mapper.AppRoleMapper;
+import io.github.renhaowan.platform.agent.auth.entity.BusinessRole;
+import io.github.renhaowan.platform.agent.auth.entity.PlatformRole;
+import io.github.renhaowan.platform.agent.auth.entity.UserBusinessRole;
+import io.github.renhaowan.platform.agent.auth.entity.UserPlatformRole;
 import io.github.renhaowan.platform.agent.auth.mapper.AppUserMapper;
-import io.github.renhaowan.platform.agent.auth.mapper.AppUserRoleMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.BusinessRoleMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.PlatformRoleMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.UserBusinessRoleMapper;
+import io.github.renhaowan.platform.agent.auth.mapper.UserPlatformRoleMapper;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -37,22 +41,37 @@ class AppUserAdminServiceImplTest {
     @Mock
     private AppUserMapper userMapper;
     @Mock
-    private AppRoleMapper roleMapper;
+    private PlatformRoleMapper platformRoleMapper;
     @Mock
-    private AppUserRoleMapper userRoleMapper;
+    private BusinessRoleMapper businessRoleMapper;
+    @Mock
+    private UserPlatformRoleMapper userPlatformRoleMapper;
+    @Mock
+    private UserBusinessRoleMapper userBusinessRoleMapper;
     @Mock
     private UserIdentityService userIdentityService;
     @Mock
     private RbacGuard rbacGuard;
     @Mock
     private RbacAuditService auditService;
+    @Mock
+    private UserDeletionService userDeletionService;
 
     private AppUserAdminServiceImpl service() {
-        return new AppUserAdminServiceImpl(userMapper, roleMapper, userRoleMapper, userIdentityService, rbacGuard, auditService);
+        return new AppUserAdminServiceImpl(userMapper, platformRoleMapper, businessRoleMapper,
+                userPlatformRoleMapper, userBusinessRoleMapper, userIdentityService, rbacGuard, auditService,
+                userDeletionService);
     }
 
-    private static AppRole role(String code, String name) {
-        AppRole role = new AppRole();
+    private static PlatformRole platformRole(String code, String name) {
+        PlatformRole role = new PlatformRole();
+        role.setCode(code);
+        role.setName(name);
+        return role;
+    }
+
+    private static BusinessRole businessRole(String code, String name) {
+        BusinessRole role = new BusinessRole();
         role.setCode(code);
         role.setName(name);
         return role;
@@ -67,74 +86,105 @@ class AppUserAdminServiceImplTest {
         return user;
     }
 
-    private static AppUserRole binding(long userId, String roleCode) {
-        AppUserRole row = new AppUserRole();
+    private static UserPlatformRole platformBinding(long userId, String roleCode) {
+        UserPlatformRole row = new UserPlatformRole();
+        row.setUserId(userId);
+        row.setRoleCode(roleCode);
+        return row;
+    }
+
+    private static UserBusinessRole businessBinding(long userId, String roleCode) {
+        UserBusinessRole row = new UserBusinessRole();
         row.setUserId(userId);
         row.setRoleCode(roleCode);
         return row;
     }
 
     @Test
-    void createValidatesUsernameAndHashesPasswordAndBindsEveryRole() {
-        when(roleMapper.selectById("STAFF")).thenReturn(role("STAFF", "员工"));
-        when(roleMapper.selectById("reviewer")).thenReturn(role("reviewer", "审核员"));
+    void createValidatesUsernameAndHashesPasswordAndBindsBothRoleDomains() {
+        when(platformRoleMapper.selectById("OPS")).thenReturn(platformRole("OPS", "运维"));
+        when(businessRoleMapper.selectById("STAFF")).thenReturn(businessRole("STAFF", "员工"));
+        when(businessRoleMapper.selectById("reviewer")).thenReturn(businessRole("reviewer", "审核员"));
         when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
-        when(roleMapper.selectList(any())).thenReturn(List.of(role("STAFF", "员工"), role("reviewer", "审核员")));
+        when(platformRoleMapper.selectList(any())).thenReturn(List.of(platformRole("OPS", "运维")));
+        when(businessRoleMapper.selectList(any())).thenReturn(List.of(
+                businessRole("STAFF", "员工"), businessRole("reviewer", "审核员")));
         doAnswer(invocation -> {
             ((AppUser) invocation.getArgument(0)).setId(99L);
             return 1;
         }).when(userMapper).insert(any(AppUser.class));
 
         AppUserAdminService.UserView view = service().create(
-                new AppUserAdminService.CreateCommand("newbie", "password123", Set.of("STAFF", "reviewer")));
+                new AppUserAdminService.CreateCommand("newbie", "password123",
+                        Set.of("OPS"), Set.of("STAFF", "reviewer")));
 
         ArgumentCaptor<AppUser> captor = ArgumentCaptor.forClass(AppUser.class);
         verify(userMapper).insert(captor.capture());
         assertThat(PasswordHasher.matches("password123", captor.getValue().getPasswordHash())).isTrue();
         verify(userIdentityService).provisionForNewPlatformUser(99L, "newbie");
-        ArgumentCaptor<AppUserRole> bindings = ArgumentCaptor.forClass(AppUserRole.class);
-        verify(userRoleMapper, org.mockito.Mockito.times(2)).insert(bindings.capture());
-        assertThat(bindings.getAllValues()).extracting(AppUserRole::getRoleCode)
+        ArgumentCaptor<UserPlatformRole> platformBindings = ArgumentCaptor.forClass(UserPlatformRole.class);
+        verify(userPlatformRoleMapper).insert(platformBindings.capture());
+        assertThat(platformBindings.getValue().getRoleCode()).isEqualTo("OPS");
+        ArgumentCaptor<UserBusinessRole> businessBindings = ArgumentCaptor.forClass(UserBusinessRole.class);
+        verify(userBusinessRoleMapper, org.mockito.Mockito.times(2)).insert(businessBindings.capture());
+        assertThat(businessBindings.getAllValues()).extracting(UserBusinessRole::getRoleCode)
                 .containsExactlyInAnyOrder("STAFF", "reviewer");
-        assertThat(view.roles()).containsExactlyInAnyOrder("STAFF", "reviewer");
-        assertThat(view.roleNames()).containsExactlyInAnyOrder("员工", "审核员");
+        assertThat(view.platformRoles()).containsExactly("OPS");
+        assertThat(view.platformRoleNames()).containsExactly("运维");
+        assertThat(view.businessRoles()).containsExactlyInAnyOrder("STAFF", "reviewer");
+        assertThat(view.businessRoleNames()).containsExactlyInAnyOrder("员工", "审核员");
         assertThat(view.enabled()).isTrue();
         verify(auditService).record(eq("user.create"), eq("user"), any(), any(), eq(null));
     }
 
     @Test
-    void createRejectsMissingRoleAndUnknownRole() {
+    void createAllowsEmptyRolesAndRejectsUnknownRoles() {
+        when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        doAnswer(invocation -> {
+            ((AppUser) invocation.getArgument(0)).setId(99L);
+            return 1;
+        }).when(userMapper).insert(any(AppUser.class));
+
+        AppUserAdminService.UserView view = service().create(
+                new AppUserAdminService.CreateCommand("newbie", "password123", Set.of(), Set.of()));
+        assertThat(view.platformRoles()).isEmpty();
+        assertThat(view.businessRoles()).isEmpty();
+
+        when(platformRoleMapper.selectById("GHOST")).thenReturn(null);
         assertThatThrownBy(() -> service().create(
-                new AppUserAdminService.CreateCommand("newbie", "password123", Set.of())))
+                new AppUserAdminService.CreateCommand("newbie2", "password123", Set.of("GHOST"), Set.of())))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("至少选择一个角色");
-        when(roleMapper.selectById("GHOST")).thenReturn(null);
+                .hasMessageContaining("平台角色不存在");
+        when(businessRoleMapper.selectById("GHOST")).thenReturn(null);
         assertThatThrownBy(() -> service().create(
-                new AppUserAdminService.CreateCommand("newbie", "password123", Set.of("GHOST"))))
+                new AppUserAdminService.CreateCommand("newbie3", "password123", Set.of(), Set.of("GHOST"))))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("角色不存在");
+                .hasMessageContaining("业务角色不存在");
     }
 
     @Test
     void createRejectsDuplicateUsernameAndBadPassword() {
         assertThatThrownBy(() -> service().create(
-                new AppUserAdminService.CreateCommand("x", "password123", Set.of("STAFF"))))
+                new AppUserAdminService.CreateCommand("x", "password123", Set.of(), Set.of())))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service().create(
-                new AppUserAdminService.CreateCommand("newbie", "short", Set.of("STAFF"))))
+                new AppUserAdminService.CreateCommand("newbie", "short", Set.of(), Set.of())))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void disableRunsRbacGuardAndRecordsAudit() {
         when(userMapper.selectById(2L)).thenReturn(user(2L, "staff01", AppUser.STATUS_ENABLED));
-        when(userRoleMapper.selectList(any())).thenReturn(List.of(binding(2L, "STAFF")));
-        when(roleMapper.selectList(any())).thenReturn(List.of(role("STAFF", "员工")));
+        when(userPlatformRoleMapper.selectList(any())).thenReturn(List.of());
+        when(userBusinessRoleMapper.selectList(any())).thenReturn(List.of(businessBinding(2L, "STAFF")));
+        when(platformRoleMapper.selectList(any())).thenReturn(List.of());
+        when(businessRoleMapper.selectList(any())).thenReturn(List.of(businessRole("STAFF", "员工")));
 
         Optional<AppUserAdminService.UserView> result = service().setEnabled(2L, false, 1L);
 
         assertThat(result).isPresent();
         assertThat(result.get().enabled()).isFalse();
+        assertThat(result.get().businessRoles()).containsExactly("STAFF");
         verify(rbacGuard).assertDisableKeepsManager(2L);
         verify(auditService).record(eq("user.disable"), eq("user"), eq("2"), any(), eq(null));
     }
@@ -161,34 +211,45 @@ class AppUserAdminServiceImplTest {
     }
 
     @Test
-    void setRolesReplacesBindingsRunsGuardAndRecordsBeforeAfterDiff() {
+    void setRolesReplacesBothBindingsRunsPlatformGuardAndRecordsBeforeAfterDiff() {
         when(userMapper.selectById(2L)).thenReturn(user(2L, "staff01", AppUser.STATUS_ENABLED));
-        when(roleMapper.selectById("reviewer")).thenReturn(role("reviewer", "审核员"));
-        when(userRoleMapper.selectList(any())).thenReturn(List.of(binding(2L, "STAFF")));
-        when(roleMapper.selectList(any())).thenReturn(List.of(role("reviewer", "审核员")));
+        when(platformRoleMapper.selectById("OPS")).thenReturn(platformRole("OPS", "运维"));
+        when(businessRoleMapper.selectById("reviewer")).thenReturn(businessRole("reviewer", "审核员"));
+        when(userPlatformRoleMapper.selectList(any())).thenReturn(List.of());
+        when(userBusinessRoleMapper.selectList(any())).thenReturn(List.of(businessBinding(2L, "STAFF")));
+        when(platformRoleMapper.selectList(any())).thenReturn(List.of(platformRole("OPS", "运维")));
+        when(businessRoleMapper.selectList(any())).thenReturn(List.of(businessRole("reviewer", "审核员")));
 
-        Optional<AppUserAdminService.UserView> result = service().setRoles(2L, Set.of("reviewer"), 1L);
+        Optional<AppUserAdminService.UserView> result =
+                service().setRoles(2L, Set.of("OPS"), Set.of("reviewer"), 1L);
 
         assertThat(result).isPresent();
-        assertThat(result.get().roles()).containsExactly("reviewer");
-        verify(rbacGuard).assertRolesChangeKeepsManager(2L, Set.of("reviewer"));
-        verify(userRoleMapper).delete(any());
+        assertThat(result.get().platformRoles()).containsExactly("OPS");
+        assertThat(result.get().businessRoles()).containsExactly("reviewer");
+        verify(rbacGuard).assertRolesChangeKeepsManager(2L, Set.of("OPS"));
+        verify(userPlatformRoleMapper).delete(any());
+        verify(userBusinessRoleMapper).delete(any());
+        verify(userPlatformRoleMapper).insert(any(UserPlatformRole.class));
+        verify(userBusinessRoleMapper).insert(any(UserBusinessRole.class));
         verify(auditService).record(eq("user.roles.update"), eq("user"), eq("2"), any(),
-                org.mockito.ArgumentMatchers.contains("\"before\""));
+                org.mockito.ArgumentMatchers.contains("\"platformRoles\""));
     }
 
     @Test
     void setRolesRejectsSelfChangeAndUnchangedIsNoop() {
         when(userMapper.selectById(1L)).thenReturn(user(1L, "admin", AppUser.STATUS_ENABLED));
-        when(roleMapper.selectById("STAFF")).thenReturn(role("STAFF", "员工"));
-        when(roleMapper.selectById("reviewer")).thenReturn(role("reviewer", "审核员"));
-        when(userRoleMapper.selectList(any())).thenReturn(List.of(binding(1L, "STAFF")));
-        when(roleMapper.selectList(any())).thenReturn(List.of(role("STAFF", "员工"), role("reviewer", "审核员")));
+        when(platformRoleMapper.selectById("OPS")).thenReturn(platformRole("OPS", "运维"));
+        when(businessRoleMapper.selectById("STAFF")).thenReturn(businessRole("STAFF", "员工"));
+        when(userPlatformRoleMapper.selectList(any())).thenReturn(List.of(platformBinding(1L, "OPS")));
+        when(userBusinessRoleMapper.selectList(any())).thenReturn(List.of(businessBinding(1L, "STAFF")));
+        when(platformRoleMapper.selectList(any())).thenReturn(List.of(platformRole("OPS", "运维")));
+        when(businessRoleMapper.selectList(any())).thenReturn(List.of(businessRole("STAFF", "员工")));
 
-        service().setRoles(1L, Set.of("STAFF"), 1L);
-        verify(userRoleMapper, never()).delete(any());
+        service().setRoles(1L, Set.of("OPS"), Set.of("STAFF"), 1L);
+        verify(userPlatformRoleMapper, never()).delete(any());
+        verify(userBusinessRoleMapper, never()).delete(any());
 
-        assertThatThrownBy(() -> service().setRoles(1L, Set.of("STAFF", "reviewer"), 1L))
+        assertThatThrownBy(() -> service().setRoles(1L, Set.of("OPS"), Set.of(), 1L))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("不能修改当前登录账号的角色");
     }
@@ -197,8 +258,10 @@ class AppUserAdminServiceImplTest {
     void resetPasswordHashesNewPasswordAndAudits() {
         AppUser user = user(2L, "staff01", AppUser.STATUS_ENABLED);
         when(userMapper.selectById(2L)).thenReturn(user);
-        when(userRoleMapper.selectList(any())).thenReturn(List.of(binding(2L, "STAFF")));
-        when(roleMapper.selectList(any())).thenReturn(List.of(role("STAFF", "员工")));
+        when(userPlatformRoleMapper.selectList(any())).thenReturn(List.of());
+        when(userBusinessRoleMapper.selectList(any())).thenReturn(List.of(businessBinding(2L, "STAFF")));
+        when(platformRoleMapper.selectList(any())).thenReturn(List.of());
+        when(businessRoleMapper.selectList(any())).thenReturn(List.of(businessRole("STAFF", "员工")));
 
         Optional<AppUserAdminService.UserView> result = service().resetPassword(2L, "newpassword123", 1L);
 
@@ -207,6 +270,13 @@ class AppUserAdminServiceImplTest {
         verify(userMapper).updateById(captor.capture());
         assertThat(PasswordHasher.matches("newpassword123", captor.getValue().getPasswordHash())).isTrue();
         verify(auditService).record(eq("user.password.reset"), eq("user"), eq("2"), any(), eq(null));
+    }
+
+    @Test
+    void deleteDelegatesToDeletionService() {
+        when(userDeletionService.delete(2L, 1L)).thenReturn(true);
+        assertThat(service().delete(2L, 1L)).isTrue();
+        verify(userDeletionService).delete(2L, 1L);
     }
 
     @Test

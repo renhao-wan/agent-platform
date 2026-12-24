@@ -8,10 +8,11 @@ import org.junit.jupiter.api.Test;
 class PlatformPermissionTest {
 
     @Test
-    void registersTenSpecificPermissionsAndNoConsoleCatchAll() {
+    void registersElevenSpecificPermissionsAndNoConsoleCatchAll() {
         assertThat(PlatformPermission.codes()).containsExactlyInAnyOrder(
                 "admin:users", "admin:rbac", "admin:audit", "admin:sources", "admin:tools",
-                "admin:mappings", "admin:identities", "admin:user-tokens", "admin:clients", "admin:models");
+                "admin:tool-permissions", "admin:mappings", "admin:identities", "admin:user-tokens",
+                "admin:clients", "admin:models");
         assertThat(PlatformPermission.codes()).doesNotContain("admin:console");
     }
 

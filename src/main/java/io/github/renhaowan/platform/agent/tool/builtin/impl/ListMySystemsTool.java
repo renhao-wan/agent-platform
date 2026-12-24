@@ -72,7 +72,8 @@ public class ListMySystemsTool implements BuiltinTool {
                     : allTools.stream().filter(tool -> key.equals(tool.getSourceKey())).toList();
             long usable = sourceTools.stream().filter(tool -> {
                 String required = tool.effectiveRequiredPermission();
-                return required == null || required.isBlank() || principal.hasPermission(required);
+                return required == null || required.isBlank()
+                        || principal.hasBusinessPermission(required);
             }).count();
             ConnectionResult access = accessStatus(key, principal);
             String detail;

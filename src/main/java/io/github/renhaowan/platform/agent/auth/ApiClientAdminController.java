@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -72,6 +73,15 @@ public class ApiClientAdminController {
     public ResponseEntity<ApiResponse<Void>> setEnabled(@PathVariable String clientId,
                                                         @RequestParam boolean enabled) {
         if (!apiClientService.setEnabled(clientId, enabled)) {
+            return ResponseEntity.status(404)
+                    .body(ApiResponse.error(404, "客户端不存在：" + clientId));
+        }
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @DeleteMapping("/{clientId}")
+    public ResponseEntity<ApiResponse<Void>> delete(@PathVariable String clientId) {
+        if (!apiClientService.delete(clientId)) {
             return ResponseEntity.status(404)
                     .body(ApiResponse.error(404, "客户端不存在：" + clientId));
         }

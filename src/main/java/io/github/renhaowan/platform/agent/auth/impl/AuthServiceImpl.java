@@ -32,7 +32,9 @@ public class AuthServiceImpl implements AuthService {
         ResolvedAccount account = authenticate(LocalIdentityProvider.PROVIDER,
                 IdentityCredentials.local(username, password), "用户名或密码错误");
         String token = jwtService.issue(account.uid(), ApiClientService.CONSOLE_CLIENT_ID);
-        return new LoginResult(token, account.principal().roles(), account.principal().permissions());
+        UserPrincipal principal = account.principal();
+        return new LoginResult(token, principal.platformRoles(), principal.businessRoles(),
+                principal.platformPermissions(), principal.businessPermissions());
     }
 
     @Override
@@ -43,7 +45,9 @@ public class AuthServiceImpl implements AuthService {
         String providerName = request.provider() == null ? "" : request.provider().strip();
         ResolvedAccount account = authenticate(providerName, IdentityCredentials.from(request), "外部身份验证失败");
         String token = jwtService.issue(account.uid(), request.clientId());
-        return new ExchangeResult(token, account.principal().roles(), account.principal().permissions(),
+        UserPrincipal principal = account.principal();
+        return new ExchangeResult(token, principal.platformRoles(), principal.businessRoles(),
+                principal.platformPermissions(), principal.businessPermissions(),
                 request.clientId(), providerName);
     }
 

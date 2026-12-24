@@ -71,7 +71,8 @@ class ChatAuthFilterTest {
 
     @BeforeEach
     void authorizeStaff() {
-        when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(new UserPrincipal(1L, "STAFF", Set.of())));
+        when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(
+                UserPrincipal.businessOnly(1L, "STAFF", Set.of(), Set.of())));
     }
 
     @Test
@@ -149,7 +150,8 @@ class ChatAuthFilterTest {
                 .contains("event:session")
                 .contains("\"traceId\":\"" + traceId + "\"");
         verify(agentRunner).run(org.mockito.ArgumentMatchers.eq(OWN_SESSION), org.mockito.ArgumentMatchers.eq("继续"),
-                any(), org.mockito.ArgumentMatchers.eq(new UserPrincipal(1L, "STAFF", Set.of())));
+                any(), org.mockito.ArgumentMatchers.eq(
+                        UserPrincipal.businessOnly(1L, "STAFF", Set.of(), Set.of())));
     }
 
     @Test

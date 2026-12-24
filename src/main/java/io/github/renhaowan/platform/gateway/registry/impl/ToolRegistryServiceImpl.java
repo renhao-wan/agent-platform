@@ -167,7 +167,11 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
                 tool.setConfirmOverridden(0);
                 tool.setRequiredPermission(null);
                 tool.setRequireConfirm(0);
-                tool.setCreatedAt(LocalDateTime.now());
+                tool.setPermissionReviewRequired(0);
+                tool.setRetainedRequiredPermission(null);
+                LocalDateTime now = LocalDateTime.now();
+                tool.setCreatedAt(now);
+                tool.setUpdatedAt(now);
                 mapper.insert(tool);
                 added++;
                 continue;
@@ -181,6 +185,7 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             tool.setConfirmOverridden(old.getConfirmOverridden() == null ? 0 : old.getConfirmOverridden());
             tool.setRequiredPermission(old.getRequiredPermission());
             tool.setRequireConfirm(old.getRequireConfirm() == null ? 0 : old.getRequireConfirm());
+            applyPermissionReview(old, tool);
             boolean hashChanged = !hash.equals(old.getContractHash());
             boolean contractColumnsChanged = !Objects.equals(old.getContractRequiredPermission(),
                     tool.getContractRequiredPermission())
@@ -233,6 +238,8 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
         if ("contract".equals(permissionMode)) {
             tool.setPermissionOverridden(0);
             tool.setRequiredPermission(null);
+            tool.setPermissionReviewRequired(0);
+            tool.setRetainedRequiredPermission(null);
         } else if ("manual".equals(permissionMode)) {
             String requiredPermission = blankToNull(command.requiredPermission());
             if (requiredPermission != null && !PermissionCodes.isValidRequiredPermission(requiredPermission)) {
@@ -241,6 +248,8 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
             }
             tool.setPermissionOverridden(1);
             tool.setRequiredPermission(requiredPermission);
+            tool.setPermissionReviewRequired(0);
+            tool.setRetainedRequiredPermission(null);
         }
         String confirmMode = normalizeMode(command.confirmMode(), "confirmMode");
         if ("contract".equals(confirmMode)) {
@@ -274,6 +283,33 @@ public class ToolRegistryServiceImpl implements ToolRegistryService {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    /**
+     * 契约移除权限声明时不能静默变公开：保留上一次生效权限并标记待确认，
+     * 直到管理员在工具目录明确选择「跟随契约」或设置新的手工权限。
+     */
+    private static void applyPermissionReview(ToolDefinition old, ToolDefinition desired) {
+        boolean adminOverride = old.getPermissionOverridden() != null && old.getPermissionOverridden() == 1;
+        boolean review = old.getPermissionReviewRequired() != null && old.getPermissionReviewRequired() == 1;
+        String retained = blankToNull(old.getRetainedRequiredPermission());
+        String newContract = blankToNull(desired.getContractRequiredPermission());
+        if (newContract != null) {
+            review = false;
+            retained = null;
+        } else if (adminOverride) {
+            review = false;
+            retained = null;
+        } else {
+            String oldContract = blankToNull(old.getContractRequiredPermission());
+            String oldEffective = blankToNull(old.effectiveRequiredPermission());
+            if (oldContract != null && oldEffective != null) {
+                review = true;
+                retained = oldEffective;
+            }
+        }
+        desired.setPermissionReviewRequired(review ? 1 : 0);
+        desired.setRetainedRequiredPermission(review ? retained : null);
     }
 
     @Override

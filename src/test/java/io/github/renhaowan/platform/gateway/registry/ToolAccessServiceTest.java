@@ -77,7 +77,7 @@ class ToolAccessServiceTest {
     }
 
     private UserPrincipal user(long uid, String... permissions) {
-        return new UserPrincipal(uid, "STAFF", Set.of(permissions));
+        return UserPrincipal.businessOnly(uid, "STAFF", Set.of(), Set.of(permissions));
     }
 
     private void givenEnabled(ToolDefinition... tools) {

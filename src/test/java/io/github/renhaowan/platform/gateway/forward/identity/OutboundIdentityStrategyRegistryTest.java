@@ -51,7 +51,7 @@ class OutboundIdentityStrategyRegistryTest {
 
     @Test
     void delegationModeResolvesExternalUserIdAndFailsClosedWhenMissing() {
-        UserPrincipal user = new UserPrincipal(42L, "STAFF", Set.of());
+        UserPrincipal user = UserPrincipal.businessOnly(42L, "STAFF", Set.of(), Set.of());
         SourceConnection connection = SourceConnection.defaultFor("booking");
 
         when(mappingService.findExternalUserId("booking", 42L)).thenReturn(Optional.of("ST-0042"));
@@ -72,7 +72,7 @@ class OutboundIdentityStrategyRegistryTest {
 
     @Test
     void sharedAndPerUserModesNeverTouchUserMapping() {
-        UserPrincipal user = new UserPrincipal(42L, "STAFF", Set.of());
+        UserPrincipal user = UserPrincipal.businessOnly(42L, "STAFF", Set.of(), Set.of());
         SourceConnection connection = SourceConnection.defaultFor("booking");
 
         OutboundIdentity shared = new SharedServiceAccountIdentityStrategy()

@@ -51,7 +51,8 @@ class ToolCatalogControllerTest {
     void toolsListIsServedToAuthenticatedUser() throws Exception {
         when(dynamicToolRegistry.descriptors())
                 .thenReturn(List.of(business("search_rooms", "查询指定时间段可用的会议室", null)));
-        when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(new UserPrincipal(7L, "STAFF", Set.of())));
+        when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(
+                UserPrincipal.businessOnly(7L, "STAFF", Set.of(), Set.of())));
 
         mockMvc.perform(get("/api/v1/tools")
                         .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))
@@ -64,7 +65,8 @@ class ToolCatalogControllerTest {
     void toolsListExposesOnlyBriefFields() throws Exception {
         when(dynamicToolRegistry.descriptors())
                 .thenReturn(List.of(business("cancel_booking", "取消指定预订", "booking:cancel")));
-        when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(new UserPrincipal(1L, "ADMIN", Set.of("*"))));
+        when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(
+                UserPrincipal.platformOnly(1L, "ADMIN", Set.of("ADMIN"), Set.of("*"))));
 
         String body = mockMvc.perform(get("/api/v1/tools")
                         .header("Authorization", "Bearer " + jwtService.issue(1L, "console")))
@@ -81,7 +83,8 @@ class ToolCatalogControllerTest {
 
     @Test
     void toolsListIncludesUnifiedBuiltinCapabilities() throws Exception {
-        when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(new UserPrincipal(7L, "STAFF", Set.of())));
+        when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(
+                UserPrincipal.businessOnly(7L, "STAFF", Set.of(), Set.of())));
 
         mockMvc.perform(get("/api/v1/tools")
                         .header("Authorization", "Bearer " + jwtService.issue(7L, "console")))

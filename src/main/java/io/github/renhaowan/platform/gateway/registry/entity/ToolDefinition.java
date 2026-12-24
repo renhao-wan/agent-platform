@@ -76,6 +76,13 @@ public class ToolDefinition {
 
     private Integer confirmOverridden;
 
+    /** 契约移除权限声明后待管理员确认；确认前沿用 retainedRequiredPermission 保持 fail-closed */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer permissionReviewRequired;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String retainedRequiredPermission;
+
     private Integer enabled;
 
     /** 契约中是否仍声明该工具：同步负责置 0/1，人工治理字段与它互不覆盖 */
@@ -85,12 +92,30 @@ public class ToolDefinition {
 
     private LocalDateTime updatedAt;
 
-    /** 生效的权限要求：管理员显式设置优先，否则取契约声明；NULL/空表示全员可用。 */
+    /** 生效的权限要求：管理员显式设置优先，否则在权限待确认时沿用上次权限，最后取契约声明。 */
     public String effectiveRequiredPermission() {
         if (permissionOverridden != null && permissionOverridden == 1) {
             return blankToNull(requiredPermission);
         }
+        if (permissionReviewRequired != null && permissionReviewRequired == 1) {
+            String retained = blankToNull(retainedRequiredPermission);
+            if (retained != null) {
+                return retained;
+            }
+        }
         return blankToNull(contractRequiredPermission);
+    }
+
+    /** 生效权限的来源：manual / contract / retained / null。 */
+    public String effectivePermissionOrigin() {
+        if (permissionOverridden != null && permissionOverridden == 1) {
+            return blankToNull(requiredPermission) == null ? null : "manual";
+        }
+        if (permissionReviewRequired != null && permissionReviewRequired == 1
+                && blankToNull(retainedRequiredPermission) != null) {
+            return "retained";
+        }
+        return blankToNull(contractRequiredPermission) == null ? null : "contract";
     }
 
     /** 生效的确认要求：管理员显式设置优先，否则取契约声明。 */

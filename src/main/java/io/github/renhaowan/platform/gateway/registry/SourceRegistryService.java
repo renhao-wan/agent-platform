@@ -67,4 +67,10 @@ public interface SourceRegistryService {
 
     /** 管理端下线来源：状态置 RETIRED，名下工具立即软下线。配置管理的来源拒绝下线。 */
     boolean retire(String sourceKey);
+
+    /**
+     * 彻底删除已下线的管理端来源及其工具、连接配置、凭证、业务映射与个人令牌。
+     * 不存在返回 false；配置管理的来源或尚未下线的来源抛 {@link SourceConflictException}。
+     */
+    boolean purge(String sourceKey);
 }

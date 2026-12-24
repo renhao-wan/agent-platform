@@ -114,6 +114,7 @@ docker exec agent-platform-postgres psql -U postgres -d agent_platform \
 | `platform.contract.sync` → `platform_contract_sync_total` | Counter | `source`, `result` | 契约对账次数（OK / FAILED / CONFLICT / BUSY） |
 | `platform.contract.sync.duration` → `platform_contract_sync_duration_seconds_*` | Timer | `source`, `result` | 契约对账耗时 |
 | `platform.contract.breaking` → `platform_contract_breaking_total` | Counter | `source`, `type` | 契约破坏性变更（只告警不阻断） |
+| `platform.retention.cleaned` → `platform_retention_cleaned_total` | Counter | `category` | 按保留期清理的过期记录数（audit / chat-sessions / chat-messages / checkpoints / llm-usage / bind-codes / oauth-states） |
 
 > P95 告警依赖 `_bucket`：`application.yml` 的 `management.metrics.distribution.percentiles-histogram` 已为上述 Timer 与 `http.server.requests` 开启；新增参与 P95 的 Timer 时要同步加进去。Micrometer 默认桶上限约 30s，`maximum-expected-value` 已把 `platform.llm.duration` 放宽到 120s、`platform.chat.duration` 放宽到 300s，避免长耗时样本落进 `+Inf` 造成 P95 低报；新增长耗时 Timer 时同样要按超时上限设置。
 

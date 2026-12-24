@@ -1,8 +1,10 @@
 package io.github.renhaowan.platform.agent.auth;
 
+import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.common.ApiResponse;
 import io.github.renhaowan.platform.common.PageQuery;
 import io.github.renhaowan.platform.common.PageResult;
+import io.github.renhaowan.platform.maintenance.RetentionCleanupService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.util.List;
@@ -20,8 +22,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 角色与权限管理（管理端）：角色 CRUD、角色权限矩阵、权限目录、审计日志。
- * <p>权限码目录 = 平台内置（PlatformPermission）+ 业务契约/工具治理声明 + 已失效残留。
+ * 平台角色与平台管理权限（管理后台）：角色 CRUD、平台权限矩阵、静态权限目录、审计日志。
+ * 只处理 PlatformPermission，业务工具权限由 /admin/business-roles 管理。
  */
 @RestController
 @RequestMapping("/admin/rbac")
@@ -41,20 +43,23 @@ public class RbacAdminController {
                                     String description) {
     }
 
+    public record AuditRetentionView(int retentionDays) {
+    }
+
     private final RbacService rbacService;
     private final RbacAuditService auditService;
+    private final RetentionCleanupService retentionCleanupService;
 
     @GetMapping("/roles")
-    @RequiresPermission({"admin:rbac", "admin:users"})
     public ApiResponse<List<RbacService.RoleView>> roles() {
-        return ApiResponse.ok(rbacService.listRoles());
+        return ApiResponse.ok(rbacService.listPlatformRoles());
     }
 
     @PostMapping("/roles")
     public ResponseEntity<ApiResponse<RbacService.RoleView>> createRole(
             @RequestBody @Valid RoleCreateRequest request) {
         try {
-            return ResponseEntity.ok(ApiResponse.ok(rbacService.createRole(
+            return ResponseEntity.ok(ApiResponse.ok(rbacService.createPlatformRole(
                     new RbacService.RoleCommand(request.code(), request.name(), request.description()))));
         } catch (IllegalArgumentException e) {
             return error(e);
@@ -65,7 +70,7 @@ public class RbacAdminController {
     public ResponseEntity<ApiResponse<RbacService.RoleView>> updateRole(@PathVariable String code,
             @RequestBody @Valid RoleUpdateRequest request) {
         try {
-            return ResponseEntity.ok(ApiResponse.ok(rbacService.updateRole(code,
+            return ResponseEntity.ok(ApiResponse.ok(rbacService.updatePlatformRole(code,
                     new RbacService.RoleUpdateCommand(request.name(), request.description()))));
         } catch (IllegalArgumentException e) {
             return error(e);
@@ -75,7 +80,7 @@ public class RbacAdminController {
     @DeleteMapping("/roles/{code}")
     public ResponseEntity<ApiResponse<Void>> deleteRole(@PathVariable String code) {
         try {
-            rbacService.deleteRole(code);
+            rbacService.deletePlatformRole(code);
             return ResponseEntity.ok(ApiResponse.ok());
         } catch (IllegalArgumentException e) {
             return error(e);
@@ -86,7 +91,7 @@ public class RbacAdminController {
     public ResponseEntity<ApiResponse<Void>> updatePermissions(@PathVariable String code,
                                                                @RequestBody PermissionsBody body) {
         try {
-            rbacService.replacePermissions(code, body == null ? null : body.permissions());
+            rbacService.replacePlatformPermissions(code, body == null ? null : body.permissions());
         } catch (IllegalArgumentException e) {
             return error(e);
         }
@@ -95,7 +100,7 @@ public class RbacAdminController {
 
     @GetMapping("/permissions")
     public ApiResponse<RbacService.PermissionCatalogView> permissions() {
-        return ApiResponse.ok(rbacService.permissionCatalog());
+        return ApiResponse.ok(rbacService.platformPermissionCatalog());
     }
 
     @GetMapping("/audit")
@@ -104,6 +109,18 @@ public class RbacAdminController {
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
         return ApiResponse.ok(auditService.page(PageQuery.of(page, size)));
+    }
+
+    @GetMapping("/audit/retention")
+    @RequiresPermission("admin:audit")
+    public ApiResponse<AuditRetentionView> auditRetention() {
+        return ApiResponse.ok(new AuditRetentionView(retentionCleanupService.auditRetentionDays()));
+    }
+
+    @PostMapping("/audit/purge")
+    @RequiresPermission("admin:audit")
+    public ApiResponse<RetentionCleanupService.AuditPurgeResult> purgeAudit() {
+        return ApiResponse.ok(retentionCleanupService.purgeExpiredAudit());
     }
 
     private static <T> ResponseEntity<ApiResponse<T>> error(IllegalArgumentException e) {

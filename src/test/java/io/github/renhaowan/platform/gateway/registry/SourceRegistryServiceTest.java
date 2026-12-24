@@ -48,6 +48,7 @@ class SourceRegistryServiceTest {
     private final ToolSourceMapper sourceMapper = mock(ToolSourceMapper.class);
     private final ToolRegistryService registryService = mock(ToolRegistryService.class);
     private final SourceConnectionService connectionService = mock(SourceConnectionService.class);
+    private final SourcePurgeService purgeService = mock(SourcePurgeService.class);
     private final AuthStrategyRegistry strategyRegistry = new AuthStrategyRegistry(List.of(
             new NoneAuthStrategy(), new StaticHeaderAuthStrategy(),
             new FormLoginTokenAuthStrategy(new ForwardProperties(), new DynamicTokenCache())));
@@ -70,7 +71,7 @@ class SourceRegistryServiceTest {
                 new SourceCommandService(sourceMapper, connectionService, credentials, lifecycle);
         SourceConfigSeedService seed =
                 new SourceConfigSeedService(gatewayProperties, sourceMapper, connectionService, lifecycle);
-        return new SourceRegistryServiceImpl(seed, commands, sourceMapper);
+        return new SourceRegistryServiceImpl(seed, commands, sourceMapper, purgeService);
     }
 
     private GatewayProperties.Source configSource(String id, String url) {
@@ -905,6 +906,13 @@ class SourceRegistryServiceTest {
                 eq("booking"), eq(SourceConnectionService.PURPOSE_INVOKE),
                 eq(FormLoginTokenAuthStrategy.TYPE), pubCaptor.capture(), secCaptor.capture());
         assertThat(secCaptor.getValue()).containsEntry("password", "new-pw");
+    }
+
+    @Test
+    void purgeDelegatesToPurgeService() {
+        when(purgeService.purge("expense")).thenReturn(true);
+        assertThat(service().purge("expense")).isTrue();
+        verify(purgeService).purge("expense");
     }
 
     @Test

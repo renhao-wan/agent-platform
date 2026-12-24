@@ -27,7 +27,8 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 登录端到端（HTTP 层）：成功签发 {token, roles, permissions}；密码错误/用户不存在 → 401。
+ * 登录端到端（HTTP 层）：成功签发 {token, platformRoles, businessRoles, platformPermissions,
+ * businessPermissions}；密码错误/用户不存在 → 401。
  */
 @SpringBootTest(properties = {
         "spring.sql.init.mode=never",
@@ -67,15 +68,17 @@ class AuthControllerTest {
         when(appUserMapper.selectOne(any())).thenReturn(user("admin", ADMIN_HASH));
         when(userIdentityService.findUserId("platform", "admin")).thenReturn(Optional.of(2L));
         when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(
-                new UserPrincipal(2L, "admin", Set.of("ADMIN"), Set.of("*"))));
+                UserPrincipal.platformOnly(2L, "admin", Set.of("ADMIN"), Set.of("*"))));
 
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"admin\",\"password\":\"admin123\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isNotEmpty())
-                .andExpect(jsonPath("$.roles[0]").value("ADMIN"))
-                .andExpect(jsonPath("$.permissions[0]").value("*"))
+                .andExpect(jsonPath("$.platformRoles[0]").value("ADMIN"))
+                .andExpect(jsonPath("$.platformPermissions[0]").value("*"))
+                .andExpect(jsonPath("$.businessRoles").isArray())
+                .andExpect(jsonPath("$.businessPermissions").isArray())
                 .andExpect(jsonPath("$.role").doesNotExist());
     }
 
@@ -84,7 +87,7 @@ class AuthControllerTest {
         when(appUserMapper.selectOne(any())).thenReturn(user("staff01", STAFF_HASH));
         when(userIdentityService.findUserId("platform", "staff01")).thenReturn(Optional.of(2L));
         when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(
-                new UserPrincipal(2L, "staff01", Set.of(), Set.of())));
+                UserPrincipal.platformOnly(2L, "staff01", Set.of(), Set.of())));
 
         String body = mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -92,7 +95,8 @@ class AuthControllerTest {
                 .andReturn().getResponse().getContentAsString();
 
         JsonNode json = MAPPER.readTree(body);
-        assertThat(json.path("roles").isArray()).isTrue();
+        assertThat(json.path("platformRoles").isArray()).isTrue();
+        assertThat(json.path("businessRoles").isArray()).isTrue();
         assertThat(json.has("role")).isFalse();
         assertThat(jwtService.parse(json.path("token").asText()).uid()).isEqualTo(2L);
     }
@@ -124,7 +128,7 @@ class AuthControllerTest {
         when(appUserMapper.selectOne(any())).thenReturn(user("admin", LEGACY_ADMIN_HASH));
         when(userIdentityService.findUserId("platform", "admin")).thenReturn(Optional.of(2L));
         when(rbacService.loadPrincipal(2L)).thenReturn(Optional.of(
-                new UserPrincipal(2L, "admin", Set.of(), Set.of())));
+                UserPrincipal.platformOnly(2L, "admin", Set.of(), Set.of())));
 
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

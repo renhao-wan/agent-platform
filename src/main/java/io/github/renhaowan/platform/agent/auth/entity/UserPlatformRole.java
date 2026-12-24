@@ -5,10 +5,10 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
-/** 用户-角色绑定（app_user_role，复合主键 user_id + role_code）。 */
+/** 用户-平台角色绑定（app_user_platform_role，复合主键 user_id + role_code）。 */
 @Data
-@TableName("app_user_role")
-public class AppUserRole {
+@TableName("app_user_platform_role")
+public class UserPlatformRole {
 
     @TableId(type = IdType.INPUT)
     private Long userId;

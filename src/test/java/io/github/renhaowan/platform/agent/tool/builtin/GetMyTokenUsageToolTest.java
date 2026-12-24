@@ -18,7 +18,7 @@ class GetMyTokenUsageToolTest {
     @Mock
     private AgentSessionService sessionService;
 
-    private final UserPrincipal user = new UserPrincipal(7L, "staff01", java.util.Set.of(), java.util.Set.of());
+    private final UserPrincipal user = UserPrincipal.businessOnly(7L, "staff01", java.util.Set.of(), java.util.Set.of());
 
     @Test
     void defaultsToTodayAndReportsOwnUsage() {

@@ -43,6 +43,8 @@ ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS contract_require_confirm SM
 ALTER TABLE tool_definition DROP COLUMN IF EXISTS trigger_keywords;
 ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS permission_overridden SMALLINT NOT NULL DEFAULT 0;
 ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS confirm_overridden SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS permission_review_required SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS retained_required_permission VARCHAR(128) NULL;
 ALTER TABLE tool_definition ALTER COLUMN enabled SET DEFAULT 0;
 
 -- 每个契约来源的最近一次对账结果（last-known-good 与失败原因都落库，重启不丢）
@@ -204,34 +206,58 @@ CREATE TABLE IF NOT EXISTS app_user (
     created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uk_app_user_username UNIQUE (username)
 );
--- 旧库清理：角色归属改存 app_user_role（开发阶段不做数据迁移）
+-- 旧库清理：角色归属改存平台/业务两套用户-角色关系表（开发阶段不做数据迁移）
 ALTER TABLE app_user DROP COLUMN IF EXISTS role;
 
--- RBAC：角色、角色-权限映射与用户-角色绑定（多对多）。
--- 权限码由平台内置（admin:*）、业务契约声明与管理员工具治理配置共同构成。
-CREATE TABLE IF NOT EXISTS app_role (
+-- 两个独立授权域：平台角色（管理后台 RBAC）与业务角色（工具调用权限）。
+-- 权限码来源：平台权限来自代码 PlatformPermission；业务权限来自工具生效权限要求，随契约对账变化。
+CREATE TABLE IF NOT EXISTS app_platform_role (
     code        VARCHAR(32)  NOT NULL PRIMARY KEY,
     name        VARCHAR(64)  NOT NULL,
     description VARCHAR(255) NULL,
-    builtin     SMALLINT     NOT NULL DEFAULT 1,
+    builtin     SMALLINT     NOT NULL DEFAULT 0,
     seeded      SMALLINT     NOT NULL DEFAULT 0,
     created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS app_role_permission (
+CREATE TABLE IF NOT EXISTS app_platform_role_permission (
     role_code       VARCHAR(32)  NOT NULL,
     permission_code VARCHAR(128) NOT NULL,
     PRIMARY KEY (role_code, permission_code)
 );
-CREATE INDEX IF NOT EXISTS idx_role_permission_code ON app_role_permission (permission_code);
+CREATE INDEX IF NOT EXISTS idx_platform_role_permission_code
+    ON app_platform_role_permission (permission_code);
 
--- 用户-角色多对多（取代早期单角色列）
-CREATE TABLE IF NOT EXISTS app_user_role (
+CREATE TABLE IF NOT EXISTS app_user_platform_role (
     user_id   BIGINT      NOT NULL,
     role_code VARCHAR(32) NOT NULL,
     PRIMARY KEY (user_id, role_code)
 );
-CREATE INDEX IF NOT EXISTS idx_user_role_role_code ON app_user_role (role_code);
+CREATE INDEX IF NOT EXISTS idx_user_platform_role_code ON app_user_platform_role (role_code);
+
+CREATE TABLE IF NOT EXISTS app_business_role (
+    code        VARCHAR(32)  NOT NULL PRIMARY KEY,
+    name        VARCHAR(64)  NOT NULL,
+    description VARCHAR(255) NULL,
+    builtin     SMALLINT     NOT NULL DEFAULT 0,
+    seeded      SMALLINT     NOT NULL DEFAULT 0,
+    created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS app_business_role_permission (
+    role_code       VARCHAR(32)  NOT NULL,
+    permission_code VARCHAR(128) NOT NULL,
+    PRIMARY KEY (role_code, permission_code)
+);
+CREATE INDEX IF NOT EXISTS idx_business_role_permission_code
+    ON app_business_role_permission (permission_code);
+
+CREATE TABLE IF NOT EXISTS app_user_business_role (
+    user_id   BIGINT      NOT NULL,
+    role_code VARCHAR(32) NOT NULL,
+    PRIMARY KEY (user_id, role_code)
+);
+CREATE INDEX IF NOT EXISTS idx_user_business_role_code ON app_user_business_role (role_code);
 
 -- RBAC 审计日志：角色增删改、角色权限变更、用户角色变更、用户启停
 CREATE TABLE IF NOT EXISTS rbac_audit_log (

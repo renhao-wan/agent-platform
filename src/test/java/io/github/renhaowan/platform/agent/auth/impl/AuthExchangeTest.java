@@ -88,15 +88,17 @@ class AuthExchangeTest {
         when(localProvider.verify(any())).thenReturn(Optional.of("admin"));
         when(userIdentityService.findUserId("platform", "admin")).thenReturn(Optional.of(1L));
         when(rbacService.loadPrincipal(1L)).thenReturn(Optional.of(
-                new UserPrincipal(1L, "admin", Set.of("ADMIN"), Set.of("*"))));
+                UserPrincipal.platformOnly(1L, "admin", Set.of("ADMIN"), Set.of("*"))));
 
         AuthService.LoginResult result = service.login("admin", "admin123");
 
         JwtService.TokenClaims claims = jwtService.parse(result.token());
         assertThat(claims.uid()).isEqualTo(1L);
         assertThat(claims.clientId()).isEqualTo("console");
-        assertThat(result.roles()).containsExactly("ADMIN");
-        assertThat(result.permissions()).containsExactly("*");
+        assertThat(result.platformRoles()).containsExactly("ADMIN");
+        assertThat(result.platformPermissions()).containsExactly("*");
+        assertThat(result.businessRoles()).isEmpty();
+        assertThat(result.businessPermissions()).isEmpty();
         verify(localProvider).verify(any());
         verify(userIdentityService).findUserId("platform", "admin");
     }
@@ -141,15 +143,16 @@ class AuthExchangeTest {
         when(feishuProvider.verify(any())).thenReturn(Optional.of("ou_123"));
         when(userIdentityService.findUserId("feishu", "ou_123")).thenReturn(Optional.of(7L));
         when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(
-                new UserPrincipal(7L, "STAFF", Set.of("booking:list"))));
+                UserPrincipal.businessOnly(7L, "STAFF", Set.of("STAFF"), Set.of("booking:list"))));
 
         AuthService.ExchangeResult result = service.exchange(request());
 
         JwtService.TokenClaims claims = jwtService.parse(result.token());
         assertThat(claims.uid()).isEqualTo(7L);
         assertThat(claims.clientId()).isEqualTo("feishu-app");
-        assertThat(result.roles()).containsExactly("STAFF");
-        assertThat(result.permissions()).containsExactly("booking:list");
+        assertThat(result.platformRoles()).isEmpty();
+        assertThat(result.businessRoles()).containsExactly("STAFF");
+        assertThat(result.businessPermissions()).containsExactly("booking:list");
         assertThat(result.provider()).isEqualTo("feishu");
     }
 }

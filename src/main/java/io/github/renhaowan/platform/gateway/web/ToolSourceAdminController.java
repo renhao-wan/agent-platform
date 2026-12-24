@@ -142,6 +142,15 @@ public class ToolSourceAdminController {
         return ResponseEntity.ok(ApiResponse.ok());
     }
 
+    /** 彻底删除已下线的管理端来源及其工具、连接配置、凭证、映射与个人令牌。 */
+    @DeleteMapping("/{sourceKey}/permanent")
+    public ResponseEntity<ApiResponse<Void>> purge(@PathVariable String sourceKey) {
+        if (!sourceRegistryService.purge(sourceKey)) {
+            return ResponseEntity.status(404).body(ApiResponse.error(404, "来源不存在：" + sourceKey));
+        }
+        return ResponseEntity.ok(ApiResponse.ok());
+    }
+
     @PostMapping("/sync")
     public ApiResponse<List<ContractSyncService.SyncReport>> syncAll() {
         return ApiResponse.ok(contractSyncService.syncAll());

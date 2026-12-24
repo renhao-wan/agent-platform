@@ -237,6 +237,22 @@ class ToolSourceAdminControllerTest {
     }
 
     @Test
+    void purgeRequiresRetiredAdminSourceAnd404WhenMissing() throws Exception {
+        when(registry.purge("missing")).thenReturn(false);
+        when(registry.purge("active")).thenThrow(new SourceConflictException("请先下线来源，再彻底删除"));
+        when(registry.purge("expense")).thenReturn(true);
+
+        mvc.perform(delete("/admin/sources/missing/permanent"))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/admin/sources/active/permanent"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("先下线")));
+        mvc.perform(delete("/admin/sources/expense/permanent"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void syncMissingOrRetiredSourceReturns404() throws Exception {
         when(sync.syncByKey("gone")).thenReturn(Optional.empty());
 

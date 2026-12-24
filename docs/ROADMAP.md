@@ -98,7 +98,7 @@
   - `TINYINT` 布尔标记（`enabled` / `present` / `require_confirm` / `status` / `builtin` / `seeded`）：实体里都是 `Integer`（`ToolDefinition.java:48-60`、`AppUser.java:33`），**用 `SMALLINT` 保持 Java 不变**；若改用 `BOOLEAN` 必须同步把实体与读取处改成 `Boolean`，二选一不可只改 DDL。
   - `input_schema JSON`：实体里是 `String`（`ToolDefinition.java:46`），PG 的 `json` 列对 varchar 参数会报类型不匹配 → **改 `TEXT`**（代码本来当字符串用），不要照搬 JSON 列。
   - `ENGINE / CHARSET / COMMENT / UNIQUE KEY / INDEX` 内联写法全部改 PG 语法。
-- 最终列核对（以当前 `schema.sql` 的最终形态为准）：`tool_definition`（含 source_key、contract_hash、present、enabled、contract_required_permission、contract_require_confirm、required_permission、require_confirm、permission_overridden、confirm_overridden；决策 16 已删除 auth_header_name/value）、`tool_source`、`source_connection`、`source_credential`、`user_token`、`user_token_bind_code`（决策 16 新增）、`chat_session`（user_id）、`chat_message`（tool_arguments）、`checkpoint`、`llm_usage`、`app_user`、`app_role`、`app_role_permission`。
+- 最终列核对（以当前 `schema.sql` 的最终形态为准）：`tool_definition`（含 source_key、contract_hash、present、enabled、contract_required_permission、contract_require_confirm、required_permission、require_confirm、permission_overridden、confirm_overridden、permission_review_required、retained_required_permission；决策 16 已删除 auth_header_name/value）、`tool_source`、`source_connection`、`source_credential`、`user_token`、`user_token_bind_code`（决策 16 新增）、`chat_session`（user_id）、`chat_message`（tool_arguments）、`checkpoint`、`llm_usage`、`app_user`、`app_platform_role`、`app_platform_role_permission`、`app_user_platform_role`、`app_business_role`、`app_business_role_permission`、`app_user_business_role`（决策 19 拆分两套授权域）。
 
 ### 1.4 data.sql 与查询适配
 
@@ -244,9 +244,9 @@
 
 ---
 
-## 附：暂缓待补项（2026-12-20 记录）
+## 附：暂缓待补项与后续重点
 
-阶段 2 落地后识别出的两处缺口，先记录、后面补。
+以下记录暂缓补齐的缺口与下一阶段功能重点，状态随进展更新。
 
 ### A. 账号与关系的自动化维护（新员工入职 / 离职）
 
@@ -264,6 +264,8 @@
 - 飞书绑定自动化：按飞书通讯录的邮箱/手机号匹配平台账号，或「首次对话申请 → 管理员确认」；
 - 映射批量生成：真实后台导出用户号 → CSV 导入；若两边共用同一套工号/账号中心，按工号自动对应；
 - 阶段 0.1 先问清真实后台的用户号怎么取、能否批量导出，决定走导入还是自动生成。
+
+> **2026-12-23 讨论记录（暂不实施，后续单独讨论）**：一个飞书组织只配置一个机器人，但机器人收到的每个私聊都带不同 `open_id`，员工平台身份仍需**每人首次映射一次**；映射之后一直复用，权限、审计、会话、确认归属都依赖它。当前管理员手工绑定适合小团队，但面向企业全员时体验偏差；**邀请码不适合内部全员入口**，后续优先讨论「飞书应用可见范围 + 首次私聊自动创建普通员工账号/管理员确认」或「通讯录同步/批量导入」；具体方案待定，本轮不改代码。
 
 **管理后台与入口方案（2026-12-20 定；已落地，见决策 14）**：
 
@@ -322,3 +324,50 @@
 - 如需无人值守自动化，评估服务账号 / API Key（权限沿用现有 RBAC，密钥只存摘要、可停用/轮换），避免脚本保存个人密码；
 - 补修改密码与管理员重置密码接口及页面入口（确认是否需要旧密码校验、是否强制首次登录改密）；
 - 可选：提供轻量 CLI 脚本，封装登录、用户管理、映射 CSV 导入、入站身份绑定等常用操作。
+
+### D. 上下文预算管理与工具筛选（下一阶段核心功能重点，2026-12-23 记录）
+
+这两块应作为**同一个专项**推进：它们争的是同一份模型上下文预算。工具筛选决定哪些工具 Schema 进入 prompt，上下文管理决定系统提示、历史消息、工具观察和输出预留怎么分配；只分别优化任何一边，都无法控制整体 prompt 成本和模型选对率。原则是**先统一度量与预算，再选择具体策略**。
+
+**现状**：
+
+- **工具选择**：`ToolSelectionService` 已统一入口，`DefaultToolSelectionService` 当前把全部启用工具（业务 + 平台内置）全量物化为 `ToolCallback` 下发给模型；本地重新对账后有 82 个业务工具 + 4 个内置工具，若全部启用就是 86 个 schema 同时进入模型上下文。工具越多，prompt 体积、首字延迟、选错工具的概率都会上升；第一版关键词路由和按业务/内置分链已因破坏统一模型被删除（决策 04）。
+- **上下文管理**：`AgentRunner` 每轮只在进入 ReAct 循环前调用一次 `ContextTrimmer.trim`；当前用全局 `contextThreshold = 6000` 按“字符数 ÷ 2”粗估 token，超阈值时保留 system 前缀 + 最近 6 条消息 + 一条“早期对话条数/工具调用次数”的计数提示，具体细节依靠 `platform__recall_history` 按关键词调回；`checkpoint` 只是计数提示，不是事实或偏好摘要；历史读取最多最近 200 条；单次 HTTP 工具结果截断到 8KB。
+- **主要缺口**：
+  - 没有按模型配置上下文窗口和输出预留，`ContextTrimmer` 只估算消息文本，工具 Schema 不在估算范围内；开启工具多时，prompt 可能已经被工具清单占去大块，阈值却看不出来；
+  - 一轮只在开始时裁剪一次，ReAct 最多 8 步，过程中追加的多个工具结果（尤其一次决策并行调用多个工具）可能把上下文撑爆；
+  - 固定保留最近 6 条可能从中间截断“用户提问 → 模型决策 → 工具调用 → 工具结果 → 回答”的完整回合；
+  - 工具结果缺少 token 配额和优先级区分，最新结果、错误/权限拒绝/确认结果与旧结果没有区分保留；
+  - 工具选择与上下文管理没有共享预算，选择器不知道剩余空间，上下文也不知道工具 Schema 占了多少；
+  - 历史调回目前是 `ILIKE` 按时间取前若干条，没有相关性排序；温层 checkpoint 不承载关键结论。
+
+**目标**：
+
+在现有“裁剪 + 工具调回历史”的基础上，把上下文管理升级为**每次调用模型前的统一上下文预算与组装层**，并让工具筛选在同一预算内工作：工具数量增长、长会话、多步工具调用和大工具返回下，仍能控制 prompt 成本、提升工具选对率，且不丢失当前任务关键状态（当前用户请求、最新工具结果/错误/权限拒绝/确认结果）。
+
+**约束**：
+
+- 只从统一 `ToolDescriptor` / `ToolCatalogService.candidates()` 构建索引与做选择，不按业务/内置拆链；
+- 关键词、索引配置或选择策略不写回工具模型、契约、工具表和管理目录，不为选择器改写工具描述；
+- 权限闸门 2、人工确认、失败回喂 `isError` 语义不变；筛选不能把“无权限”伪装成“没有这个能力”；
+- 平台不编码业务语义：工具结果压缩、截断和上下文驱逐只按通用长度、结构与优先级规则处理，不按业务词写特判（不变量 4）；
+- 工具调用与对应结果必须成对保留；当前用户请求和最新工具观察优先保留；
+- 先不引入每轮 LLM 摘要或向量库：先做确定性预算、组装与观测；历史检索升级按 `MEMORY-STRATEGY.md` 的触发信号再走全文索引或向量检索；
+- 先建立可复跑基线（启用工具数、工具 Schema token、prompt token、选择命中/错误率、裁剪次数、延迟、最大工具返回分布），再选方案，不盲目堆算子；
+- 新增模型上下文窗口等配置时同步更新管理后台「模型配置」、`application.yml` 与文档口径。
+
+**后续方向（分阶段实施）**：
+
+1. **基线观测**：在真实对话中拆分统计系统提示、工具 Schema、历史消息、本轮工具观察、输出预留各占多少 token，并与模型返回的 `promptTokens` 对照；记录长会话和多次工具调用的实际分布，形成可复跑基线。
+2. **统一上下文预算与组装**：为模型配置上下文窗口和输出预留；统一 token 估算覆盖系统提示、工具 Schema、普通消息与 `ToolResponseMessage`；每次 `planner.decide` 前执行上下文组装/预算检查，而不是一轮只裁一次；超预算时按优先级收缩（旧工具观察 → 更早历史 → 工具 Schema 候选 → 调回结果），不拆工具调用对、不牺牲当前请求和最新结果；工具结果按 token 预算做通用截断/压缩并保留完整落库与历史调回入口；补充裁剪、压缩、预算使用率等指标。
+3. **工具筛选**：在统一候选通道上落地检索/排序、分层或延迟加载、会话上下文相关的候选缩减与缓存；`ToolSelectionService` 同时返回所选工具及其 Schema token 成本，与上下文组装层共享预算；权限要求仍完整披露，验收同时看选对率、权限提示完整性、Schema token 占用与延迟。
+4. **历史与温层增强**：历史调回增加结果 token 上限、相关性/时间排序；checkpoint 从纯计数升级为裁剪边界与可检索线索（先做确定性规则，不做每轮 LLM 摘要）；后续按 `MEMORY-STRATEGY.md` 的触发信号再评估 PostgreSQL 全文索引或向量检索。
+
+**验收口径**：
+
+- 长会话、连续多步工具调用、单次多个工具并发调用、超大工具返回等场景下均不超过模型上下文窗口，且不出现工具调用与结果被截断分离；
+- 86 个左右工具的极端情况具备明确的 Schema token 基线与预算上限，不能说“启用全部工具”直接撑爆上下文；
+- 工具筛选启用后，权限闸门 2、人工确认与 `isError` 失败回喂语义不变，无权限工具仍能让模型得到正确结论；
+- 基线指标可复跑，有对应单元测试/集成测试覆盖预算裁剪、工具对保留、超大结果、历史调回和筛选不改变执行边界。
+
+> 上下文预算与工具筛选落地后，核心对话功能基本闭环；飞书首次身份绑定优化、部署上线与运维收尾仍按本 ROADMAP 各自阶段推进。

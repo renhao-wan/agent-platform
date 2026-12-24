@@ -10,7 +10,7 @@ public interface AuthService {
     /**
      * 控制台登录：校验本地账号密码。
      *
-     * @return token 只证明身份（uid + cid=console）；roles/permissions 供前端渲染入口与操作差异
+     * @return token 只证明身份（uid + cid=console）；平台/业务角色与权限供前端渲染入口与操作差异
      * @throws InvalidCredentialsException 用户名或密码错误 / 账号已停用
      */
     LoginResult login(String username, String password);
@@ -25,10 +25,12 @@ public interface AuthService {
      */
     ExchangeResult exchange(ExchangeRequest request);
 
-    record LoginResult(String token, Set<String> roles, Set<String> permissions) {
+    record LoginResult(String token, Set<String> platformRoles, Set<String> businessRoles,
+                       Set<String> platformPermissions, Set<String> businessPermissions) {
     }
 
-    record ExchangeResult(String token, Set<String> roles, Set<String> permissions,
+    record ExchangeResult(String token, Set<String> platformRoles, Set<String> businessRoles,
+                          Set<String> platformPermissions, Set<String> businessPermissions,
                           String clientId, String provider) {
     }
 }

@@ -5,10 +5,8 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * RBAC：用户多角色（app_user_role）+ 角色-权限映射（app_role_permission）。
- * <p>JWT 只证明身份（uid），角色与权限每次请求从库加载——停用、降权在下一个请求生效。
- * 权限码由平台内置（{@link PlatformPermission}）与业务契约/工具治理声明共同构成，
- * 平台只存储与比对，不解释业务语义。
+ * 两套独立授权域：平台角色（管理后台静态权限）与业务角色（工具调用权限）。
+ * <p>账号共用，角色与权限集合分开加载、分开匹配；平台 {@code *} 不包含业务权限，反之亦然。
  */
 public interface RbacService {
 
@@ -16,29 +14,37 @@ public interface RbacService {
 
     Optional<UserPrincipal> loadPrincipal(long uid);
 
-    Set<String> rolesOfUser(long uid);
+    Set<String> platformRolesOfUser(long uid);
 
-    Set<String> permissionsOfRole(String role);
+    Set<String> businessRolesOfUser(long uid);
 
-    Set<String> permissionsOfRoles(Set<String> roles);
+    Set<String> platformPermissionsOfRoles(Set<String> roles);
 
-    List<RoleView> listRoles();
+    Set<String> businessPermissionsOfRoles(Set<String> roles);
 
-    RoleView createRole(RoleCommand command);
+    List<RoleView> listPlatformRoles();
 
-    RoleView updateRole(String code, RoleUpdateCommand command);
+    RoleView createPlatformRole(RoleCommand command);
 
-    void deleteRole(String code);
+    RoleView updatePlatformRole(String code, RoleUpdateCommand command);
 
-    /**
-     * 覆盖式更新某角色的权限集合；权限码须符合 {@link PermissionCodes} 格式。
-     *
-     * @throws IllegalArgumentException 角色不存在或权限码非法
-     */
-    void replacePermissions(String roleCode, Set<String> permissions);
+    void deletePlatformRole(String code);
 
-    /** 权限目录：平台管理 / 各业务来源 / 已失效 三组只读聚合。 */
-    PermissionCatalogView permissionCatalog();
+    void replacePlatformPermissions(String roleCode, Set<String> permissions);
+
+    PermissionCatalogView platformPermissionCatalog();
+
+    List<RoleView> listBusinessRoles();
+
+    RoleView createBusinessRole(RoleCommand command);
+
+    RoleView updateBusinessRole(String code, RoleUpdateCommand command);
+
+    void deleteBusinessRole(String code);
+
+    void replaceBusinessPermissions(String roleCode, Set<String> permissions);
+
+    PermissionCatalogView businessPermissionCatalog();
 
     record RoleCommand(String code, String name, String description) {
     }
@@ -50,6 +56,10 @@ public interface RbacService {
                     Set<String> permissions, long userCount) {
     }
 
+    /**
+     * 权限项。source：platform / contract / manual / mixed / retained / stale。
+     * 业务权限的 referencedByTools 表示当前引用该权限码的在场工具数量。
+     */
     record PermissionItem(String code, String name, String description, String source,
                           int referencedByTools, boolean stale) {
     }

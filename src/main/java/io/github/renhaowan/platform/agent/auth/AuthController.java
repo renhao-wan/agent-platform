@@ -9,7 +9,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 用户登录与身份交换入口。
  * <ul>
- *   <li>{@code POST /api/v1/auth/login} {username,password} → {token, roles, permissions}（管理后台，cid=console）；</li>
+ *   <li>{@code POST /api/v1/auth/login} {username,password} → {token, platformRoles, businessRoles,
+ *       platformPermissions, businessPermissions}（管理后台，cid=console）；</li>
  *   <li>{@code POST /api/v1/auth/exchange} {provider, ..., clientId, clientSecret} → 外部身份换平台 JWT
  *       （调用方凭证 + 已验签外部身份；未绑定或停用 → 401）。</li>
  * </ul>

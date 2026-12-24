@@ -114,7 +114,7 @@ class AuthInterceptorTest {
 
     @Test
     void afterConcurrentHandlingStartedClearsContext() throws Exception {
-        UserContext.set(new UserPrincipal(7L, "zhang", Set.of("STAFF"), Set.of()));
+        UserContext.set(UserPrincipal.businessOnly(7L, "zhang", Set.of("STAFF"), Set.of()));
         assertThat(UserContext.get()).isNotNull();
 
         interceptor.afterConcurrentHandlingStarted(request("/api/v1/chat", null),
@@ -146,7 +146,7 @@ class AuthInterceptorTest {
     @Test
     void plainApiHandlerOnlyRequiresLoginAndSetsContext() throws Exception {
         when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(
-                new UserPrincipal(7L, "zhang", Set.of("STAFF"), Set.of())));
+                UserPrincipal.businessOnly(7L, "zhang", Set.of("STAFF"), Set.of())));
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         boolean allowed = interceptor.preHandle(request("/api/v1/me", jwtService.issue(7L, "feishu")), response,
@@ -163,7 +163,7 @@ class AuthInterceptorTest {
     @Test
     void missingPermissionYields403WithCodeText() throws Exception {
         when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(
-                new UserPrincipal(7L, "zhang", Set.of("STAFF"), Set.of("booking:list"))));
+                UserPrincipal.businessOnly(7L, "zhang", Set.of("STAFF"), Set.of("booking:list"))));
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         boolean allowed = interceptor.preHandle(request("/admin/users", jwtService.issue(7L, "console")), response,
@@ -179,7 +179,7 @@ class AuthInterceptorTest {
         for (String granted : Set.of("*", "admin:users", "admin:*")) {
             UserContext.clear();
             when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(
-                    new UserPrincipal(7L, "zhang", Set.of("ADMIN"), Set.of(granted))));
+                    UserPrincipal.platformOnly(7L, "zhang", Set.of("ADMIN"), Set.of(granted))));
             MockHttpServletResponse response = new MockHttpServletResponse();
 
             boolean allowed = interceptor.preHandle(request("/admin/users", jwtService.issue(7L, "console")),
@@ -192,7 +192,7 @@ class AuthInterceptorTest {
     @Test
     void methodAnnotationOverridesClassAndIsOrSemantics() throws Exception {
         when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(
-                new UserPrincipal(7L, "a", Set.of("STAFF"), Set.of("admin:users"))));
+                UserPrincipal.platformOnly(7L, "a", Set.of("STAFF"), Set.of("admin:users"))));
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         boolean allowed = interceptor.preHandle(request("/admin/rbac/roles", jwtService.issue(7L, "console")),
@@ -204,7 +204,7 @@ class AuthInterceptorTest {
     @Test
     void classLevelAnnotationIsInheritedAndMethodOverridesIt() throws Exception {
         when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(
-                new UserPrincipal(7L, "a", Set.of("ADMIN"), Set.of("admin:audit"))));
+                UserPrincipal.platformOnly(7L, "a", Set.of("ADMIN"), Set.of("admin:audit"))));
         MockHttpServletResponse inherited = new MockHttpServletResponse();
         assertThat(interceptor.preHandle(request("/admin/x", jwtService.issue(7L, "console")), inherited,
                 handler(new AnnotatedTypeHandler(), "inherited"))).isFalse();
@@ -218,7 +218,7 @@ class AuthInterceptorTest {
     @Test
     void adminHandlerWithoutPermissionAnnotationIsRejected() throws Exception {
         when(rbacService.loadPrincipal(7L)).thenReturn(Optional.of(
-                new UserPrincipal(7L, "a", Set.of("ADMIN"), Set.of("*"))));
+                UserPrincipal.platformOnly(7L, "a", Set.of("ADMIN"), Set.of("*"))));
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         boolean allowed = interceptor.preHandle(request("/admin/undeclared", jwtService.issue(7L, "console")),

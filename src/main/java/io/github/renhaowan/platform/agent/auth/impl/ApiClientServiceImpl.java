@@ -3,6 +3,7 @@ package io.github.renhaowan.platform.agent.auth.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.CallerAuthStrategy;
+import io.github.renhaowan.platform.agent.auth.RbacAuditService;
 import io.github.renhaowan.platform.agent.auth.entity.ApiClient;
 import io.github.renhaowan.platform.agent.auth.mapper.ApiClientMapper;
 import io.github.renhaowan.platform.common.PageQuery;
@@ -14,6 +15,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -23,6 +25,7 @@ public class ApiClientServiceImpl implements ApiClientService {
 
     private final ApiClientMapper clientMapper;
     private final CallerAuthStrategyRegistry strategyRegistry;
+    private final RbacAuditService auditService;
 
     @Override
     public Optional<ApiClient> findEnabled(String clientId) {
@@ -118,6 +121,29 @@ public class ApiClientServiceImpl implements ApiClientService {
         client.setEnabled(enabled ? ApiClient.STATUS_ENABLED : 0);
         client.setUpdatedAt(LocalDateTime.now());
         clientMapper.updateById(client);
+        return true;
+    }
+
+    @Override
+    @Transactional
+    public boolean delete(String clientId) {
+        if (clientId == null || clientId.isBlank()) {
+            return false;
+        }
+        ApiClient client = clientMapper.selectById(clientId);
+        if (client == null) {
+            return false;
+        }
+        CallerAuthStrategy strategy = strategyRegistry.find(client.getAuthType()).orElse(null);
+        if (strategy == null || !strategy.manuallyToggleable()) {
+            throw new IllegalArgumentException("该调用方的认证方式由平台维护，不能删除");
+        }
+        if (client.getEnabled() != null && client.getEnabled() == ApiClient.STATUS_ENABLED) {
+            throw new IllegalArgumentException("请先停用调用方再删除");
+        }
+        clientMapper.deleteById(clientId);
+        auditService.record("client.delete", "client", clientId,
+                "删除调用方 " + clientId + "（历史会话与用量保留）", null);
         return true;
     }
 

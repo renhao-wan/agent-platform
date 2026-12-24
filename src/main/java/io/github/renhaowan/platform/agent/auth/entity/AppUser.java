@@ -7,7 +7,7 @@ import java.time.LocalDateTime;
 import lombok.Data;
 
 /**
- * 平台用户（app_user）。角色归属见 app_user_role；
+ * 平台用户（app_user）。平台角色见 app_user_platform_role，业务角色见 app_user_business_role；
  * 密码存 PBKDF2 摘要，历史 SHA-256 摘要仅在登录时兼容校验并原地升级。
  */
 @Data
@@ -15,7 +15,7 @@ import lombok.Data;
 public class AppUser {
 
     public static final String ROLE_ADMIN = "ADMIN";
-    public static final String ROLE_STAFF = "STAFF";
+    public static final String ROLE_BUSINESS_ADMIN = "BUSINESS_ADMIN";
     public static final int STATUS_ENABLED = 1;
 
     @TableId(type = IdType.AUTO)

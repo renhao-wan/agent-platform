@@ -78,7 +78,7 @@ class AgentRunnerTest {
     @Mock
     private AgentEventEmitter events;
 
-    private final UserPrincipal staff = new UserPrincipal(1L, "STAFF", Set.of());
+    private final UserPrincipal staff = UserPrincipal.businessOnly(1L, "STAFF", Set.of(), Set.of());
     private final ConfirmManager confirmManager = new ConfirmManagerImpl();
     private final AgentProperties properties = new AgentProperties();
     private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();

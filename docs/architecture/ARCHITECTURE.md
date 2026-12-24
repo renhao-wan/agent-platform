@@ -166,19 +166,19 @@
 
 ## 4. 用户权限：核心原则与三道闸门
 
-### 4.0 权限模型：RBAC（多角色 + 注解声明式鉴权）
+### 4.0 权限模型：两套授权域（平台角色 + 业务角色）
 
-JWT 只证明身份，不承载授权。token 只带 `uid` 与调用方标识 `cid`（+ iat/exp），不含角色或权限——两者都是服务端签发时确定的不变身份，角色与权限才是可变的服务端状态。角色是可变的服务端状态，写进 token 就意味着降权要等 token 过期，而常见实现又会退化成不可撤回的字符串。`AuthInterceptor` 每次请求解析 uid 后调用 `RbacService.loadPrincipal(uid)`，回库读 `app_user.status`、`app_user_role` 与 `app_role_permission`，合并用户全部角色的权限构造 `UserPrincipal(uid, username, roles, permissions, clientId)` 写入 `UserContext`。停用账号、收回权限都在下一个请求生效，不需要撤销接口、黑名单或 token version。
+JWT 只证明身份，不承载授权。token 只带 `uid` 与调用方标识 `cid`（+ iat/exp），不含角色或权限——两者都是服务端签发时确定的不变身份。`AuthInterceptor` 每次请求解析 uid 后调用 `RbacService.loadPrincipal(uid)`，回库分别读取平台域与业务域的角色和权限，构造 `UserPrincipal(uid, username, platformRoles, businessRoles, platformPermissions, businessPermissions, clientId)` 写入 `UserContext`。停用账号、收回权限都在下一个请求生效，不需要撤销接口、黑名单或 token version。
 
 登录与凭证：`JWT_SECRET` 至少 32 字节且必须显式注入，缺失或过短直接拒绝启动（不提供默认密钥），签名算法 HS256。凭证加密密钥 `CREDENTIAL_ENCRYPTION_KEY`（32 字节 Base64）同样始终必填，用于加密来源连接凭证与模型 API Key（AES-256-GCM，AAD 绑定来源/用途/模型能力，支持上一把密钥轮换与启动时幂等重加密）。密码用 PBKDF2-HMAC-SHA256 存储（随机盐、恒时比较），旧的 SHA-256 摘要只在登录成功时原地升级；同一用户名连续失败 5 次锁定 5 分钟，超限返回 429。Actuator 走独立管理端口 8081（`MANAGEMENT_PORT`），不与业务 8000 共用，`health` 默认不披露组件细节。
 
-数据模型：`app_user_role`（用户-角色多对多）→ `app_role`（角色元数据）→ `app_role_permission`（角色-权限映射）。内置角色 `admin`（默认权限 `*`）与 `staff`（默认空），管理员可新建/编辑/删除自定义角色（内置角色不可删改、被用户绑定的角色不可删）；用户可绑定多个角色，权限为各角色权限并集。`app_role.seeded` 是"默认权限只种一次"的标记：`RbacSeeder` 只在未种过时写入，管理员在界面改过之后重启不会复活默认值。停用用户或变更用户角色前由 `RbacGuard` 校验变更后仍至少保留一个启用且拥有 `admin:rbac`（或通配权限）的用户，保护按权限判定而非角色名，并禁止停用自己或修改自己的角色。关键变更（角色增删改、角色权限变更、用户角色变更、用户启停）写入 `rbac_audit_log`，管理端按 `admin:audit` 权限分页查看。
+数据模型：账号共用 `app_user`，授权拆成两套互不推导的表。平台域：`app_user_platform_role`（用户-平台角色多对多）→ `app_platform_role`（角色元数据）→ `app_platform_role_permission`（角色-平台权限映射）；业务域：`app_user_business_role` → `app_business_role` → `app_business_role_permission`（角色-业务工具权限映射）。内置平台角色 `ADMIN`（权限 `*`）；内置业务角色 `BUSINESS_ADMIN`（业务权限 `*`）——每域只内置一个管理员角色，其他角色由管理员按需创建；两域都支持自定义角色增删改（内置角色不可删改、被用户绑定的角色不可删），用户可分别绑定多个角色，同域权限取并集。`seeded` 是"默认权限只种一次"的标记：`RbacSeeder` 只在未种过时写入，管理员在界面改过之后重启不会复活默认值；同时为 `admin` 绑定平台 `ADMIN` + 业务 `BUSINESS_ADMIN`，`staff01` 不预置角色。停用用户或变更用户角色前由 `RbacGuard` 按平台域校验变更后仍至少保留一个启用且拥有 `admin:rbac`（或平台通配权限）的用户，并禁止停用自己或修改自己的角色。关键变更（角色增删改、角色权限变更、用户角色变更、用户启停）写入 `rbac_audit_log`，管理端按 `admin:audit` 权限分页查看。见 [决策 19](../decisions/19-平台授权与业务授权分离.md)。
 
-权限码：平台内置 10 个管理权限登记在 `PlatformPermission`——`admin:users`、`admin:rbac`、`admin:audit`、`admin:sources`、`admin:tools`、`admin:mappings`、`admin:identities`、`admin:user-tokens`、`admin:clients`、`admin:models`（对话调试等用户接口登录即可用，登录后可见页面由拥有的权限码决定）；业务权限来自工具契约声明或管理员治理配置（`booking:cancel`、`expense:approve`、`repair:assign`）。`*` 为全量通配，`前缀:*` 为前缀通配（如 `admin:*`），格式校验与匹配规则集中在 `PermissionCodes`。管理端提供角色 CRUD、角色-权限矩阵（覆盖式保存）与权限目录 `GET /admin/rbac/permissions`（按「平台管理 / 各业务来源 / 已失效」分组；被角色引用但当前无工具声明的权限码标为已失效，不自动删除）。
+权限码与接口：平台权限登记在 `PlatformPermission`，共 11 个——`admin:users`、`admin:rbac`、`admin:audit`、`admin:sources`、`admin:tools`、`admin:tool-permissions`、`admin:mappings`、`admin:identities`、`admin:user-tokens`、`admin:clients`、`admin:models`（对话调试等用户接口登录即可用，登录后可见页面由拥有的平台权限码决定）。管理端 `/admin/rbac/**`（需 `admin:rbac`）维护平台角色 CRUD、权限矩阵与平台权限目录 `GET /admin/rbac/permissions`。业务权限不静态登记，由在场工具当前生效权限要求（管理员覆盖或保留值优先，其次契约声明）按来源动态汇总，业务角色与目录接口 `/admin/business-roles/**`（需 `admin:tool-permissions`）维护；`GET /admin/business-roles/permissions` 按「业务系统 · 来源 / 已失效」分组，并标注来源：契约声明 / 管理员设置 / 混合来源 / 保留待确认。`*` 为全量通配，`前缀:*` 为前缀通配，格式校验与匹配规则集中在 `PermissionCodes`；平台 `*` 只代表全部平台权限，业务 `*` 只代表全部业务权限。用户管理 `PUT /admin/users/{id}/roles` 同时接收 `{platformRoles, businessRoles}` 单事务保存；`GET /admin/users/role-options` 提供两域角色选项，避免用户管理页依赖平台角色页权限。
 
-权限粒度仍在操作上。工具治理采用双层来源：契约 operation 上的 `x-required-permission` / `x-require-confirm` 是可选的建议默认值；管理员在工具目录（`/admin/tools`）配置启用、权限要求与人工确认，管理员显式设置优先于契约声明。两道闸门读取生效值，新导入工具默认禁用。平台依然不编码业务语义："取消要什么权限"由业务契约或管理员治理配置定义，"哪个角色拥有该权限"由管理员配置，删掉一个业务系统后平台逻辑无需改动。见 [决策 15](../decisions/15-工具契约与治理分离.md)。
+权限粒度仍在操作上。工具治理采用双层来源：契约 operation 上的 `x-required-permission` / `x-require-confirm` 是可选的建议默认值；管理员在工具目录（`/admin/tools`）配置启用、权限要求与人工确认，管理员显式设置优先于契约声明。两道闸门读取生效值，新导入工具默认禁用。**契约权限变化规则**：新增权限码进入目录但不自动授予任何角色（fail-closed）；权限码变化时新码进入目录、旧码进入「已失效」区，不自动迁移角色授权；接口的权限声明被契约删除时不能静默变公开——工具保留上次生效权限（`retained_required_permission`）并标记 `permission_review_required=1`（仍 fail-closed），直到管理员在「治理策略」明确选择「跟随契约」（允许公开）或设置新的管理员权限；工具或来源下线后对应权限码进入失效区。平台依然不编码业务语义："取消要什么权限"由业务契约或管理员治理配置定义，"哪些业务角色拥有该权限"由管理员在业务角色页配置，删掉一个业务系统后平台逻辑无需改动。见 [决策 15](../decisions/15-工具契约与治理分离.md)。
 
-多角色、角色 CRUD、权限目录与审计由 2026-12-21 的完整重构加入（见 `docs/superpowers/specs/2026-12-21-rbac-refactor-design.md`）。仍然不做：角色继承、按来源分角色、强制下线；用户绑定的是全局多角色集合。"同一用户在不同系统能做的事不同"仍由各系统对自己的操作声明不同权限码来表达，用户角色集合没变，变的是每个操作的门槛。按来源分配角色需要 `(user_id, source_key) -> role` 映射表，属于另一个产品形态，本项目明确不做（见 §8）。
+仍然不做：角色继承、按来源分配角色、强制下线；用户绑定的是两域各自全局的角色集合。"同一用户在不同系统能做的事不同"仍由各系统对自己的操作声明不同权限码来表达，变的是每个操作的门槛。按来源分配角色需要 `(user_id, source_key) -> role` 映射表，属于另一个产品形态，本项目明确不做（见 §8）。
 
 ### 4.1 核心原则
 
@@ -208,17 +208,19 @@ AI（提议者）："我想调 admin_delete_user"
 
 ### 4.3 现状：三道闸门均已实现
 
-- 接入鉴权：用户接口与管理接口统一走 `AuthInterceptor`（注册在 `/api/**`、`/admin/**`）。默认拒绝——未标 `@Anonymous` 的接口一律要求有效 Bearer JWT，缺 token、无效/过期或账号停用返回 401；解析 uid 后每请求回库加载用户的全部角色与权限并集。权限在 handler 上显式声明：`@RequiresPermission` 可标在类或方法上（方法优先），多个权限码满足任意一个即通过（`*` 与 `前缀:*` 通配），不满足返回 403「权限不足：需要 X 权限」；`/admin/**` 接口漏标 `@RequiresPermission` 或声明了未在 `PlatformPermission` 登记的权限码，由 `AdminPermissionGuard` 在启动时直接阻止启动。匿名入口显式标 `@Anonymous`（登录、身份交换、个人令牌绑定页与 OAuth 回调等，绑定页前端请求带 `publicEndpoint` 不触发登录跳转）。没有第二套凭证体系。
+- 接入鉴权：用户接口与管理接口统一走 `AuthInterceptor`（注册在 `/api/**`、`/admin/**`）。默认拒绝——未标 `@Anonymous` 的接口一律要求有效 Bearer JWT，缺 token、无效/过期或账号停用返回 401；解析 uid 后每请求回库分别加载平台与业务两套角色/权限。权限在 handler 上显式声明：`@RequiresPermission` 可标在类或方法上（方法优先），多个权限码满足任意一个即通过（`*` 与 `前缀:*` 通配），只校验平台权限，不满足返回 403「权限不足：需要 X 权限」；`/admin/**` 接口漏标 `@RequiresPermission` 或声明了未在 `PlatformPermission` 登记的权限码，由 `AdminPermissionGuard` 在启动时直接阻止启动。匿名入口显式标 `@Anonymous`（登录、身份交换、个人令牌绑定页与 OAuth 回调等，绑定页前端请求带 `publicEndpoint` 不触发登录跳转）。没有第二套凭证体系。
 - 闸门 1 与闸门 2：都在 `gateway/registry/ToolAccessService`，被 `InProcessToolGateway` 调用，也就是 `AgentRunner` 调工具时的必经之路。
 - 闸门 3：`ConfirmManager` 挂起 + `POST /api/v1/confirm` 恢复（同意、拒绝、超时三态均已实测）。挂起状态与同会话串行化（`SessionLockRegistry`）都是单实例内存实现：多实例部署时确认可能落到 A、批准落到 B，只能等超时；需要多实例时换成共享存储加幂等键。
-- 权限要求从哪来：契约里的 `x-required-permission` / `x-require-confirm` 作为可选建议默认值；管理员可在工具目录用治理策略显式设置（可覆盖契约、也可恢复跟随契约）。生效规则是管理员设置优先，否则取契约声明；新导入工具默认不启用。平台不猜测接口语义——契约没写、管理员也没配时就是未声明，但平台不会自行推断业务含义。
-- 角色与权限从哪来：`app_user_role` 与 `app_role_permission`，管理端 `GET/POST/PUT/DELETE /admin/rbac/**` 维护角色 CRUD、权限矩阵与权限目录（`GET /roles` 允许 `admin:rbac` 或 `admin:users`，供用户管理页选择角色）；`/api/v1/me` 返回当前登录用户的角色与权限集合，供前端路由切换时刷新权限快照。每次请求回库解析，管理员改角色或映射后下一个请求生效（进行中的 SSE 连接在下一次请求生效）。变更记录在 `rbac_audit_log`，`GET /admin/rbac/audit` 需要 `admin:audit`。
+- 权限要求从哪来：契约里的 `x-required-permission` / `x-require-confirm` 作为可选建议默认值；管理员可在工具目录用治理策略显式设置（可覆盖契约、也可恢复跟随契约）。生效规则是管理员设置优先，否则取契约声明；契约移除权限声明时保留上次生效权限并标记待管理员确认（fail-closed），直到管理员明确确认；新导入工具默认不启用。平台不猜测接口语义——契约没写、管理员也没配时就是未声明，但平台不会自行推断业务含义。
+- 角色与权限从哪来：平台域 `app_user_platform_role` / `app_platform_role_permission`，管理端 `/admin/rbac/**`（需 `admin:rbac`）维护平台角色 CRUD、权限矩阵与平台权限目录；业务域 `app_user_business_role` / `app_business_role_permission`，管理端 `/admin/business-roles/**`（需 `admin:tool-permissions`）维护业务角色与工具权限目录。用户管理 `PUT /admin/users/{id}/roles` 同时接收平台角色与业务角色，`GET /admin/users/role-options` 提供两域选项；`/api/v1/me`、登录与交换返回两套角色与权限集合，供前端路由切换时刷新权限快照（前端 `hasPerm` 只检查平台权限）。每次请求回库解析，管理员改角色或映射后下一个请求生效（进行中的 SSE 连接在下一次请求生效）。变更记录在 `rbac_audit_log`，`GET /admin/rbac/audit` 需要 `admin:audit`。
 - 业务调用身份（来源连接、凭证与出站身份，详见 [连接凭证与出站身份](CREDENTIALS-AND-IDENTITY.md)）：来源连接配置存 `source_connection`（身份模式、代表用户头名、契约拉取认证），连接凭证与契约拉取凭证存 `source_credential`（按来源 + 用途唯一，敏感值 AES-256-GCM 加密，密钥 `CREDENTIAL_ENCRYPTION_KEY` 必填；模型 API Key 同机制加密）。工具定义只保留归属来源，不再存鉴权字段。调用时按来源身份模式准备出站身份：
   - `delegation-header`（代表用户头）：按来源查 `user_mapping` 得业务系统用户号填入可配置的代表用户头（默认 `X-On-Behalf-Of-User`），缺映射 fail-closed；
   - `shared-service-account`（共享服务账号）：不查映射、不附代表用户头，业务后台只认连接凭证自带的共享身份，管理端标注"该后台不区分用户"；
   - `per-user-token`（每用户令牌）：不查映射、不附代表用户头；按来源 + 当前平台用户取 `user_token` 中有效令牌，未绑定返回「你还没有绑定系统 X 的个人令牌，请先在飞书发送 /bind X 获取绑定链接」，已失效返回「你的 X 个人令牌已失效，请重新绑定」，绝不回退连接凭证或共享账号。用户在飞书私聊发送 `/bind`（或 `/bind 来源标识`）获得限时一次性链接，在受保护页面 `/bind-token` 粘贴个人令牌，或在来源配置了 OAuth 客户端时点击授权跳转业务系统完成 OAuth2 授权码绑定（一次性 state 防重放，回调换取并校验令牌后加密保存 access/refresh token，失败安全跳回绑定页）；平台按来源配置的校验地址 GET 校验并读取后台用户名，加密存储。管理员在「个人令牌绑定」页只能查看状态/后台用户名和撤销，不能查看原文或代录。调用返回 401 标记令牌失效并清空密文，403 不标记失效、按权限不足返回。
 - 连接认证：非每用户令牌模式下转发器从 `source_credential` 解析调用凭证，每用户令牌模式改用 `PerUserTokenAuthStrategy` 注入用户个人令牌；所有策略通过 `AuthStrategy` 扩展点生成鉴权材料（当前实现 `none` 显式匿名、`static-header` 静态凭证头、`form-login-token` 表单登录换令牌、`per-user-token` 每用户令牌；`form-login-token` 的令牌只在内存按来源缓存并单飞，凭证更新/来源禁用/删除时立即失效，转发器收到 401 时调用策略刷新并重发原请求一次，403 不刷新，二次 401 或刷新失败 fail-closed；每用户令牌不刷新，401 标记失效）。凭证缺失、无法解密或策略失败一律 fail-closed，返回给模型的文本只到「系统 X 未配置连接凭证 / 连接凭证无法解密 / 连接凭证不可用，请联系管理员」或每用户令牌的绑定/失效提示这一层，不暴露内部地址、策略细节与异常栈。契约拉取认证支持 `none` / `reuse`（复用调用凭证，每用户令牌模式禁用）/ `dedicated`（独立拉取凭证）。OAuth2 / Basic / 签名等具体策略按真实需要再补。
 - 出站映射、入站身份与调用方：`user_mapping` / `user_identity` / `api_client` 三张表与 `/admin/mappings`、`/admin/identities`、`/admin/clients` 管理接口；`api_client` 统一记录所有调用方与认证方式，`user_identity` 统一记录所有身份提供方（本地身份自动创建只读）；`/api/v1/auth/exchange` 的信任边界与调用方隔离见决策 11。
+- 数据保留期：`platform.retention.*` 配置审计日志、对话会话/消息/摘要、LLM 用量按 180 天、过期绑定码与 OAuth 状态按 24 小时保留；`RetentionCleanupScheduler` 每日 03:30 清理，审计日志页签支持立即清理过期审计（`admin:audit`），详见 [决策 20](../decisions/20-数据保留期清理.md)。
+- 实体删除分层：用户、来源、调用方统一采用「先停用/下线、再彻底删除」——用户注销先停用并禁止删自己、保证至少一个启用管理员，级联清理角色绑定、身份、映射、个人令牌、飞书会话与对话消息；来源彻底删除仅限已下线的管理端来源，清理工具、连接配置、凭证、映射与个人令牌并发布失效事件；调用方删除仅限已停用的自定义密钥调用方，平台维护的入口不可删。匿名用量与审计日志始终保留，详见 [决策 21](../decisions/21-实体删除与生命周期分层.md)。
 - 飞书门面：长连接事件由 SDK 验签后得到 `open_id`，按 `user_identity(provider=feishu)` 找平台用户，以 `client=feishu` 进入同一个 `ChatTurnService` / `AgentRunner`；敏感确认发独立卡片，`card.action.trigger` 回调校验点击者 `open_id` 等于发起人后恢复 `ConfirmManager`；飞书会话映射存 `feishu_conversation`（私聊按 `open_id` 维度），见决策 13。
 - "零改造"的准确边界：指业务系统不写任何 AI 代码、对模型零感知，仍只需暴露 OpenAPI；但若它自身有鉴权，平台请求会被对方 401，需要一次性的身份通道适配（服务凭证分支或 SSO / 令牌交换）。权限与确认不再要求业务系统改源码：契约声明可选，管理员在平台工具目录配置治理策略即可对任何后台生效。这是"零 AI 改造"，不是"零改造"。接入要求与验收清单见 [BUSINESS-SYSTEM-INTEGRATION.md](../integration/BUSINESS-SYSTEM-INTEGRATION.md)。
 
@@ -228,19 +230,19 @@ AI（提议者）："我想调 admin_delete_user"
 
 ```java
 // ToolAccessService.invoke：定位工具后、转发之前
-String required = tool.get().getRequiredPermission();
-if (required != null && !required.isBlank() && !user.hasPermission(required)) {
+String required = tool.get().getEffectiveRequiredPermission();
+if (required != null && !required.isBlank() && !user.hasBusinessPermission(required)) {
     return new ToolCallResult(true, "权限不足：需要 " + required + " 权限");
 }
 ```
 
-`UserPrincipal.hasPermission` 按 `PermissionCodes.matches` 命中：权限集合含 `*`、含与 `required` 相等的权限码，或含 `前缀:*` 且 `required` 属于该前缀。
+`UserPrincipal.hasBusinessPermission` 按 `PermissionCodes.matches` 命中业务权限集合：含 `*`、含与 `required` 相等的权限码，或含 `前缀:*` 且 `required` 属于该前缀；`hasPlatformPermission` 以同样规则校验平台权限集合，两者互不包含。
 
 两道闸门的共同约定是失败永不抛异常，一律返回文本观察（`ToolCallResult.isError`）。这是 ReAct 循环能"看到失败并自己决定下一步"的前提。
 
 ### 4.5 一次越权尝试的完整流转
 
-普通员工请求取消 3 号预订（`cancel` 要求 `booking:cancel`）。模型在清单里看得到该工具，描述里已标注权限要求，仍照常发起调用；`ToolAccessService.invoke` 发现 STAFF 权限集合不含该码，返回 `isError=true` 的"权限不足"；模型据此向用户转述，而不是把权限问题说成能力问题。若权限已授予，则继续走闸门 3 的人工确认。
+普通员工请求取消 3 号预订（`cancel` 要求 `booking:cancel`）。模型在清单里看得到该工具，描述里已标注权限要求，仍照常发起调用；`ToolAccessService.invoke` 发现该用户的业务权限集合不含该码，返回 `isError=true` 的"权限不足"；模型据此向用户转述，而不是把权限问题说成能力问题。若业务角色已授予该权限，则继续走闸门 3 的人工确认。
 
 ### 4.6 AI 出错的分类对策（均已实现）
 
