@@ -23,17 +23,25 @@ public class FeishuUserRateLimiter {
     private static final long SWEEP_INTERVAL_MS = 60_000L;
 
     private final int maxPerSecond;
+    private final long noticeCooldownMs;
     private final Map<String, Deque<Long>> windows = new LinkedHashMap<>();
+    private final Map<String, Long> lastNotifiedAtMs = new LinkedHashMap<>();
     private long lastSweepMs;
     private boolean swept;
 
     @Autowired
     public FeishuUserRateLimiter(FeishuProperties properties) {
-        this(properties.getInboundMaxMessagesPerSecondPerUser());
+        this(properties.getInboundMaxMessagesPerSecondPerUser(),
+                properties.getRateLimitNoticeCooldownSeconds() * 1000L);
     }
 
     public FeishuUserRateLimiter(int maxPerSecond) {
+        this(maxPerSecond, 10_000L);
+    }
+
+    FeishuUserRateLimiter(int maxPerSecond, long noticeCooldownMs) {
         this.maxPerSecond = Math.max(1, maxPerSecond);
+        this.noticeCooldownMs = Math.max(0L, noticeCooldownMs);
     }
 
     public synchronized boolean allow(String openId, long nowMs) {
@@ -52,6 +60,19 @@ public class FeishuUserRateLimiter {
         return true;
     }
 
+    /** 该用户本次超速是否应提示（冷却期内只提示一次，避免放大成消息风暴）。 */
+    public synchronized boolean allowNotice(String openId, long nowMs) {
+        if (openId == null || openId.isBlank()) {
+            return false;
+        }
+        Long last = lastNotifiedAtMs.get(openId);
+        if (last != null && nowMs - last < noticeCooldownMs) {
+            return false;
+        }
+        lastNotifiedAtMs.put(openId, nowMs);
+        return true;
+    }
+
     private void sweepIdleWindowsIfDue(long nowMs) {
         if (swept && nowMs - lastSweepMs < SWEEP_INTERVAL_MS) {
             return;
@@ -60,9 +81,11 @@ public class FeishuUserRateLimiter {
         swept = true;
         Iterator<Map.Entry<String, Deque<Long>>> it = windows.entrySet().iterator();
         while (it.hasNext()) {
-            Deque<Long> window = it.next().getValue();
+            Map.Entry<String, Deque<Long>> entry = it.next();
+            Deque<Long> window = entry.getValue();
             if (window.isEmpty() || nowMs - window.peekLast() >= WINDOW_MS) {
                 it.remove();
+                lastNotifiedAtMs.remove(entry.getKey());
             }
         }
     }

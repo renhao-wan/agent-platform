@@ -200,15 +200,18 @@ class FeishuMessageHandlerTest {
     }
 
     @Test
-    void sameUserMessagesOverFivePerSecondAreDropped() {
+    void sameUserMessagesOverFivePerSecondAreDroppedWithOneNotice() {
         when(identityService.findUserId("feishu", "ou_user")).thenReturn(Optional.empty());
+        when(identityBindService.issueBindLink("feishu", "ou_user")).thenReturn(Optional.empty());
 
         for (int i = 0; i < 7; i++) {
             handler.handle(new FeishuMessageEvent("evt-" + i, "msg-" + i, "user", "ou_user", "oc_chat",
                     "p2p", "text", "{\"text\":\"你好\"}"));
         }
 
-        verify(api, org.mockito.Mockito.times(5)).sendText(anyString(), anyString());
+        // 5 条未绑定提示 + 1 条限流提示（第 7 条仍在冷却内不重复提示）
+        verify(api, org.mockito.Mockito.times(6)).sendText(anyString(), anyString());
+        verify(api).sendText(eq("oc_chat"), org.mockito.ArgumentMatchers.contains("发送得太快"));
     }
 
     @Test

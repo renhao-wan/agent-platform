@@ -48,4 +48,14 @@ class FeishuUserRateLimiterTest {
         assertThat(limiter.allow("ou_a", 0L)).isTrue();
         assertThat(limiter.allow("ou_a", 100L)).isFalse();
     }
+
+    @Test
+    void limitNoticeIsCooledDownPerUser() {
+        FeishuUserRateLimiter limiter = new FeishuUserRateLimiter(1, 10_000L);
+
+        assertThat(limiter.allowNotice("ou_a", 1000L)).isTrue();
+        assertThat(limiter.allowNotice("ou_a", 2000L)).isFalse();
+        assertThat(limiter.allowNotice("ou_b", 2000L)).isTrue();
+        assertThat(limiter.allowNotice("ou_a", 12_000L)).isTrue();
+    }
 }

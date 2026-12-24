@@ -98,8 +98,12 @@ public class FeishuMessageHandler {
             log.debug("飞书事件重复投递，已忽略 eventId={} messageId={}", event.eventId(), event.messageId());
             return false;
         }
-        if (!rateLimiter.allow(event.openId(), System.currentTimeMillis())) {
+        long now = System.currentTimeMillis();
+        if (!rateLimiter.allow(event.openId(), now)) {
             log.warn("飞书用户消息超出限流，已丢弃 messageId={}", event.messageId());
+            if (rateLimiter.allowNotice(event.openId(), now)) {
+                sendTextSafe(event.chatId(), "你发送得太快了，刚才的消息未被处理，请稍后再发");
+            }
             return false;
         }
         return true;

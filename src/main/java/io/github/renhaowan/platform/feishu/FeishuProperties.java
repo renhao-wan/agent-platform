@@ -39,4 +39,6 @@ public class FeishuProperties {
     private int inboundQueueCapacity = 64;
     /** 同一用户入站消息限流（条/秒）：飞书对同用户发消息 5 QPS，超速直接丢弃并记日志。 */
     private int inboundMaxMessagesPerSecondPerUser = 5;
+    /** 限流提示冷却秒数：超速丢弃时每个用户冷却期内只提示一次，避免放大成消息风暴。 */
+    private long rateLimitNoticeCooldownSeconds = 10;
 }
