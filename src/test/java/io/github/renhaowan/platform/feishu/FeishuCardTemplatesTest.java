@@ -11,7 +11,7 @@ class FeishuCardTemplatesTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
-    void streamingCardIsJson20WithTwoMarkdownElements() throws Exception {
+    void streamingCardIsJson20WithSingleAnswerElementShowingThinkingPlaceholder() throws Exception {
         JsonNode card = mapper.readTree(FeishuCardTemplates.streamingCard());
 
         assertThat(card.path("schema").asText()).isEqualTo("2.0");
@@ -19,10 +19,10 @@ class FeishuCardTemplatesTest {
         assertThat(card.path("config").path("streaming_config").path("print_strategy").asText())
                 .isEqualTo("fast");
         JsonNode elements = card.path("body").path("elements");
-        assertThat(elements).hasSize(2);
+        assertThat(elements).hasSize(1);
         assertThat(elements.get(0).path("tag").asText()).isEqualTo("markdown");
-        assertThat(elements.get(0).path("element_id").asText()).isEqualTo(FeishuCardTemplates.STATUS_ELEMENT_ID);
-        assertThat(elements.get(1).path("element_id").asText()).isEqualTo(FeishuCardTemplates.ANSWER_ELEMENT_ID);
+        assertThat(elements.get(0).path("element_id").asText()).isEqualTo(FeishuCardTemplates.ANSWER_ELEMENT_ID);
+        assertThat(elements.get(0).path("content").asText()).isEqualTo("⏳ 正在思考…");
     }
 
     @Test

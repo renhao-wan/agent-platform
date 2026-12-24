@@ -36,17 +36,6 @@ class FeishuTextsTest {
     }
 
     @Test
-    void truncatesFromHeadKeepingNewestContent() {
-        String text = "第一条\n第二条\n第三条\n第四条\n第五条";
-        String out = FeishuTexts.truncateUtf8FromHead(text, 40);
-
-        assertThat(out).contains("第五条");
-        assertThat(out).contains("更早内容已省略");
-        assertThat(out.getBytes(StandardCharsets.UTF_8).length).isLessThanOrEqualTo(40);
-        assertThat(FeishuTexts.truncateUtf8FromHead("短文本", 100)).isEqualTo("短文本");
-    }
-
-    @Test
     void splitUtf8ReturnsShownPrefixWithMarkerAndRemainder() {
         String text = "中文答案".repeat(20);
         FeishuTexts.Split split = FeishuTexts.splitUtf8(text, 60, "\n…后续");

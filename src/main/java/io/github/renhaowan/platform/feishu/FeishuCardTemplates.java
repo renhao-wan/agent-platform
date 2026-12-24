@@ -9,12 +9,10 @@ import java.util.Map;
 /** 飞书卡片 JSON 2.0 模板。 */
 public final class FeishuCardTemplates {
 
-    public static final String STATUS_ELEMENT_ID = "status_1";
     public static final String ANSWER_ELEMENT_ID = "answer_1";
     public static final String CONFIRM_MSG_ELEMENT_ID = "confirm_msg";
     public static final String CONFIRM_EXPIRED_TEXT = "⏰ 已超时，本次确认已失效，请重新发起请求";
-    public static final String INITIAL_STATUS = "⏳ 正在思考…";
-    public static final String INITIAL_ANSWER = "正在处理，请稍候…";
+    public static final String INITIAL_ANSWER = "⏳ 正在思考…";
     public static final String EMPTY_ANSWER = "（本轮没有文本回复）";
     public static final String ANSWER_CONTINUED_MARKER = "\n…（后续内容另发）";
 
@@ -23,7 +21,7 @@ public final class FeishuCardTemplates {
     private FeishuCardTemplates() {
     }
 
-    /** 流式正文卡片：状态区 + 正文区两个 markdown 元素，开启 streaming_mode。 */
+    /** 流式正文卡片：只有一个正文区 markdown 元素，开启 streaming_mode；初始显示「正在思考…」占位。 */
     public static String streamingCard() {
         Map<String, Object> card = new LinkedHashMap<>();
         card.put("schema", "2.0");
@@ -48,7 +46,6 @@ public final class FeishuCardTemplates {
         config.put("streaming_config", streamingConfig);
         card.put("config", config);
         card.put("body", Map.of("elements", List.of(
-                markdownElement(STATUS_ELEMENT_ID, INITIAL_STATUS),
                 markdownElement(ANSWER_ELEMENT_ID, INITIAL_ANSWER))));
         return toJson(card);
     }

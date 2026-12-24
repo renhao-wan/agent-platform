@@ -28,11 +28,8 @@ public class FeishuProperties {
 
     /** CardKit 流式刷新合并间隔：高频事件合并为一次全量文本更新（单卡操作上限 10 次/秒）。 */
     private long cardFlushIntervalMs = 500;
-    /** 卡片单元素文本上限（UTF-8 字节）：整张卡上限 30KB，留出卡片结构余量。 */
-    private int statusMaxBytes = 3000;
+    /** 卡片正文元素文本上限（UTF-8 字节）：整张卡上限 30KB，留出卡片结构余量。 */
     private int answerMaxBytes = 16_000;
-    /** 卡片状态区只保留最近 N 条进度（前面标更早省略条数），避免长流程把最新进度截掉。 */
-    private int statusRecentLines = 6;
     /** 长回答超出卡片正文后，剩余内容按块补发文本消息的每块字节上限。 */
     private int answerChunkMaxBytes = 20_000;
 

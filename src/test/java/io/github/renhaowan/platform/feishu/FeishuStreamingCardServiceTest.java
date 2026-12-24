@@ -160,17 +160,12 @@ class FeishuStreamingCardServiceTest {
                 .filter(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId())).count();
         assertThat(answerUpdates).isLessThan(10);
 
-        // 最终态必须落在卡片里
-        FakeFeishuApi.Update lastStatus = api.updates.stream()
-                .filter(u -> FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId()))
-                .reduce((a, b) -> b).orElseThrow();
-        assertThat(lastStatus.content()).contains("计划").contains("search_rooms");
-        assertThat(lastStatus.content()).doesNotContain("正在思考").doesNotContain("tokens")
-                .doesNotContain("已完成");
+        // 最终态必须落在卡片里（只有正文区，没有状态区）
         FakeFeishuApi.Update lastAnswer = api.updates.stream()
                 .filter(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()))
                 .reduce((a, b) -> b).orElseThrow();
         assertThat(lastAnswer.content()).isEqualTo("最终答案");
+        assertThat(api.updates).allMatch(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()));
 
         // 同一张卡的所有操作 sequence 严格递增，关闭流式的 sequence 最大
         for (int i = 1; i < api.allSequences.size(); i++) {
@@ -191,11 +186,7 @@ class FeishuStreamingCardServiceTest {
 
         await(() -> !api.closeSequences.isEmpty(), 3000);
         assertThat(api.closeSequences).hasSize(1);
-        assertThat(api.updates.stream().anyMatch(u ->
-                FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId())
-                        && u.content().isEmpty())).isTrue();
-        assertThat(api.updates.stream().noneMatch(u ->
-                FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()))).isTrue();
+        assertThat(api.updates).isEmpty();
     }
 
     @Test
@@ -299,7 +290,7 @@ class FeishuStreamingCardServiceTest {
     }
 
     @Test
-    void finalStatusShowsOnlyAnswerWithoutThinkingPlaceholder() throws Exception {
+    void cardShowsThinkingPlaceholderUntilAnswerReplacesIt() throws Exception {
         createService(new ConfirmManagerImpl(), fastProperties());
         FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-done");
 
@@ -307,30 +298,12 @@ class FeishuStreamingCardServiceTest {
         session.done(3, 1576, 100, 20);
 
         await(() -> !api.closeSequences.isEmpty(), 3000);
-        FakeFeishuApi.Update lastStatus = api.updates.stream()
-                .filter(u -> FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId()))
+        assertThat(api.createdCards.get(0)).contains(FeishuCardTemplates.INITIAL_ANSWER);
+        FakeFeishuApi.Update lastAnswer = api.updates.stream()
+                .filter(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()))
                 .reduce((a, b) -> b).orElseThrow();
-        assertThat(lastStatus.content()).isEmpty();
-    }
-
-    @Test
-    void statusAreaKeepsOnlyRecentLines() throws Exception {
-        FeishuProperties properties = fastProperties();
-        properties.setStatusRecentLines(3);
-        createService(new ConfirmManagerImpl(), properties);
-        FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-window");
-
-        for (int i = 0; i < 10; i++) {
-            session.toolCall("tool_" + i, "{}");
-        }
-        session.done(10, 100, 1, 1);
-
-        await(() -> !api.closeSequences.isEmpty(), 3000);
-        FakeFeishuApi.Update finalStatus = api.updates.stream()
-                .filter(u -> FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId()))
-                .reduce((a, b) -> b).orElseThrow();
-        assertThat(finalStatus.content()).contains("tool_9").contains("已省略");
-        assertThat(finalStatus.content()).doesNotContain("tool_0");
+        assertThat(lastAnswer.content()).isEqualTo("答案");
+        assertThat(api.updates).allMatch(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()));
     }
 
     @Test

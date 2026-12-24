@@ -1,9 +1,7 @@
 package io.github.renhaowan.platform.feishu;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -15,7 +13,8 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * 一张流式正文卡片的会话状态机：
  * <ul>
- *   <li>plan/tool_call/tool_result/confirm_request/error/done 写入状态区，answer 写入正文区；</li>
+ *   <li>卡片只有一个正文区：初始显示「正在思考…」占位，answer 到达后替换占位并流式输出；
+ *       plan/tool_call/tool_result/确认等待等过程信息不上卡片（确认另有独立确认卡片）；</li>
  *   <li>事件高频到达时按 {@code card-flush-interval-ms} 合并刷新（单卡操作上限 10 次/秒）；</li>
  *   <li>每次 CardKit 调用 sequence 严格递增（在 apiLock 内分配，保证同卡操作串行）；</li>
  *   <li>结束后强制同步最终态并 PATCH 关闭 streaming_mode；创建失败时降级为发纯文本。</li>
@@ -38,8 +37,6 @@ class FeishuStreamingCardSession implements FeishuCardSession {
     /** API 锁：保证同一张卡的 CardKit 调用串行、sequence 严格递增。 */
     private final Object apiLock = new Object();
 
-    private final Deque<String> statusLines = new ArrayDeque<>();
-    private int omittedStatusLines;
     private final StringBuilder answer = new StringBuilder();
     private final Set<String> confirmTokens = new LinkedHashSet<>();
 
@@ -55,7 +52,6 @@ class FeishuStreamingCardSession implements FeishuCardSession {
     /** 以下字段只在 apiLock 内读写。 */
     private int sequence;
     private boolean streamingClosed;
-    private String lastSentStatus = FeishuCardTemplates.INITIAL_STATUS;
     private String lastSentAnswer = FeishuCardTemplates.INITIAL_ANSWER;
 
     FeishuStreamingCardSession(FeishuCardService service, String chatId, String openId, String traceId) {
@@ -66,7 +62,6 @@ class FeishuStreamingCardSession implements FeishuCardSession {
         this.chatId = chatId;
         this.openId = openId;
         this.traceId = traceId;
-        this.statusLines.add(FeishuCardTemplates.INITIAL_STATUS);
     }
 
     /** 创建卡片实体并发送首条卡片消息；失败时后续走纯文本降级。 */
@@ -105,20 +100,17 @@ class FeishuStreamingCardSession implements FeishuCardSession {
 
     @Override
     public void plan(List<String> steps) {
-        if (steps != null && !steps.isEmpty()) {
-            appendStatus("**计划**：" + String.join(" → ", steps));
-        }
+        // 卡片只展示正文，计划不展示
     }
 
     @Override
     public void toolCall(String tool, String argumentsJson) {
-        String args = FeishuTexts.oneLine(argumentsJson, 120);
-        appendStatus("- 调用工具 `" + safe(tool) + "`" + (args.isBlank() ? "" : " " + args));
+        // 卡片只展示正文，工具调用进度不展示
     }
 
     @Override
     public void toolResult(String tool, String summary) {
-        appendStatus("  - 结果：" + FeishuTexts.oneLine(summary, 160));
+        // 卡片只展示正文，工具结果摘要不展示
     }
 
     @Override
@@ -127,25 +119,6 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             confirmTokens.add(token);
         }
         service.sendConfirmCard(token, openId, chatId, message);
-        appendStatus("⏳ 等待确认：" + FeishuTexts.oneLine(message, 120));
-    }
-
-    private void appendStatus(String line) {
-        synchronized (stateLock) {
-            // 只有占位文案时先移除，避免「正在思考」一直留在最终状态里
-            if (statusLines.size() == 1
-                    && FeishuCardTemplates.INITIAL_STATUS.equals(statusLines.peekFirst())) {
-                statusLines.removeFirst();
-            }
-            int limit = Math.max(1, properties.getStatusRecentLines());
-            if (statusLines.size() >= limit) {
-                statusLines.removeFirst();
-                omittedStatusLines++;
-            }
-            statusLines.addLast(line);
-            version++;
-        }
-        scheduleFlushIfDirty();
     }
 
     @Override
@@ -180,7 +153,7 @@ class FeishuStreamingCardSession implements FeishuCardSession {
 
     @Override
     public void done(int steps, long elapsedMs, int promptTokens, int completionTokens) {
-        // 完成后只展示正文：不追加统计行，占位状态在收尾渲染时清空
+        // 完成后只展示正文：不追加统计行，占位文案在渲染正文时被替换
         finish();
     }
 
@@ -217,7 +190,7 @@ class FeishuStreamingCardSession implements FeishuCardSession {
         flushMerged();
     }
 
-    /** 合并刷新：只发送相对上次已发送快照有变化的元素。 */
+    /** 合并刷新：只发送相对上次已发送快照有变化的正文。 */
     private void flushMerged() {
         synchronized (apiLock) {
             if (streamingClosed) {
@@ -225,7 +198,6 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             }
             String cid;
             long capturedVersion;
-            String statusText;
             String answerText;
             synchronized (stateLock) {
                 if (cardId == null || version == sentVersion) {
@@ -233,14 +205,9 @@ class FeishuStreamingCardSession implements FeishuCardSession {
                 }
                 cid = cardId;
                 capturedVersion = version;
-                statusText = renderStatusLocked();
                 answerText = renderAnswerLocked();
             }
             try {
-                if (!statusText.equals(lastSentStatus)) {
-                    api.updateCardElement(cid, FeishuCardTemplates.STATUS_ELEMENT_ID, statusText, ++sequence);
-                    lastSentStatus = statusText;
-                }
                 if (!answerText.equals(lastSentAnswer)) {
                     api.updateCardElement(cid, FeishuCardTemplates.ANSWER_ELEMENT_ID, answerText, ++sequence);
                     lastSentAnswer = answerText;
@@ -273,7 +240,6 @@ class FeishuStreamingCardSession implements FeishuCardSession {
 
     private void finalizeCard() {
         String cid;
-        String statusText;
         String fullAnswerText;
         List<String> tokens;
         synchronized (stateLock) {
@@ -282,14 +248,13 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             }
             finalized = true;
             cid = cardId;
-            statusText = renderStatusLocked();
             fullAnswerText = answer.toString();
             tokens = new ArrayList<>(confirmTokens);
         }
         service.forgetConfirms(tokens);
 
         if (cid == null) {
-            sendFallbackTexts(fullAnswerText.isBlank() ? statusText : fullAnswerText);
+            sendFallbackTexts(fullAnswerText.isBlank() ? FeishuCardTemplates.EMPTY_ANSWER : fullAnswerText);
             return;
         }
         boolean hasAnswer = !fullAnswerText.isBlank();
@@ -308,8 +273,7 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             if (streamingClosed) {
                 return;
             }
-            // 状态区更新失败只记日志；答案区更新失败先重试一次，仍失败则在关流后补发文本，避免用户永远看不到完整回答
-            updateElementBestEffort(cid, FeishuCardTemplates.STATUS_ELEMENT_ID, statusText);
+            // 答案区更新先重试一次，仍失败则在关流后补发文本，避免用户永远看不到完整回答
             answerSynced = updateAnswerWithRetry(cid, answerText);
             try {
                 api.closeCardStreaming(cid, ++sequence);
@@ -320,20 +284,11 @@ class FeishuStreamingCardSession implements FeishuCardSession {
         }
         if (!answerSynced) {
             log.warn("收尾更新答案区失败，改发文本兜底 traceId={}", traceId);
-            sendFallbackTexts(hasAnswer ? fullAnswerText : statusText);
+            sendFallbackTexts(hasAnswer ? fullAnswerText : FeishuCardTemplates.EMPTY_ANSWER);
             return;
         }
         if (!answerRemainder.isBlank()) {
             sendTextChunks(answerRemainder);
-        }
-    }
-
-    /** 收尾阶段的元素更新：失败只记日志；sequence 照常递增，后续调用仍严格递增。 */
-    private void updateElementBestEffort(String cardId, String elementId, String content) {
-        try {
-            api.updateCardElement(cardId, elementId, content, ++sequence);
-        } catch (Exception e) {
-            log.warn("收尾更新飞书卡片元素 {} 失败 traceId={}：{}", elementId, traceId, e.getMessage());
         }
     }
 
@@ -377,20 +332,6 @@ class FeishuStreamingCardSession implements FeishuCardSession {
         }
     }
 
-    private String renderStatusLocked() {
-        // 收尾时如果只有「正在思考」占位（没有工具/计划进度），清空状态区，只留正文
-        if (finishRequested && omittedStatusLines == 0 && statusLines.size() == 1
-                && FeishuCardTemplates.INITIAL_STATUS.equals(statusLines.peekFirst())) {
-            return "";
-        }
-        StringBuilder text = new StringBuilder();
-        if (omittedStatusLines > 0) {
-            text.append("…更早 ").append(omittedStatusLines).append(" 条已省略\n");
-        }
-        text.append(String.join("\n", statusLines));
-        return FeishuTexts.truncateUtf8FromHead(text.toString(), properties.getStatusMaxBytes());
-    }
-
     private String renderAnswerLocked() {
         String text = answer.toString();
         if (text.isBlank()) {
@@ -398,9 +339,5 @@ class FeishuStreamingCardSession implements FeishuCardSession {
         }
         return FeishuTexts.splitUtf8(text, properties.getAnswerMaxBytes(),
                 FeishuCardTemplates.ANSWER_CONTINUED_MARKER).shown();
-    }
-
-    private static String safe(String value) {
-        return value == null ? "unknown" : value;
     }
 }
