@@ -29,7 +29,18 @@ public class FeishuCardService {
     public record ConfirmClickResult(String toastType, String message) {
     }
 
-    private record PendingConfirm(String openId, String chatId, String message) {
+    private static final class PendingConfirm {
+        final String openId;
+        final String chatId;
+        final String message;
+        volatile String cardId;
+        final AtomicInteger sequence = new AtomicInteger();
+
+        PendingConfirm(String openId, String chatId, String message) {
+            this.openId = openId;
+            this.chatId = chatId;
+            this.message = message;
+        }
     }
 
     private final FeishuApi api;
@@ -78,12 +89,15 @@ public class FeishuCardService {
 
     /** 记录确认发起人并发送一张独立的确认卡片（不阻塞调用线程）。 */
     void sendConfirmCard(String token, String openId, String chatId, String message) {
-        pendingConfirms.put(token, new PendingConfirm(openId, chatId, message));
+        PendingConfirm pending = new PendingConfirm(openId, chatId, message);
+        pendingConfirms.put(token, pending);
         try {
             scheduler.execute(() -> {
                 try {
                     String cardId = api.createCard(FeishuCardTemplates.confirmCard(token, message));
+                    pending.cardId = cardId;
                     api.sendCard(chatId, cardId);
+                    scheduleConfirmTimeoutNotice(token, pending);
                 } catch (Exception e) {
                     log.warn("发送飞书确认卡片失败 chatId={}：{}", chatId, e.getMessage());
                     handleConfirmSendFailure(token, chatId);
@@ -92,6 +106,29 @@ public class FeishuCardService {
         } catch (RejectedExecutionException e) {
             log.warn("发送飞书确认卡片被拒绝（服务关闭中）chatId={}", chatId);
             handleConfirmSendFailure(token, chatId);
+        }
+    }
+
+    /** 确认超时后把确认卡片文案改成已超时（仅当挂起项仍在且未被点击时更新）。 */
+    private void scheduleConfirmTimeoutNotice(String token, PendingConfirm pending) {
+        try {
+            long delay = Math.max(0L, properties.getConfirmTimeoutNoticeDelayMs());
+            scheduler.schedule(() -> expireConfirmCard(token, pending), delay, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException e) {
+            log.debug("调度确认超时卡片更新被拒绝（服务关闭中）");
+        }
+    }
+
+    private void expireConfirmCard(String token, PendingConfirm pending) {
+        if (pending.cardId == null || !pendingConfirms.remove(token, pending)
+                || confirmManager.pendingOf(token) != null) {
+            return;
+        }
+        try {
+            api.updateCardElement(pending.cardId, FeishuCardTemplates.CONFIRM_MSG_ELEMENT_ID,
+                    FeishuCardTemplates.CONFIRM_EXPIRED_TEXT, pending.sequence.incrementAndGet());
+        } catch (Exception e) {
+            log.warn("更新飞书确认卡片超时文案失败：{}", e.getMessage());
         }
     }
 
@@ -139,7 +176,7 @@ public class FeishuCardService {
         if (pending == null) {
             return new ConfirmClickResult("warning", "已超时，请重新发起");
         }
-        if (pending.openId() == null || !pending.openId().equals(operatorOpenId)) {
+        if (pending.openId == null || !pending.openId.equals(operatorOpenId)) {
             return new ConfirmClickResult("error", "无权操作：只有发起人可以确认");
         }
         if (confirmManager.pendingOf(token) == null) {

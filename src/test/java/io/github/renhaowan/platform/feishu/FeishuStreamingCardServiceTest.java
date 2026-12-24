@@ -316,6 +316,33 @@ class FeishuStreamingCardServiceTest {
     }
 
     @Test
+    void timeoutUpdatesConfirmCardMessage() throws Exception {
+        FeishuProperties properties = fastProperties();
+        properties.setConfirmTimeoutNoticeDelayMs(60);
+        ConfirmManagerImpl confirmManager = new ConfirmManagerImpl();
+        createService(confirmManager, properties);
+        FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-timeout");
+        String token = confirmManager.request("s-1", 2L, "cancel_booking", "{\"id\":42}");
+        session.confirmRequest(token, "即将执行敏感操作：cancel_booking，请确认");
+        await(() -> api.sentCards.size() >= 2, 3000);
+
+        // 模拟 Agent 循环等待超时（ConfirmManager 清理挂起项）
+        assertThat(confirmManager.await(token, 0)).isFalse();
+
+        await(() -> api.updates.stream().anyMatch(u ->
+                "card-2".equals(u.cardId())
+                        && FeishuCardTemplates.CONFIRM_MSG_ELEMENT_ID.equals(u.elementId())), 3000);
+        FakeFeishuApi.Update notice = api.updates.stream()
+                .filter(u -> "card-2".equals(u.cardId())
+                        && FeishuCardTemplates.CONFIRM_MSG_ELEMENT_ID.equals(u.elementId()))
+                .findFirst().orElseThrow();
+        assertThat(notice.content()).contains("已超时");
+
+        session.finish();
+        await(() -> !api.closeSequences.isEmpty(), 3000);
+    }
+
+    @Test
     void clickAfterConfirmTimeoutReturnsExpiredToast() throws Exception {
         ConfirmManager confirmManager = new ConfirmManagerImpl();
         createService(confirmManager, fastProperties());

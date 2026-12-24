@@ -92,6 +92,8 @@ platform:
     # 同用户入站消息限流（条/秒）：飞书同用户发消息 5 QPS
     inbound-max-messages-per-second-per-user: 5
     rate-limit-notice-cooldown-seconds: 10
+    # 确认超时后更新确认卡片文案的延迟（与 platform.agent.confirm-timeout-seconds 对齐、略晚）
+    confirm-timeout-notice-delay-ms: 302000
   # 数据保留期清理：每日低峰按时间窗口清理过期审计日志、对话会话/消息/摘要、LLM 用量、
   # 过期绑定码与 OAuth 授权状态；审计日志页可手工立即清理已过期的审计记录。
   # 配置为 0 或负数会导致启动校验失败，避免误把保留期设为 0 而清空全部数据。

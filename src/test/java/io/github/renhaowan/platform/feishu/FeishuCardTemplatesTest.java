@@ -48,6 +48,8 @@ class FeishuCardTemplatesTest {
         assertThat(card.path("header").path("title").path("content").asText()).isEqualTo("敏感操作确认");
         JsonNode elements = card.path("body").path("elements");
         assertThat(elements.get(0).path("content").asText()).contains("cancel_booking");
+        assertThat(elements.get(0).path("element_id").asText())
+                .isEqualTo(FeishuCardTemplates.CONFIRM_MSG_ELEMENT_ID);
 
         JsonNode approve = elements.get(1);
         assertThat(approve.path("tag").asText()).isEqualTo("button");

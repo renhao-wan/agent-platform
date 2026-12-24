@@ -41,4 +41,6 @@ public class FeishuProperties {
     private int inboundMaxMessagesPerSecondPerUser = 5;
     /** 限流提示冷却秒数：超速丢弃时每个用户冷却期内只提示一次，避免放大成消息风暴。 */
     private long rateLimitNoticeCooldownSeconds = 10;
+    /** 确认超时后更新确认卡片文案的延迟（毫秒），与 platform.agent.confirm-timeout-seconds 对齐、略晚。 */
+    private long confirmTimeoutNoticeDelayMs = 302_000L;
 }

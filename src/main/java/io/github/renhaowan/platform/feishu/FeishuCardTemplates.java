@@ -11,6 +11,8 @@ public final class FeishuCardTemplates {
 
     public static final String STATUS_ELEMENT_ID = "status_1";
     public static final String ANSWER_ELEMENT_ID = "answer_1";
+    public static final String CONFIRM_MSG_ELEMENT_ID = "confirm_msg";
+    public static final String CONFIRM_EXPIRED_TEXT = "⏰ 已超时，本次确认已失效，请重新发起请求";
     public static final String INITIAL_STATUS = "⏳ 正在思考…";
     public static final String INITIAL_ANSWER = "正在处理，请稍候…";
     public static final String EMPTY_ANSWER = "（本轮没有文本回复）";
@@ -63,7 +65,7 @@ public final class FeishuCardTemplates {
         header.put("title", Map.of("tag", "plain_text", "content", "敏感操作确认"));
         card.put("header", header);
         card.put("body", Map.of("elements", List.of(
-                Map.of("tag", "markdown", "content", text),
+                markdownElement(CONFIRM_MSG_ELEMENT_ID, text),
                 button("confirm_approve", "确认执行", "primary", token, true),
                 button("confirm_reject", "取消", "default", token, false))));
         return toJson(card);
