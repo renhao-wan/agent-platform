@@ -164,7 +164,9 @@ class FeishuStreamingCardServiceTest {
         FakeFeishuApi.Update lastStatus = api.updates.stream()
                 .filter(u -> FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId()))
                 .reduce((a, b) -> b).orElseThrow();
-        assertThat(lastStatus.content()).contains("计划").contains("search_rooms").contains("完成");
+        assertThat(lastStatus.content()).contains("计划").contains("search_rooms");
+        assertThat(lastStatus.content()).doesNotContain("正在思考").doesNotContain("tokens")
+                .doesNotContain("已完成");
         FakeFeishuApi.Update lastAnswer = api.updates.stream()
                 .filter(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()))
                 .reduce((a, b) -> b).orElseThrow();
@@ -191,7 +193,7 @@ class FeishuStreamingCardServiceTest {
         assertThat(api.closeSequences).hasSize(1);
         assertThat(api.updates.stream().anyMatch(u ->
                 FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId())
-                        && u.content().contains("完成"))).isTrue();
+                        && u.content().isEmpty())).isTrue();
         assertThat(api.updates.stream().noneMatch(u ->
                 FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()))).isTrue();
     }
@@ -297,6 +299,21 @@ class FeishuStreamingCardServiceTest {
     }
 
     @Test
+    void finalStatusShowsOnlyAnswerWithoutThinkingPlaceholder() throws Exception {
+        createService(new ConfirmManagerImpl(), fastProperties());
+        FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-done");
+
+        session.answer("答案");
+        session.done(3, 1576, 100, 20);
+
+        await(() -> !api.closeSequences.isEmpty(), 3000);
+        FakeFeishuApi.Update lastStatus = api.updates.stream()
+                .filter(u -> FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId()))
+                .reduce((a, b) -> b).orElseThrow();
+        assertThat(lastStatus.content()).isEmpty();
+    }
+
+    @Test
     void statusAreaKeepsOnlyRecentLines() throws Exception {
         FeishuProperties properties = fastProperties();
         properties.setStatusRecentLines(3);
@@ -312,7 +329,7 @@ class FeishuStreamingCardServiceTest {
         FakeFeishuApi.Update finalStatus = api.updates.stream()
                 .filter(u -> FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId()))
                 .reduce((a, b) -> b).orElseThrow();
-        assertThat(finalStatus.content()).contains("tool_9").contains("完成").contains("已省略");
+        assertThat(finalStatus.content()).contains("tool_9").contains("已省略");
         assertThat(finalStatus.content()).doesNotContain("tool_0");
     }
 

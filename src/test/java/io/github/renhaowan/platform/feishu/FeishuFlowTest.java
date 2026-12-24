@@ -163,7 +163,8 @@ class FeishuFlowTest {
         RecordingApi.Update finalStatus = api.updates.stream()
                 .filter(u -> FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId()))
                 .reduce((a, b) -> b).orElseThrow();
-        assertThat(finalStatus.content()).contains("计划").contains("search_rooms").contains("完成");
+        assertThat(finalStatus.content()).contains("计划").contains("search_rooms");
+        assertThat(finalStatus.content()).doesNotContain("正在思考");
         RecordingApi.Update finalAnswer = api.updates.stream()
                 .filter(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()))
                 .reduce((a, b) -> b).orElseThrow();

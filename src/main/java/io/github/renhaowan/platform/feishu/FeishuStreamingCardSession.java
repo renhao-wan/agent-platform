@@ -132,6 +132,11 @@ class FeishuStreamingCardSession implements FeishuCardSession {
 
     private void appendStatus(String line) {
         synchronized (stateLock) {
+            // 只有占位文案时先移除，避免「正在思考」一直留在最终状态里
+            if (statusLines.size() == 1
+                    && FeishuCardTemplates.INITIAL_STATUS.equals(statusLines.peekFirst())) {
+                statusLines.removeFirst();
+            }
             int limit = Math.max(1, properties.getStatusRecentLines());
             if (statusLines.size() >= limit) {
                 statusLines.removeFirst();
@@ -175,8 +180,7 @@ class FeishuStreamingCardSession implements FeishuCardSession {
 
     @Override
     public void done(int steps, long elapsedMs, int promptTokens, int completionTokens) {
-        appendStatus("✅ 完成：" + steps + " 步 · " + elapsedMs + " ms · tokens "
-                + (promptTokens + completionTokens));
+        // 完成后只展示正文：不追加统计行，占位状态在收尾渲染时清空
         finish();
     }
 
@@ -374,6 +378,11 @@ class FeishuStreamingCardSession implements FeishuCardSession {
     }
 
     private String renderStatusLocked() {
+        // 收尾时如果只有「正在思考」占位（没有工具/计划进度），清空状态区，只留正文
+        if (finishRequested && omittedStatusLines == 0 && statusLines.size() == 1
+                && FeishuCardTemplates.INITIAL_STATUS.equals(statusLines.peekFirst())) {
+            return "";
+        }
         StringBuilder text = new StringBuilder();
         if (omittedStatusLines > 0) {
             text.append("…更早 ").append(omittedStatusLines).append(" 条已省略\n");
