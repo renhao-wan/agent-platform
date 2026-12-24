@@ -48,13 +48,11 @@ ALTER TABLE tool_definition ADD COLUMN IF NOT EXISTS retained_required_permissio
 ALTER TABLE tool_definition ALTER COLUMN enabled SET DEFAULT 0;
 
 -- 每个契约来源的最近一次对账结果（last-known-good 与失败原因都落库，重启不丢）
--- origin 决定所有权：CONFIG 由启动种子刷新，管理员编辑后提升为 ADMIN，配置不再覆盖。
 CREATE TABLE IF NOT EXISTS tool_source (
     source_key            VARCHAR(128) NOT NULL PRIMARY KEY,
     gateway_id            VARCHAR(64)  NOT NULL,
     contract_url          VARCHAR(512) NOT NULL,
     base_url              VARCHAR(512) NULL,
-    origin                VARCHAR(16)  NOT NULL DEFAULT 'CONFIG',
     enabled               SMALLINT     NOT NULL DEFAULT 1,
     status                VARCHAR(16)  NOT NULL DEFAULT 'PENDING',
     contract_hash         CHAR(64)     NULL,
@@ -69,6 +67,8 @@ CREATE TABLE IF NOT EXISTS tool_source (
     last_success_at       TIMESTAMP    NULL,
     last_error            VARCHAR(512) NULL
 );
+-- 旧库的来源所有权列已废弃：来源统一由管理端维护
+ALTER TABLE tool_source DROP COLUMN IF EXISTS origin;
 -- 旧库的凭证列由启动迁移读取并加密写入 source_credential 后再删除（见 LegacyCredentialMigrator）
 
 -- 来源连接配置（决策 16）：身份模式、代表用户头名、契约拉取认证方式、每用户令牌注入与校验配置
@@ -299,6 +299,9 @@ CREATE TABLE IF NOT EXISTS user_identity (
     CONSTRAINT uk_user_identity_provider_external UNIQUE (provider, external_user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_user_identity_user ON user_identity (user_id);
+-- 决策 22：展示名快照（提供方解析的可读名称，不是身份键）与绑定方式（auto/manual/self；历史数据为空）
+ALTER TABLE user_identity ADD COLUMN IF NOT EXISTS display_name VARCHAR(128) NULL;
+ALTER TABLE user_identity ADD COLUMN IF NOT EXISTS bound_via VARCHAR(16) NULL;
 
 -- 出站映射：平台用户 → 业务系统用户号（与入站身份 user_identity 方向相反）。
 -- 外部用户号用 VARCHAR：真实后台常见工号/手机号等字符串。

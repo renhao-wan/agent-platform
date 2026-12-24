@@ -57,6 +57,11 @@ public class LocalIdentityProvider implements IdentityProvider {
     }
 
     @Override
+    public boolean autoProvisionedIdentity() {
+        return true;
+    }
+
+    @Override
     public Optional<String> verify(IdentityCredentials credentials) {
         if (credentials == null || credentials.username() == null || credentials.username().isBlank()
                 || credentials.password() == null || credentials.password().isBlank()) {

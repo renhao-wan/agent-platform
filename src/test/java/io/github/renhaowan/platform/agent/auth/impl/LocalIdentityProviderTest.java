@@ -110,4 +110,11 @@ class LocalIdentityProviderTest {
         assertThat(provider.verify(request("admin", " "))).isEmpty();
         assertThat(throttle.trackedUsers()).isZero();
     }
+
+    @Test
+    void platformIdentityIsAutoProvisionedAndNotDisplayNameResolvable() {
+        assertThat(provider.autoProvisionedIdentity()).isTrue();
+        assertThat(provider.supportsDisplayNameLookup()).isFalse();
+        assertThat(provider.resolveDisplayName("admin")).isEmpty();
+    }
 }

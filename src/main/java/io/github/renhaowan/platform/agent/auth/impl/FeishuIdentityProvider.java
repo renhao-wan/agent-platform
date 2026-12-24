@@ -33,14 +33,14 @@ public class FeishuIdentityProvider implements IdentityProvider {
     /** 提前 60 秒视为过期，避免边界上拿着即将失效的凭证去换码。 */
     private static final long APP_TOKEN_EXPIRY_MARGIN_SECONDS = 60;
 
-    private record CachedAppToken(String token, long expiresAtMs) {
+    private record CachedTokens(String appToken, String tenantToken, long expiresAtMs) {
     }
 
     private final RestClient restClient;
     private final String baseUrl;
     private final String appId;
     private final String appSecret;
-    private volatile CachedAppToken cachedAppToken;
+    private volatile CachedTokens cachedTokens;
 
     public FeishuIdentityProvider(
             @Value("${platform.auth.feishu.base-url:https://open.feishu.cn}") String baseUrl,
@@ -85,8 +85,9 @@ public class FeishuIdentityProvider implements IdentityProvider {
             return Optional.empty();
         }
         try {
-            String appAccessToken = fetchAppAccessToken();
-            if (appAccessToken == null) {
+            CachedTokens tokens = fetchTokens();
+            String appAccessToken = tokens == null ? null : tokens.appToken();
+            if (appAccessToken == null || appAccessToken.isBlank()) {
                 return Optional.empty();
             }
             JsonNode tokenResponse = restClient.post()
@@ -125,11 +126,50 @@ public class FeishuIdentityProvider implements IdentityProvider {
         }
     }
 
-    private synchronized String fetchAppAccessToken() throws Exception {
+    @Override
+    public boolean supportsDisplayNameLookup() {
+        return true;
+    }
+
+    /** 用应用身份（tenant_access_token）查通讯录用户名称；未授权、失败或用户不存在一律返回 empty。 */
+    @Override
+    public Optional<String> resolveDisplayName(String externalUserId) {
+        if (externalUserId == null || externalUserId.isBlank()) {
+            return Optional.empty();
+        }
+        if (appId.isBlank() || appSecret.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            CachedTokens tokens = fetchTokens();
+            if (tokens == null || tokens.tenantToken() == null || tokens.tenantToken().isBlank()) {
+                return Optional.empty();
+            }
+            JsonNode response = restClient.get()
+                    .uri(baseUrl + "/open-apis/contact/v3/users/" + externalUserId.strip()
+                            + "?user_id_type=open_id")
+                    .header("Authorization", "Bearer " + tokens.tenantToken())
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .retrieve()
+                    .body(JsonNode.class);
+            if (response == null || response.path("code").asInt(-1) != 0) {
+                log.warn("获取飞书用户名称失败：code={}",
+                        response == null ? "null" : response.path("code").asText());
+                return Optional.empty();
+            }
+            String name = response.path("data").path("user").path("name").asText("");
+            return name.isBlank() ? Optional.empty() : Optional.of(name);
+        } catch (Exception e) {
+            log.warn("获取飞书用户名称调用失败：{}", e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private synchronized CachedTokens fetchTokens() throws Exception {
         long now = System.currentTimeMillis();
-        CachedAppToken cached = cachedAppToken;
+        CachedTokens cached = cachedTokens;
         if (cached != null && now < cached.expiresAtMs()) {
-            return cached.token();
+            return cached;
         }
         JsonNode token = restClient.post()
                 .uri(baseUrl + "/open-apis/auth/v3/app_access_token/internal")
@@ -142,16 +182,18 @@ public class FeishuIdentityProvider implements IdentityProvider {
                     token == null ? "null" : token.path("code").asText());
             return null;
         }
+        String tenantToken = token.path("tenant_access_token").asText("");
         String appToken = token.path("app_access_token").asText("");
         if (appToken.isBlank()) {
-            appToken = token.path("tenant_access_token").asText("");
+            appToken = tenantToken;
         }
         if (appToken.isBlank()) {
             return null;
         }
         long ttlSeconds = token.path("expire").asLong(DEFAULT_APP_TOKEN_TTL_SECONDS);
         long cacheSeconds = Math.max(0, ttlSeconds - APP_TOKEN_EXPIRY_MARGIN_SECONDS);
-        cachedAppToken = new CachedAppToken(appToken, now + cacheSeconds * 1000L);
-        return appToken;
+        CachedTokens fresh = new CachedTokens(appToken, tenantToken, now + cacheSeconds * 1000L);
+        cachedTokens = fresh;
+        return fresh;
     }
 }

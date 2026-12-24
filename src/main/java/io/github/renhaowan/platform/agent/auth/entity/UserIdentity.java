@@ -16,6 +16,10 @@ import lombok.Data;
 @TableName("user_identity")
 public class UserIdentity {
 
+    public static final String BOUND_VIA_AUTO = "auto";
+    public static final String BOUND_VIA_MANUAL = "manual";
+    public static final String BOUND_VIA_SELF = "self";
+
     @TableId(type = IdType.AUTO)
     private Long id;
 
@@ -24,6 +28,12 @@ public class UserIdentity {
     private String externalUserId;
 
     private Long userId;
+
+    /** 提供方解析的可读名称快照（不是身份键）。 */
+    private String displayName;
+
+    /** 绑定方式：随账号自动创建 / 管理员绑定 / 本人自助。 */
+    private String boundVia;
 
     private LocalDateTime createdAt;
 

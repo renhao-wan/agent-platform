@@ -137,4 +137,33 @@ class FeishuIdentityProviderTest {
         assertThat(provider().verify(request(" "))).isEmpty();
         feishu.verify(0, postRequestedFor(urlEqualTo("/open-apis/auth/v3/app_access_token/internal")));
     }
+
+    @Test
+    void resolveDisplayNameReadsUserNameViaTenantToken() {
+        feishu.stubFor(post(urlEqualTo("/open-apis/auth/v3/app_access_token/internal"))
+                .willReturn(okJson("{\"code\":0,\"app_access_token\":\"app-token\","
+                        + "\"tenant_access_token\":\"tenant-token\",\"expire\":7200}")));
+        feishu.stubFor(get(urlEqualTo("/open-apis/contact/v3/users/ou_resolved?user_id_type=open_id"))
+                .willReturn(okJson("{\"code\":0,\"data\":{\"user\":{\"name\":\"张三\"}}}")));
+
+        assertThat(provider().resolveDisplayName("ou_resolved")).contains("张三");
+
+        feishu.verify(getRequestedFor(
+                        urlEqualTo("/open-apis/contact/v3/users/ou_resolved?user_id_type=open_id"))
+                .withHeader("Authorization", containing("Bearer tenant-token")));
+    }
+
+    @Test
+    void resolveDisplayNameFallsBackToEmptyOnErrorOrMissingPermission() {
+        feishu.stubFor(post(urlEqualTo("/open-apis/auth/v3/app_access_token/internal"))
+                .willReturn(okJson("{\"code\":0,\"app_access_token\":\"app-token\","
+                        + "\"tenant_access_token\":\"tenant-token\",\"expire\":7200}")));
+        feishu.stubFor(get(urlEqualTo("/open-apis/contact/v3/users/ou_x?user_id_type=open_id"))
+                .willReturn(okJson("{\"code\":99991672,\"msg\":\"no permission\"}")));
+
+        assertThat(provider().resolveDisplayName("ou_x")).isEmpty();
+        assertThat(provider().resolveDisplayName(" ")).isEmpty();
+        assertThat(new FeishuIdentityProvider(baseUrl, "", "", 2000, 2000)
+                .resolveDisplayName("ou_x")).isEmpty();
+    }
 }

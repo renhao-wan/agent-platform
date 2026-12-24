@@ -39,6 +39,21 @@ public interface IdentityProvider {
         return List.of();
     }
 
+    /** 该提供方的外部标识是否随平台账号自动创建（如平台账号提供方为用户名）；管理端据此渲染标识列。 */
+    default boolean autoProvisionedIdentity() {
+        return false;
+    }
+
+    /** 是否支持解析该提供方用户的可读名称（用于展示名快照与页面「刷新资料」）。 */
+    default boolean supportsDisplayNameLookup() {
+        return false;
+    }
+
+    /** 解析外部用户的可读名称；不支持、未授权或上游失败一律返回 empty（不阻塞绑定）。 */
+    default Optional<String> resolveDisplayName(String externalUserId) {
+        return Optional.empty();
+    }
+
     /** 验证凭证并返回可信的外部用户号；凭证无效、配置缺失或上游失败一律返回 empty。 */
     Optional<String> verify(IdentityCredentials credentials);
 }
