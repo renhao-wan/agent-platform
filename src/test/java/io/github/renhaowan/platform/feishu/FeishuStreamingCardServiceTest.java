@@ -285,6 +285,26 @@ class FeishuStreamingCardServiceTest {
     }
 
     @Test
+    void statusAreaKeepsOnlyRecentLines() throws Exception {
+        FeishuProperties properties = fastProperties();
+        properties.setStatusRecentLines(3);
+        createService(new ConfirmManagerImpl(), properties);
+        FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-window");
+
+        for (int i = 0; i < 10; i++) {
+            session.toolCall("tool_" + i, "{}");
+        }
+        session.done(10, 100, 1, 1);
+
+        await(() -> !api.closeSequences.isEmpty(), 3000);
+        FakeFeishuApi.Update finalStatus = api.updates.stream()
+                .filter(u -> FeishuCardTemplates.STATUS_ELEMENT_ID.equals(u.elementId()))
+                .reduce((a, b) -> b).orElseThrow();
+        assertThat(finalStatus.content()).contains("tool_9").contains("完成").contains("已省略");
+        assertThat(finalStatus.content()).doesNotContain("tool_0");
+    }
+
+    @Test
     void clickAfterConfirmTimeoutReturnsExpiredToast() throws Exception {
         ConfirmManager confirmManager = new ConfirmManagerImpl();
         createService(confirmManager, fastProperties());

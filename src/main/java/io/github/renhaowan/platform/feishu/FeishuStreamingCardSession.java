@@ -1,7 +1,9 @@
 package io.github.renhaowan.platform.feishu;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -36,7 +38,8 @@ class FeishuStreamingCardSession implements FeishuCardSession {
     /** API 锁：保证同一张卡的 CardKit 调用串行、sequence 严格递增。 */
     private final Object apiLock = new Object();
 
-    private final StringBuilder status = new StringBuilder(FeishuCardTemplates.INITIAL_STATUS);
+    private final Deque<String> statusLines = new ArrayDeque<>();
+    private int omittedStatusLines;
     private final StringBuilder answer = new StringBuilder();
     private final Set<String> confirmTokens = new LinkedHashSet<>();
 
@@ -63,6 +66,7 @@ class FeishuStreamingCardSession implements FeishuCardSession {
         this.chatId = chatId;
         this.openId = openId;
         this.traceId = traceId;
+        this.statusLines.add(FeishuCardTemplates.INITIAL_STATUS);
     }
 
     /** 创建卡片实体并发送首条卡片消息；失败时后续走纯文本降级。 */
@@ -128,10 +132,12 @@ class FeishuStreamingCardSession implements FeishuCardSession {
 
     private void appendStatus(String line) {
         synchronized (stateLock) {
-            if (status.length() > 0) {
-                status.append('\n');
+            int limit = Math.max(1, properties.getStatusRecentLines());
+            if (statusLines.size() >= limit) {
+                statusLines.removeFirst();
+                omittedStatusLines++;
             }
-            status.append(line);
+            statusLines.addLast(line);
             version++;
         }
         scheduleFlushIfDirty();
@@ -344,7 +350,12 @@ class FeishuStreamingCardSession implements FeishuCardSession {
     }
 
     private String renderStatusLocked() {
-        return FeishuTexts.truncateUtf8(status.toString(), properties.getStatusMaxBytes());
+        StringBuilder text = new StringBuilder();
+        if (omittedStatusLines > 0) {
+            text.append("…更早 ").append(omittedStatusLines).append(" 条已省略\n");
+        }
+        text.append(String.join("\n", statusLines));
+        return FeishuTexts.truncateUtf8FromHead(text.toString(), properties.getStatusMaxBytes());
     }
 
     private String renderAnswerLocked(boolean finished) {

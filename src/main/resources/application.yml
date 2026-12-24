@@ -85,6 +85,7 @@ platform:
     # CardKit 流式刷新合并间隔（单卡操作上限 10 次/秒）；元素文本按 UTF-8 字节截断，避开卡片 30KB 上限
     card-flush-interval-ms: 500
     status-max-bytes: 3000
+    status-recent-lines: 6
     answer-max-bytes: 16000
     inbound-workers: 2
     inbound-queue-capacity: 64
