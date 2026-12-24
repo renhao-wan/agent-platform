@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.renhaowan.platform.agent.auth.IdentityBindService;
 import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
@@ -132,7 +133,8 @@ class FeishuFlowTest {
                 new FeishuUserRateLimiter(properties),
                 identityService, rbacService,
                 conversationService, cardService, chatTurnService, new ObjectMapper(),
-                mock(io.github.renhaowan.platform.gateway.usertoken.UserTokenService.class));
+                mock(io.github.renhaowan.platform.gateway.usertoken.UserTokenService.class),
+                mock(IdentityBindService.class));
         handler.handle(new FeishuMessageEvent("evt-1", "msg-1", "user", "ou_user", "oc_chat",
                 "p2p", "text", "{\"text\":\"明天下午有哪些会议室\"}"));
 

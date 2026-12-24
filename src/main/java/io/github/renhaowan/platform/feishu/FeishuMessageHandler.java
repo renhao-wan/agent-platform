@@ -2,6 +2,7 @@ package io.github.renhaowan.platform.feishu;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.renhaowan.platform.agent.auth.IdentityBindService;
 import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
@@ -32,6 +33,7 @@ public class FeishuMessageHandler {
     private final FeishuEventDeduplicator deduplicator;
     private final FeishuUserRateLimiter rateLimiter;
     private final UserTokenService userTokenService;
+    private final IdentityBindService identityBindService;
 
     public FeishuMessageHandler(FeishuApi api,
                                 FeishuEventDeduplicator deduplicator,
@@ -42,7 +44,8 @@ public class FeishuMessageHandler {
                                 FeishuCardService cardService,
                                 ChatTurnService chatTurnService,
                                 ObjectMapper mapper,
-                                UserTokenService userTokenService) {
+                                UserTokenService userTokenService,
+                                IdentityBindService identityBindService) {
         this.api = api;
         this.userIdentityService = userIdentityService;
         this.rbacService = rbacService;
@@ -53,6 +56,7 @@ public class FeishuMessageHandler {
         this.deduplicator = deduplicator;
         this.rateLimiter = rateLimiter;
         this.userTokenService = userTokenService;
+        this.identityBindService = identityBindService;
     }
 
     public void handle(FeishuMessageEvent event) {
@@ -108,7 +112,7 @@ public class FeishuMessageHandler {
         }
         Optional<Long> boundUid = userIdentityService.findUserId(FeishuConstants.PROVIDER, event.openId());
         if (boundUid.isEmpty()) {
-            return reject(event.chatId(), "你的飞书账号尚未绑定平台用户，请联系管理员绑定后再试。");
+            return reject(event.chatId(), unboundHint(event.openId()));
         }
         UserPrincipal principal = rbacService.loadPrincipal(boundUid.get())
                 .map(loaded -> loaded.withClientId(FeishuConstants.CLIENT_ID))
@@ -136,6 +140,14 @@ public class FeishuMessageHandler {
     private Optional<TurnRequest> reject(String chatId, String message) {
         sendTextSafe(chatId, message);
         return Optional.empty();
+    }
+
+    /** 未绑定提示：能生成一次性链接时给自助绑定引导，未配置公开根地址则回退联系管理员。 */
+    private String unboundHint(String openId) {
+        return identityBindService.issueBindLink(FeishuConstants.PROVIDER, openId)
+                .map(link -> "你的飞书账号尚未绑定平台账号。请在浏览器打开以下一次性链接并登录平台账号完成绑定"
+                        + "（10 分钟内有效，请勿转发）：\n" + link)
+                .orElse("你的飞书账号尚未绑定平台用户，请联系管理员绑定后再试。");
     }
 
     private void handleFailure(String chatId, String traceId, FeishuCardSession card) {

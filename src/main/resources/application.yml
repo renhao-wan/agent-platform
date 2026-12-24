@@ -52,53 +52,24 @@ platform:
     # sync-on-startup 置 false 则只靠定时任务与手工触发（启动早于业务系统时用）。
     sync-enabled: ${GATEWAY_SYNC_ENABLED:true}
     sync-on-startup: ${GATEWAY_SYNC_ON_STARTUP:true}
-    # 启动时把配置里的来源种进注册表（只读写库，不访问业务系统）；测试环境可关闭
-    seed-on-startup: ${GATEWAY_SEED_ON_STARTUP:true}
     sync-interval-ms: ${GATEWAY_SYNC_INTERVAL_MS:300000}
-    # 契约来源种子：启动时写入 tool_source（已存在则不重复插入），之后平台从数据库读取来源清单。
-    # 每项是业务系统暴露 OpenAPI 契约的地址（统一为 /v3/api-docs，WireMock 模拟的两个系统也用
-    # 一条映射把自己的契约挂在同一路径上）。契约可访问即登记进工具目录，不必手工导入；新工具默认
-    # 禁用，由管理员在工具目录启用并配置权限/确认治理策略。改了业务系统的 @Operation 说明或
-    # x-required-permission 声明，下一次对账会更新契约事实与建议值（默认 5 分钟，也可
-    # POST /admin/sources/sync 立即触发）；管理员的启用与治理配置不被覆盖。
-    #
-    # id 是对账的归属键，必填且稳定唯一：同一来源在容器内外只是 host 不同，不能因此算成两份契约。
-    # 每次启动按本列表种子/刷新 CONFIG 来源；从本列表移除即软下线（工具 present=0，保留行）。
-    # 管理员可在运行时用 POST/PUT/DELETE /admin/sources 管理来源，编辑过的来源归管理端所有，
-    # 配置不再覆盖它；接口事实永远由契约推导，启用/权限/确认在 /admin/tools 配置。
-    #
-    # 来源连接与凭证种子（决策 16）：
-    #   - identity-mode：出站用户身份模式，默认 delegation-header（代表用户头）；可选 shared-service-account（共享服务账号，不查映射、不发代表用户头）。
-    #     每用户令牌模式（per-user-token）需要校验地址等额外配置，请在管理后台登记，不支持在这里配置种子。
-    #   - on-behalf-header-name：代表用户头名，默认 X-On-Behalf-Of-User。
-    #   - auth-type / service-key-name / service-key-value：调用业务系统的连接凭证（缺省 static-header 静态凭证头；auth-type=none 或头名为空视为显式匿名）。
-    #   - contract-fetch-mode：契约拉取认证，none（默认，匿名）| reuse（复用调用凭证）| dedicated（下方 contract-fetch-* 独立凭证）。
-    # 以上字段启动时落库到 source_connection / source_credential，敏感值加密存储；配置里的明文仅用于本地演示，生产凭证请在管理后台录入。
+    # 契约来源统一由管理后台「契约来源」页登记（POST/PUT/DELETE /admin/sources），数据库中持久化，
+    # 不再从配置文件读取来源种子。每个来源填一份 OpenAPI 契约地址（业务系统接口或 nginx 静态托管
+    # 的 /contracts/<name>.json）；契约可访问即登记进工具目录，新工具默认禁用，由管理员在工具目录
+    # 启用并配置权限/确认治理策略。契约对账按来源做快照收敛，管理员治理配置不被覆盖。
+    # 连接配置与凭证（身份模式、代表用户头名、契约拉取认证、加密凭证）在管理后台来源页维护；
     # 凭证加密密钥 CREDENTIAL_ENCRYPTION_KEY（32 字节 Base64）始终必填，缺失拒绝启动。
-    #
     # GATEWAY_BACKEND_HOST 是唯一的拓扑开关：平台跑在容器里时由 docker-compose 覆盖成
-    # host.docker.internal。两个仓库各自一份 compose、各占一个 docker 网络，容器解析不到
-    # 兄弟栈的服务名，只能经宿主机发布端口过去。
-    # 列表留空 = 配置来源全部视为已移除（软下线）；ADMIN 来源不受影响，仍参与对账。
-    sources:
-      - id: booking
-        url: http://${GATEWAY_BACKEND_HOST:localhost}:8090/v3/api-docs
-        service-key-name: X-Service-Key
-        service-key-value: ${BOOKING_SERVICE_KEY:}
-      - id: expense
-        url: http://${GATEWAY_BACKEND_HOST:localhost}:8091/v3/api-docs
-        service-key-name: X-Service-Key
-        service-key-value: ${STUB_SERVICE_KEY:stub-service-key}
-      - id: repair
-        url: http://${GATEWAY_BACKEND_HOST:localhost}:8092/v3/api-docs
-        service-key-name: X-Service-Key
-        service-key-value: ${STUB_SERVICE_KEY:stub-service-key}
+    # host.docker.internal，用于访问宿主机上发布的业务系统端口。
   # 入站身份联邦（决策 11）：飞书 OAuth code 换取 open_id 所需的 app 凭证（阶段 4 飞书门面用）
   auth:
     feishu:
       base-url: ${FEISHU_OPEN_API_BASE_URL:https://open.feishu.cn}
       app-id: ${FEISHU_APP_ID:}
       app-secret: ${FEISHU_APP_SECRET:}
+    # 入站身份自助绑定（决策 22）：飞书未绑定用户私聊收到一次性链接，登录平台账号完成绑定
+    identity-bind:
+      code-ttl-seconds: ${IDENTITY_BIND_CODE_TTL_SECONDS:600}
   # 飞书机器人门面（阶段 4，决策 13）：与主应用同进程，长连接订阅 im.message.receive_v1 与 card.action.trigger。
   # 未配置 FEISHU_APP_ID / FEISHU_APP_SECRET 时整个 feishu/ 装配不生效，平台其余功能照常（与身份交换共用同一份凭证）。
   feishu:

@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.renhaowan.platform.agent.auth.IdentityBindService;
 import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
@@ -37,6 +38,7 @@ class FeishuMessageHandlerTest {
     private final ChatTurnService chatTurnService = mock(ChatTurnService.class);
     private final FeishuCardSession cardSession = mock(FeishuCardSession.class);
     private final UserTokenService userTokenService = mock(UserTokenService.class);
+    private final IdentityBindService identityBindService = mock(IdentityBindService.class);
     private FeishuMessageHandler handler;
 
     @BeforeEach
@@ -46,7 +48,8 @@ class FeishuMessageHandlerTest {
                 new FeishuEventDeduplicator(properties),
                 new FeishuUserRateLimiter(properties),
                 identityService, rbacService,
-                conversationService, cardService, chatTurnService, new ObjectMapper(), userTokenService);
+                conversationService, cardService, chatTurnService, new ObjectMapper(), userTokenService,
+                identityBindService);
     }
 
     private FeishuMessageEvent event(String messageType, String content) {
@@ -115,10 +118,24 @@ class FeishuMessageHandlerTest {
     @Test
     void unboundUserGetsBindingHint() {
         when(identityService.findUserId("feishu", "ou_user")).thenReturn(Optional.empty());
+        when(identityBindService.issueBindLink("feishu", "ou_user")).thenReturn(Optional.empty());
 
         handler.handle(event("text", "{\"text\":\"你好\"}"));
 
         verify(api).sendText("oc_chat", "你的飞书账号尚未绑定平台用户，请联系管理员绑定后再试。");
+        verify(chatTurnService, never()).submit(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void unboundUserGetsSelfBindLink() {
+        when(identityService.findUserId("feishu", "ou_user")).thenReturn(Optional.empty());
+        when(identityBindService.issueBindLink("feishu", "ou_user"))
+                .thenReturn(Optional.of("https://ai.example.com/bind-account?code=abc"));
+
+        handler.handle(event("text", "{\"text\":\"你好\"}"));
+
+        verify(api).sendText(eq("oc_chat"), org.mockito.ArgumentMatchers.contains(
+                "https://ai.example.com/bind-account?code=abc"));
         verify(chatTurnService, never()).submit(any(), any(), any(), any(), any());
     }
 
