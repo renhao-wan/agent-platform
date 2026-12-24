@@ -87,6 +87,7 @@ platform:
     status-max-bytes: 3000
     status-recent-lines: 6
     answer-max-bytes: 16000
+    answer-chunk-max-bytes: 20000
     inbound-workers: 2
     inbound-queue-capacity: 64
     # 同用户入站消息限流（条/秒）：飞书同用户发消息 5 QPS

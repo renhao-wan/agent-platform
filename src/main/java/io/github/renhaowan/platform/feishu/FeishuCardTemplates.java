@@ -16,6 +16,7 @@ public final class FeishuCardTemplates {
     public static final String INITIAL_STATUS = "⏳ 正在思考…";
     public static final String INITIAL_ANSWER = "正在处理，请稍候…";
     public static final String EMPTY_ANSWER = "（本轮没有文本回复）";
+    public static final String ANSWER_CONTINUED_MARKER = "\n…（后续内容另发）";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

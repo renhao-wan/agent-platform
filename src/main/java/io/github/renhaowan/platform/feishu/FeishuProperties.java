@@ -33,6 +33,8 @@ public class FeishuProperties {
     private int answerMaxBytes = 16_000;
     /** 卡片状态区只保留最近 N 条进度（前面标更早省略条数），避免长流程把最新进度截掉。 */
     private int statusRecentLines = 6;
+    /** 长回答超出卡片正文后，剩余内容按块补发文本消息的每块字节上限。 */
+    private int answerChunkMaxBytes = 20_000;
 
     /** 入站事件处理线程池：与对话循环线程池分开，避免发卡片等网络 IO 占用 agent-loop 线程。 */
     private int inboundWorkers = 2;

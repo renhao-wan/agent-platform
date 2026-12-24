@@ -230,7 +230,7 @@ class FeishuStreamingCardSession implements FeishuCardSession {
                 cid = cardId;
                 capturedVersion = version;
                 statusText = renderStatusLocked();
-                answerText = renderAnswerLocked(false);
+                answerText = renderAnswerLocked();
             }
             try {
                 if (!statusText.equals(lastSentStatus)) {
@@ -270,7 +270,7 @@ class FeishuStreamingCardSession implements FeishuCardSession {
     private void finalizeCard() {
         String cid;
         String statusText;
-        String answerText;
+        String fullAnswerText;
         List<String> tokens;
         synchronized (stateLock) {
             if (finalized) {
@@ -279,14 +279,25 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             finalized = true;
             cid = cardId;
             statusText = renderStatusLocked();
-            answerText = renderAnswerLocked(true);
+            fullAnswerText = answer.toString();
             tokens = new ArrayList<>(confirmTokens);
         }
         service.forgetConfirms(tokens);
 
         if (cid == null) {
-            sendFallbackText(statusText, answerText);
+            sendFallbackTexts(fullAnswerText.isBlank() ? statusText : fullAnswerText);
             return;
+        }
+        boolean hasAnswer = !fullAnswerText.isBlank();
+        String answerText;
+        String answerRemainder = "";
+        if (!hasAnswer) {
+            answerText = FeishuCardTemplates.EMPTY_ANSWER;
+        } else {
+            FeishuTexts.Split split = FeishuTexts.splitUtf8(fullAnswerText,
+                    properties.getAnswerMaxBytes(), FeishuCardTemplates.ANSWER_CONTINUED_MARKER);
+            answerText = split.shown();
+            answerRemainder = split.remainder();
         }
         boolean answerSynced = true;
         synchronized (apiLock) {
@@ -305,7 +316,11 @@ class FeishuStreamingCardSession implements FeishuCardSession {
         }
         if (!answerSynced) {
             log.warn("收尾更新答案区失败，改发文本兜底 traceId={}", traceId);
-            sendFallbackText(statusText, answerText);
+            sendFallbackTexts(hasAnswer ? fullAnswerText : statusText);
+            return;
+        }
+        if (!answerRemainder.isBlank()) {
+            sendTextChunks(answerRemainder);
         }
     }
 
@@ -330,22 +345,31 @@ class FeishuStreamingCardSession implements FeishuCardSession {
         return false;
     }
 
-    private void sendFallbackText(String statusText, String answerText) {
+    private void sendFallbackTexts(String text) {
         synchronized (stateLock) {
             if (fallbackSent) {
                 return;
             }
             fallbackSent = true;
         }
-        boolean hasAnswer;
-        synchronized (stateLock) {
-            hasAnswer = !answer.toString().isBlank();
+        for (String chunk : FeishuTexts.chunksUtf8(text, properties.getAnswerChunkMaxBytes())) {
+            try {
+                api.sendText(chatId, chunk);
+            } catch (Exception e) {
+                log.warn("飞书文本降级回复失败 traceId={}：{}", traceId, e.getMessage());
+                return;
+            }
         }
-        String text = hasAnswer ? answerText : statusText;
-        try {
-            api.sendText(chatId, FeishuTexts.truncateUtf8(text, properties.getAnswerMaxBytes()));
-        } catch (Exception e) {
-            log.warn("飞书文本降级回复失败 traceId={}：{}", traceId, e.getMessage());
+    }
+
+    private void sendTextChunks(String remainder) {
+        for (String chunk : FeishuTexts.chunksUtf8(remainder, properties.getAnswerChunkMaxBytes())) {
+            try {
+                api.sendText(chatId, chunk);
+            } catch (Exception e) {
+                log.warn("补发长回答剩余内容失败 traceId={}：{}", traceId, e.getMessage());
+                return;
+            }
         }
     }
 
@@ -358,12 +382,13 @@ class FeishuStreamingCardSession implements FeishuCardSession {
         return FeishuTexts.truncateUtf8FromHead(text.toString(), properties.getStatusMaxBytes());
     }
 
-    private String renderAnswerLocked(boolean finished) {
+    private String renderAnswerLocked() {
         String text = answer.toString();
         if (text.isBlank()) {
-            return finished ? FeishuCardTemplates.EMPTY_ANSWER : FeishuCardTemplates.INITIAL_ANSWER;
+            return FeishuCardTemplates.INITIAL_ANSWER;
         }
-        return FeishuTexts.truncateUtf8(text, properties.getAnswerMaxBytes());
+        return FeishuTexts.splitUtf8(text, properties.getAnswerMaxBytes(),
+                FeishuCardTemplates.ANSWER_CONTINUED_MARKER).shown();
     }
 
     private static String safe(String value) {

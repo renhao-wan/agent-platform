@@ -197,22 +197,34 @@ class FeishuStreamingCardServiceTest {
     }
 
     @Test
-    void oversizedAnswerIsTruncatedByUtf8Bytes() throws Exception {
+    void oversizedAnswerShowsHeadInCardAndSendsRemainderInChunks() throws Exception {
         FeishuProperties properties = fastProperties();
         properties.setAnswerMaxBytes(120);
+        properties.setAnswerChunkMaxBytes(100);
         createService(new ConfirmManagerImpl(), properties);
         FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-2");
+        String full = "中文答案".repeat(200);
 
-        session.answer("中文答案".repeat(200));
+        session.answer(full);
         session.done();
 
-        await(() -> !api.closeSequences.isEmpty(), 3000);
+        await(() -> !api.closeSequences.isEmpty() && !api.sentTexts.isEmpty(), 3000);
         FakeFeishuApi.Update lastAnswer = api.updates.stream()
                 .filter(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()))
                 .reduce((a, b) -> b).orElseThrow();
+        assertThat(lastAnswer.content()).endsWith(FeishuCardTemplates.ANSWER_CONTINUED_MARKER);
         assertThat(lastAnswer.content().getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
                 .isLessThanOrEqualTo(120);
-        assertThat(lastAnswer.content()).contains("已截断");
+
+        String shown = lastAnswer.content();
+        String prefix = shown.substring(0, shown.length() - FeishuCardTemplates.ANSWER_CONTINUED_MARKER.length());
+        StringBuilder sent = new StringBuilder();
+        for (String entry : api.sentTexts) {
+            String chunk = entry.substring(entry.indexOf(':') + 1);
+            assertThat(chunk.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isLessThanOrEqualTo(100);
+            sent.append(chunk);
+        }
+        assertThat(prefix + sent).isEqualTo(full);
     }
 
     @Test

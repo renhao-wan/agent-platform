@@ -45,4 +45,27 @@ class FeishuTextsTest {
         assertThat(out.getBytes(StandardCharsets.UTF_8).length).isLessThanOrEqualTo(40);
         assertThat(FeishuTexts.truncateUtf8FromHead("短文本", 100)).isEqualTo("短文本");
     }
+
+    @Test
+    void splitUtf8ReturnsShownPrefixWithMarkerAndRemainder() {
+        String text = "中文答案".repeat(20);
+        FeishuTexts.Split split = FeishuTexts.splitUtf8(text, 60, "\n…后续");
+
+        assertThat(split.shown()).endsWith("\n…后续");
+        assertThat(split.shown().getBytes(StandardCharsets.UTF_8).length).isLessThanOrEqualTo(60);
+        String prefix = split.shown().substring(0, split.shown().length() - "\n…后续".length());
+        assertThat(prefix + split.remainder()).isEqualTo(text);
+        assertThat(FeishuTexts.splitUtf8("短", 60, "\n…后续").remainder()).isEmpty();
+    }
+
+    @Test
+    void chunksUtf8RespectsByteBudget() {
+        String text = "中文".repeat(20);
+        java.util.List<String> chunks = FeishuTexts.chunksUtf8(text, 10);
+
+        assertThat(String.join("", chunks)).isEqualTo(text);
+        for (String chunk : chunks) {
+            assertThat(chunk.getBytes(StandardCharsets.UTF_8).length).isLessThanOrEqualTo(10);
+        }
+    }
 }

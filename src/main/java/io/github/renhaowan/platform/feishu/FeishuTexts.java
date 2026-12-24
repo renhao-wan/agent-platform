@@ -1,6 +1,8 @@
 package io.github.renhaowan.platform.feishu;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 /** 飞书卡片/消息文本工具。 */
 public final class FeishuTexts {
@@ -83,5 +85,45 @@ public final class FeishuTexts {
             return flat;
         }
         return flat.substring(0, maxChars) + "…";
+    }
+
+    public record Split(String shown, String remainder) {
+    }
+
+    /** 按 UTF-8 字节预算把文本拆成「卡片展示前缀 + 标记」与「剩余原文」，在完整字符边界切分。 */
+    public static Split splitUtf8(String text, int maxBytes, String marker) {
+        if (text == null || text.isEmpty()) {
+            return new Split("", "");
+        }
+        if (maxBytes <= 0) {
+            return new Split("", text);
+        }
+        if (text.getBytes(StandardCharsets.UTF_8).length <= maxBytes) {
+            return new Split(text, "");
+        }
+        String m = marker == null ? "" : marker;
+        int markerBytes = m.getBytes(StandardCharsets.UTF_8).length;
+        int budget = Math.max(0, maxBytes - markerBytes);
+        String prefix = truncateRaw(text, budget);
+        return new Split(prefix + m, text.substring(prefix.length()));
+    }
+
+    /** 按 UTF-8 字节预算分块（补发长回答的纯文本消息用）。 */
+    public static List<String> chunksUtf8(String text, int maxBytes) {
+        List<String> chunks = new ArrayList<>();
+        if (text == null || text.isEmpty()) {
+            return chunks;
+        }
+        int max = Math.max(1, maxBytes);
+        String rest = text;
+        while (!rest.isEmpty()) {
+            String chunk = truncateRaw(rest, max);
+            if (chunk.isEmpty()) {
+                chunk = rest.substring(0, Character.charCount(rest.codePointAt(0)));
+            }
+            chunks.add(chunk);
+            rest = rest.substring(chunk.length());
+        }
+        return chunks;
     }
 }
