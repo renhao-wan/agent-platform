@@ -13,7 +13,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.agent.AgentProperties;
-import io.github.renhaowan.platform.gateway.GatewayProperties;
 import io.github.renhaowan.platform.gateway.credential.SourceConnectionService;
 import io.github.renhaowan.platform.gateway.credential.SourceCredentialChangedEvent;
 import io.github.renhaowan.platform.gateway.credential.entity.SourceConnection;
@@ -25,7 +24,6 @@ import io.github.renhaowan.platform.gateway.forward.auth.NoneAuthStrategy;
 import io.github.renhaowan.platform.gateway.forward.auth.StaticHeaderAuthStrategy;
 import io.github.renhaowan.platform.gateway.registry.entity.ToolSource;
 import io.github.renhaowan.platform.gateway.registry.impl.SourceCommandService;
-import io.github.renhaowan.platform.gateway.registry.impl.SourceConfigSeedService;
 import io.github.renhaowan.platform.gateway.registry.impl.SourceCredentialCoordinator;
 import io.github.renhaowan.platform.gateway.registry.impl.SourceLifecycleService;
 import io.github.renhaowan.platform.gateway.registry.impl.SourceRegistryServiceImpl;
@@ -43,7 +41,6 @@ import org.springframework.context.ApplicationEventPublisher;
 /** 来源注册表：配置种子、身份模式与凭证校验、所有权规则、软下线与凭证只入不出。 */
 class SourceRegistryServiceTest {
 
-    private final GatewayProperties gatewayProperties = new GatewayProperties();
     private final AgentProperties agentProperties = new AgentProperties();
     private final ToolSourceMapper sourceMapper = mock(ToolSourceMapper.class);
     private final ToolRegistryService registryService = mock(ToolRegistryService.class);
@@ -69,26 +66,15 @@ class SourceRegistryServiceTest {
                 new SourceCredentialCoordinator(connectionService, strategyRegistry);
         SourceCommandService commands =
                 new SourceCommandService(sourceMapper, connectionService, credentials, lifecycle);
-        SourceConfigSeedService seed =
-                new SourceConfigSeedService(gatewayProperties, sourceMapper, connectionService, lifecycle);
-        return new SourceRegistryServiceImpl(seed, commands, sourceMapper, purgeService);
+        return new SourceRegistryServiceImpl(commands, sourceMapper, purgeService);
     }
 
-    private GatewayProperties.Source configSource(String id, String url) {
-        GatewayProperties.Source source = new GatewayProperties.Source();
-        source.setId(id);
-        source.setUrl(url);
-        source.setServiceKeyName("X-Service-Key");
-        source.setServiceKeyValue("config-key");
-        return source;
-    }
 
-    private ToolSource row(String key, String origin) {
+    private ToolSource row(String key) {
         ToolSource row = new ToolSource();
         row.setSourceKey(key);
         row.setGatewayId("gw1");
         row.setContractUrl("http://old.local/openapi.json");
-        row.setOrigin(origin);
         row.setEnabled(1);
         row.setStatus(ToolSource.STATUS_OK);
         return row;
@@ -137,139 +123,13 @@ class SourceRegistryServiceTest {
                 .hasMessageContaining("db down");
     }
 
-    @Test
-    void seedingInsertsConfiguredSourcesAndSeedsDefaultConnectionAndCredential() {
-        gatewayProperties.setSources(List.of(configSource("booking", "http://booking.local/openapi.json")));
-        List<ToolSource> inserted = new ArrayList<>();
-        when(sourceMapper.insert(any(ToolSource.class))).thenAnswer(invocation -> {
-            inserted.add(invocation.getArgument(0));
-            return 1;
-        });
 
-        service().seedFromConfig();
 
-        assertThat(inserted).hasSize(1);
-        ToolSource source = inserted.get(0);
-        assertThat(source.getSourceKey()).isEqualTo("booking");
-        assertThat(source.getOrigin()).isEqualTo(ToolSource.ORIGIN_CONFIG);
-        assertThat(source.getEnabled()).isEqualTo(1);
 
-        SourceConnection connection = captureSavedConnection();
-        assertThat(connection.getSourceKey()).isEqualTo("booking");
-        assertThat(connection.getIdentityMode()).isEqualTo(SourceConnectionService.IDENTITY_DELEGATION_HEADER);
-        assertThat(connection.getOnBehalfHeaderName()).isEqualTo(SourceConnectionService.DEFAULT_ON_BEHALF_HEADER);
-        assertThat(connection.getContractFetchMode()).isEqualTo(SourceConnectionService.FETCH_NONE);
-        verify(connectionService).saveCredential("booking", SourceConnectionService.PURPOSE_INVOKE,
-                "static-header", Map.of("headerName", "X-Service-Key"),
-                Map.of("headerValue", "config-key"));
-    }
 
-    @Test
-    void seedingPersistsConfiguredIdentityModeFetchModeAndCredentialStrategy() {
-        GatewayProperties.Source configured = configSource("booking", "http://booking.local/openapi.json");
-        configured.setIdentityMode("shared-service-account");
-        configured.setOnBehalfHeaderName("X-User-Id");
-        configured.setContractFetchMode("reuse");
-        configured.setAuthType("none");
-        gatewayProperties.setSources(List.of(configured));
-        when(sourceMapper.insert(any(ToolSource.class))).thenReturn(1);
 
-        service().seedFromConfig();
 
-        SourceConnection connection = captureSavedConnection();
-        assertThat(connection.getIdentityMode()).isEqualTo(SourceConnectionService.IDENTITY_SHARED_SERVICE_ACCOUNT);
-        assertThat(connection.getOnBehalfHeaderName()).isEqualTo("X-User-Id");
-        assertThat(connection.getContractFetchMode()).isEqualTo(SourceConnectionService.FETCH_REUSE);
-        verify(connectionService).saveCredential("booking", SourceConnectionService.PURPOSE_INVOKE,
-                "none", Map.of(), Map.of());
-    }
 
-    @Test
-    void seedingPersistsDedicatedContractFetchCredential() {
-        GatewayProperties.Source configured = configSource("booking", "http://booking.local/openapi.json");
-        configured.setContractFetchMode("dedicated");
-        configured.setContractFetchAuthType("static-header");
-        configured.setContractFetchServiceKeyName("X-Fetch-Key");
-        configured.setContractFetchServiceKeyValue("fetch-secret");
-        gatewayProperties.setSources(List.of(configured));
-        when(sourceMapper.insert(any(ToolSource.class))).thenReturn(1);
-
-        service().seedFromConfig();
-
-        verify(connectionService).saveCredential("booking", SourceConnectionService.PURPOSE_CONTRACT_FETCH,
-                "static-header", Map.of("headerName", "X-Fetch-Key"),
-                Map.of("headerValue", "fetch-secret"));
-    }
-
-    @Test
-    void seedingDoesNotTouchAdminOwnedConnections() {
-        GatewayProperties.Source configured = configSource("booking", "http://new.local/openapi.json");
-        configured.setIdentityMode("shared-service-account");
-        gatewayProperties.setSources(List.of(configured));
-        when(sourceMapper.selectList(any())).thenReturn(List.of(row("booking", ToolSource.ORIGIN_ADMIN)));
-
-        service().seedFromConfig();
-
-        verify(connectionService, never()).saveConnection(any());
-        verify(connectionService, never()).saveCredential(any(), any(), any(), any(), any());
-    }
-
-    @Test
-    void seedingRefreshesConfigOwnedSources() {
-        gatewayProperties.setSources(List.of(configSource("booking", "http://new.local/openapi.json")));
-        when(sourceMapper.selectList(any())).thenReturn(List.of(row("booking", ToolSource.ORIGIN_CONFIG)));
-        List<ToolSource> updated = captureUpdates();
-
-        service().seedFromConfig();
-
-        assertThat(updated).hasSize(1);
-        assertThat(updated.get(0).getContractUrl()).isEqualTo("http://new.local/openapi.json");
-        verify(sourceMapper, never()).insert(any(ToolSource.class));
-    }
-
-    @Test
-    void seedingNeverOverwritesAdminOwnedSources() {
-        gatewayProperties.setSources(List.of(configSource("booking", "http://new.local/openapi.json")));
-        when(sourceMapper.selectList(any())).thenReturn(List.of(row("booking", ToolSource.ORIGIN_ADMIN)));
-
-        service().seedFromConfig();
-
-        verify(sourceMapper, never()).insert(any(ToolSource.class));
-        verify(sourceMapper, never()).updateById(any(ToolSource.class));
-    }
-
-    @Test
-    void sourceRemovedFromConfigIsRetiredAndItsToolsOfflined() {
-        gatewayProperties.setSources(List.of());
-        ToolSource removed = row("expense", ToolSource.ORIGIN_CONFIG);
-        removed.setStatus(ToolSource.STATUS_OK);
-        when(sourceMapper.selectList(any())).thenReturn(List.of(removed));
-        when(registryService.retireSource("gw1", "expense")).thenReturn(3);
-        List<ToolSource> updated = captureUpdates();
-
-        service().seedFromConfig();
-
-        assertThat(updated).hasSize(1);
-        assertThat(updated.get(0).getStatus()).isEqualTo(ToolSource.STATUS_RETIRED);
-        assertThat(updated.get(0).getEnabled()).isZero();
-        verify(registryService).retireSource("gw1", "expense");
-        verify(events).publishEvent(any(ToolCatalogChangedEvent.class));
-    }
-
-    @Test
-    void missingOrDuplicateConfigIdFailsFast() {
-        gatewayProperties.setSources(List.of(configSource(null, "http://a.local/openapi.json")));
-        assertThatThrownBy(() -> service().seedFromConfig())
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("id 不能为空");
-
-        gatewayProperties.setSources(List.of(
-                configSource("dup", "http://a.local/openapi.json"),
-                configSource("dup", "http://b.local/openapi.json")));
-        assertThatThrownBy(() -> service().seedFromConfig())
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("id 重复");
-    }
 
     @Test
     void createRequiresExplicitIdentityModeCredentialStrategyAndValidatesPerUserTokenConfig() {
@@ -429,7 +289,6 @@ class SourceRegistryServiceTest {
                 staticCredential("X-Service-Key", "secret"), null, null, null, null, null, null));
 
         assertThat(created.getSourceKey()).isEqualTo("demo");
-        assertThat(created.getOrigin()).isEqualTo(ToolSource.ORIGIN_ADMIN);
         SourceConnection connection = captureSavedConnection();
         assertThat(connection.getIdentityMode()).isEqualTo(SourceConnectionService.IDENTITY_DELEGATION_HEADER);
         assertThat(connection.getOnBehalfHeaderName()).isEqualTo("X-User-Id");
@@ -461,7 +320,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void createRejectsDuplicateKey() {
-        when(sourceMapper.selectById("booking")).thenReturn(row("booking", ToolSource.ORIGIN_ADMIN));
+        when(sourceMapper.selectById("booking")).thenReturn(row("booking"));
 
         assertThatThrownBy(() -> service().create(
                 createCommand("booking", "http://booking.local/openapi.json")))
@@ -471,7 +330,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void viewsDisclosePresenceButNeverSecretValues() {
-        ToolSource source = row("booking", ToolSource.ORIGIN_ADMIN);
+        ToolSource source = row("booking");
         SourceConnection connection = SourceConnection.defaultFor("booking");
         ContractSyncService.SourceView view = ContractSyncService.SourceView.of(source, connection,
                 SourceConnectionService.CredentialInspection.ok(new SourceConnectionService.CredentialSummary(
@@ -490,7 +349,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void viewsExposeOAuthPublicConfigAndOnlySecretPresence() {
-        ToolSource source = row("iot", ToolSource.ORIGIN_ADMIN);
+        ToolSource source = row("iot");
         SourceConnection connection = SourceConnection.defaultFor("iot");
         connection.setIdentityMode(SourceConnectionService.IDENTITY_PER_USER_TOKEN);
         ContractSyncService.SourceView view = ContractSyncService.SourceView.of(source, connection,
@@ -509,22 +368,21 @@ class SourceRegistryServiceTest {
     }
 
     @Test
-    void updatePromotesConfigSourceToAdminAndKeepsCredentialWhenOmitted() {
-        ToolSource existing = row("booking", ToolSource.ORIGIN_CONFIG);
+    void updateKeepsCredentialWhenOmitted() {
+        ToolSource existing = row("booking");
         when(sourceMapper.selectById("booking")).thenReturn(existing);
 
         Optional<ToolSource> updated = service().update("booking",
                 updateCommand("booking", "http://new.local/openapi.json", "http://base.local", true));
 
         assertThat(updated).isPresent();
-        assertThat(updated.get().getOrigin()).isEqualTo(ToolSource.ORIGIN_ADMIN);
         assertThat(updated.get().getBaseUrl()).isEqualTo("http://base.local");
         verify(connectionService, never()).saveCredential(any(), any(), any(), any(), any());
     }
 
     @Test
     void updateKeepsExistingConnectionSettingsWhenNotProvided() {
-        ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("booking");
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         SourceConnection stored = SourceConnection.defaultFor("booking");
         stored.setIdentityMode(SourceConnectionService.IDENTITY_SHARED_SERVICE_ACCOUNT);
@@ -543,7 +401,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void updateRequiresFetchCredentialWhenSwitchingToDedicated() {
-        ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("booking");
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         when(connectionService.findConnection("booking"))
                 .thenReturn(Optional.of(SourceConnection.defaultFor("booking")));
@@ -559,7 +417,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void updateWithDedicatedFetchCredentialStoresItSeparately() {
-        ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("booking");
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         when(connectionService.findConnection("booking"))
                 .thenReturn(Optional.of(SourceConnection.defaultFor("booking")));
@@ -580,7 +438,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void updateToPerUserTokenRequiresTokenConfigAndDropsOldInvokeCredential() {
-        ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("booking");
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         when(connectionService.findConnection("booking"))
                 .thenReturn(Optional.of(SourceConnection.defaultFor("booking")));
@@ -609,7 +467,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void updateOAuthClientKeepsExistingSecretWhenOmittedAndDeletesWhenBlank() {
-        ToolSource existing = row("iot", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("iot");
         when(sourceMapper.selectById("iot")).thenReturn(existing);
         SourceConnection stored = SourceConnection.defaultFor("iot");
         stored.setIdentityMode(SourceConnectionService.IDENTITY_PER_USER_TOKEN);
@@ -647,7 +505,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void switchingAwayFromPerUserTokenDeletesOAuthClientConfig() {
-        ToolSource existing = row("iot", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("iot");
         when(sourceMapper.selectById("iot")).thenReturn(existing);
         SourceConnection stored = SourceConnection.defaultFor("iot");
         stored.setIdentityMode(SourceConnectionService.IDENTITY_PER_USER_TOKEN);
@@ -665,7 +523,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void switchingBackFromPerUserTokenRequiresNewInvokeCredential() {
-        ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("booking");
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         SourceConnection stored = SourceConnection.defaultFor("booking");
         stored.setIdentityMode(SourceConnectionService.IDENTITY_PER_USER_TOKEN);
@@ -689,7 +547,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void updateDisablingSourceRetiresItAndOfflinesItsTools() {
-        ToolSource existing = row("expense", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("expense");
         when(sourceMapper.selectById("expense")).thenReturn(existing);
         when(registryService.retireSource("gw1", "expense")).thenReturn(2);
 
@@ -705,7 +563,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void updateReEnablingRetiredSourceRestoresPendingWithoutRetiringAgain() {
-        ToolSource existing = row("expense", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("expense");
         existing.setEnabled(0);
         existing.setStatus(ToolSource.STATUS_RETIRED);
         when(sourceMapper.selectById("expense")).thenReturn(existing);
@@ -720,13 +578,12 @@ class SourceRegistryServiceTest {
     }
 
     @Test
-    void retireRejectsConfigManagedSourceButRetiresAdminSource() {
-        when(sourceMapper.selectById("booking")).thenReturn(row("booking", ToolSource.ORIGIN_CONFIG));
-        when(sourceMapper.selectById("expense")).thenReturn(row("expense", ToolSource.ORIGIN_ADMIN));
+    void retireRetiresAdminSourceAndMissingReturnsFalse() {
+        when(sourceMapper.selectById("missing")).thenReturn(null);
+        when(sourceMapper.selectById("expense")).thenReturn(row("expense"));
         when(registryService.retireSource("gw1", "expense")).thenReturn(2);
 
-        assertThatThrownBy(() -> service().retire("booking"))
-                .isInstanceOf(SourceConflictException.class);
+        assertThat(service().retire("missing")).isFalse();
         assertThat(service().retire("expense")).isTrue();
         verify(registryService).retireSource("gw1", "expense");
     }
@@ -845,7 +702,7 @@ class SourceRegistryServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void updateSameFormLoginStrategyKeepsStoredPasswordWhenOmitted() {
-        ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("booking");
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         Map<String, String> oldPublic = validFormLoginPublic();
         when(connectionService.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE))
@@ -870,7 +727,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void updateSwitchingStrategyRequiresNewSecretInsteadOfReusingOtherStrategySecret() {
-        ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("booking");
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         when(connectionService.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE))
                 .thenReturn(SourceConnectionService.CredentialInspection.ok(
@@ -890,7 +747,7 @@ class SourceRegistryServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void updateCanOverwriteCredentialWhenStoredSummaryIsCorrupted() {
-        ToolSource existing = row("booking", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("booking");
         when(sourceMapper.selectById("booking")).thenReturn(existing);
         when(connectionService.inspectCredential("booking", SourceConnectionService.PURPOSE_INVOKE))
                 .thenReturn(SourceConnectionService.CredentialInspection.corrupted());
@@ -917,7 +774,7 @@ class SourceRegistryServiceTest {
 
     @Test
     void retiringSourcePublishesCredentialInvalidationEvent() {
-        ToolSource existing = row("expense", ToolSource.ORIGIN_ADMIN);
+        ToolSource existing = row("expense");
         when(sourceMapper.selectById("expense")).thenReturn(existing);
         when(registryService.retireSource("gw1", "expense")).thenReturn(2);
 

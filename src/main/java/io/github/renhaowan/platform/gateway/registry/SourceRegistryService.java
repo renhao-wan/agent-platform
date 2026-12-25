@@ -6,12 +6,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 契约来源注册表。
- * <p>
- * 来源可由配置文件种子创建，也可由管理员在运行时新增/编辑/下线。配置文件只负责首次种子
- * （以及未被子接管时的刷新），一旦管理员编辑过某来源，它就归管理端所有，配置不再覆盖。
- * <p>
- * 来源连接配置（身份模式、代表用户头名、契约拉取认证方式）与连接凭证（加密存储）随来源维护；
+ * 契约来源注册表。来源由管理员在管理后台登记、编辑、下线与彻底删除。
+ * <p>来源连接配置（身份模式、代表用户头名、契约拉取认证方式）与连接凭证（加密存储）随来源维护；
  * 接口事实永远由拉到的契约推导。工具的启用、权限要求与人工确认属于管理员治理策略，在工具目录维护。
  */
 public interface SourceRegistryService {
@@ -45,12 +41,6 @@ public interface SourceRegistryService {
                          OAuthClientCommand oauthClient) {
     }
 
-    /**
-     * 以配置为种子对来源表收敛：配置新增则插入、配置变化则刷新（仅 CONFIG 来源）、
-     * 配置移除则软下线（仅 CONFIG 来源）。id 缺失或重复视为配置错误，直接抛异常阻止启动。
-     */
-    void seedFromConfig();
-
     /** 全部来源（含已下线），供管理端查看。 */
     List<ToolSource> listAll();
 
@@ -62,15 +52,15 @@ public interface SourceRegistryService {
     /** 管理端新建来源；同键已存在时抛 {@link SourceConflictException}。 */
     ToolSource create(SourceCommand command);
 
-    /** 管理端编辑来源；不存在返回 empty。编辑会把来源提升为 ADMIN，之后配置不再覆盖。 */
+    /** 管理端编辑来源；不存在返回 empty。 */
     Optional<ToolSource> update(String sourceKey, SourceCommand command);
 
-    /** 管理端下线来源：状态置 RETIRED，名下工具立即软下线。配置管理的来源拒绝下线。 */
+    /** 管理端下线来源：状态置 RETIRED，名下工具立即软下线。 */
     boolean retire(String sourceKey);
 
     /**
-     * 彻底删除已下线的管理端来源及其工具、连接配置、凭证、业务映射与个人令牌。
-     * 不存在返回 false；配置管理的来源或尚未下线的来源抛 {@link SourceConflictException}。
+     * 彻底删除已下线的来源及其工具、连接配置、凭证、业务映射与个人令牌。
+     * 不存在返回 false；尚未下线的来源抛 {@link SourceConflictException}。
      */
     boolean purge(String sourceKey);
 }

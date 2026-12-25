@@ -30,13 +30,12 @@ public class SourceLifecycleService {
         this.events = events;
     }
 
-    public ToolSource newSource(String key, String contractUrl, String baseUrl, String origin) {
+    public ToolSource newSource(String key, String contractUrl, String baseUrl) {
         ToolSource source = new ToolSource();
         source.setSourceKey(key);
         source.setGatewayId(agentProperties.getGatewayId());
         source.setContractUrl(contractUrl);
         source.setBaseUrl(SourceConfigSupport.blankToNull(baseUrl));
-        source.setOrigin(origin);
         source.setEnabled(1);
         source.setStatus(ToolSource.STATUS_PENDING);
         source.setToolCount(0);

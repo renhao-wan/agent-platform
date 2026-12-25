@@ -46,7 +46,7 @@ public final class SourceViewAssembler {
         CredentialSummary invokeSummary = summaryOf(invoke);
         CredentialSummary fetchSummary = summaryOf(fetch);
         return new ContractSyncService.SourceView(source.getSourceKey(), source.getGatewayId(),
-                source.getContractUrl(), source.getBaseUrl(), source.getOrigin(),
+                source.getContractUrl(), source.getBaseUrl(),
                 source.getEnabled() == null || source.getEnabled() == 1,
                 source.getStatus(), source.getContractHash(), intOf(source.getToolCount()),
                 intOf(source.getLastAdded()), intOf(source.getLastUpdated()), intOf(source.getLastStale()),

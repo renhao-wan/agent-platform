@@ -71,8 +71,7 @@ public class SourceCommandService {
         connection.setContractFetchMode(fetchMode);
         applyUserTokenConfig(connection, command, perUserToken);
 
-        ToolSource source = lifecycle.newSource(command.sourceKey(), command.contractUrl(), command.baseUrl(),
-                ToolSource.ORIGIN_ADMIN);
+        ToolSource source = lifecycle.newSource(command.sourceKey(), command.contractUrl(), command.baseUrl());
         source.setEnabled(command.enabled() == null || command.enabled() ? 1 : 0);
         if (source.getEnabled() == 0) {
             source.setStatus(ToolSource.STATUS_RETIRED);
@@ -113,7 +112,6 @@ public class SourceCommandService {
         source.setContractUrl(command.contractUrl().trim());
         source.setBaseUrl(command.baseUrl() == null ? source.getBaseUrl()
                 : SourceConfigSupport.blankToNull(command.baseUrl()));
-        source.setOrigin(ToolSource.ORIGIN_ADMIN);
         if (command.enabled() != null && !command.enabled()) {
             // 停用与下线同义：只置 enabled=0 只能阻止后续对账，已下发的工具仍会留在模型清单里
             lifecycle.retireRow(source);
@@ -216,10 +214,6 @@ public class SourceCommandService {
         ToolSource source = sourceMapper.selectById(sourceKey);
         if (source == null) {
             return false;
-        }
-        if (ToolSource.ORIGIN_CONFIG.equals(source.getOrigin())) {
-            throw new SourceConflictException(
-                    "来源 " + sourceKey + " 由配置文件管理，请在 platform.gateway.sources 中移除");
         }
         lifecycle.retireRow(source);
         return true;

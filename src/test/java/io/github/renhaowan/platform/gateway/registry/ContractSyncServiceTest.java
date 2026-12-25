@@ -84,7 +84,6 @@ class ContractSyncServiceTest {
         source.setGatewayId("gw1");
         source.setContractUrl(url);
         source.setBaseUrl(null);
-        source.setOrigin(ToolSource.ORIGIN_CONFIG);
         source.setEnabled(1);
         source.setStatus(ToolSource.STATUS_OK);
         return source;

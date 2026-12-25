@@ -39,27 +39,20 @@ class SourcePurgeServiceTest {
                 mappingMapper, userTokenMapper, bindCodeMapper, oauthStateMapper, auditService, events);
     }
 
-    private static ToolSource source(String key, String origin, String status) {
+    private static ToolSource source(String key, String status) {
         ToolSource source = new ToolSource();
         source.setSourceKey(key);
-        source.setOrigin(origin);
         source.setStatus(status);
         return source;
     }
 
     @Test
-    void purgeRequiresRetiredAdminSource() {
+    void purgeRequiresRetiredSource() {
         when(sourceMapper.selectById("missing")).thenReturn(null);
         org.assertj.core.api.Assertions.assertThat(service().purge("missing")).isFalse();
 
-        when(sourceMapper.selectById("booking")).thenReturn(
-                source("booking", ToolSource.ORIGIN_CONFIG, ToolSource.STATUS_RETIRED));
-        assertThatThrownBy(() -> service().purge("booking"))
-                .isInstanceOf(SourceConflictException.class)
-                .hasMessageContaining("platform.gateway.sources");
-
         when(sourceMapper.selectById("active")).thenReturn(
-                source("active", ToolSource.ORIGIN_ADMIN, ToolSource.STATUS_OK));
+                source("active", ToolSource.STATUS_OK));
         assertThatThrownBy(() -> service().purge("active"))
                 .isInstanceOf(SourceConflictException.class)
                 .hasMessageContaining("先下线");
@@ -70,7 +63,7 @@ class SourcePurgeServiceTest {
     @Test
     void purgeDeletesAllSourceDataPublishesEventsAndAudits() {
         when(sourceMapper.selectById("expense")).thenReturn(
-                source("expense", ToolSource.ORIGIN_ADMIN, ToolSource.STATUS_RETIRED));
+                source("expense", ToolSource.STATUS_RETIRED));
         when(toolMapper.delete(any())).thenReturn(3);
         when(mappingMapper.delete(any())).thenReturn(2);
         when(userTokenMapper.delete(any())).thenReturn(1);

@@ -9,28 +9,20 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 
-/** 来源注册表门面：对外保持原接口，内部委托配置种子与来源命令服务。 */
+/** 来源注册表门面：对外保持原接口，内部委托来源命令与彻底删除服务。 */
 @Service
 public class SourceRegistryServiceImpl implements SourceRegistryService {
 
-    private final SourceConfigSeedService seedService;
     private final SourceCommandService commandService;
     private final ToolSourceMapper sourceMapper;
     private final SourcePurgeService purgeService;
 
-    public SourceRegistryServiceImpl(SourceConfigSeedService seedService,
-                                     SourceCommandService commandService,
+    public SourceRegistryServiceImpl(SourceCommandService commandService,
                                      ToolSourceMapper sourceMapper,
                                      SourcePurgeService purgeService) {
-        this.seedService = seedService;
         this.commandService = commandService;
         this.sourceMapper = sourceMapper;
         this.purgeService = purgeService;
-    }
-
-    @Override
-    public void seedFromConfig() {
-        seedService.seedFromConfig();
     }
 
     @Override

@@ -23,21 +23,12 @@ public class ToolSource {
     public static final String STATUS_CONFLICT = "CONFLICT";
     public static final String STATUS_RETIRED = "RETIRED";
 
-    /** 由配置文件种子创建，启动时按配置刷新；从配置移除即软下线。 */
-    public static final String ORIGIN_CONFIG = "CONFIG";
-
-    /** 管理端创建或编辑过的来源，配置文件不再覆盖。 */
-    public static final String ORIGIN_ADMIN = "ADMIN";
-
     @TableId(type = IdType.INPUT)
     private String sourceKey;
 
     private String gatewayId;
 
     private String contractUrl;
-
-    /** CONFIG | ADMIN：决定配置能否覆盖该来源 */
-    private String origin;
 
     /** 0 = 已下线，不再参与对账，名下工具已软下线 */
     private Integer enabled;

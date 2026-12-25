@@ -13,7 +13,6 @@ import org.springframework.context.ApplicationContext;
 @SpringBootTest(properties = {
         "spring.sql.init.mode=never",
         "platform.gateway.sync-on-startup=false",
-        "platform.gateway.seed-on-startup=false",
         "platform.rbac.seed-on-startup=false",
         "platform.feishu.app-id=cli_context_test",
         "platform.feishu.app-secret=secret_context_test",

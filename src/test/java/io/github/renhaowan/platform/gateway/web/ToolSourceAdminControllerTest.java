@@ -54,7 +54,7 @@ class ToolSourceAdminControllerTest {
     @Test
     void sourceListIsReadableBySourceMappingAndToolAdminsWhileWritesStaySourceAdminOnly() throws Exception {
         Method list = ToolSourceAdminController.class.getMethod(
-                "sources", Integer.class, Integer.class, String.class, String.class, Boolean.class);
+                "sources", Integer.class, Integer.class, String.class, String.class, Boolean.class, String.class);
         RequiresPermission onList = AnnotatedElementUtils.findMergedAnnotation(list, RequiresPermission.class);
         assertThat(onList).isNotNull();
         assertThat(onList.value()).contains("admin:sources", "admin:mappings", "admin:tools");
@@ -275,7 +275,7 @@ class ToolSourceAdminControllerTest {
                                 "tokenUrl", "https://iot.local/token",
                                 "clientId", "iot-client"), true)));
         PageQuery page = PageQuery.of(1, 10);
-        when(sync.pageSources(page, null, null, null))
+        when(sync.pageSources(page, null, null, null, null))
                 .thenReturn(PageResult.of(List.of(view("booking"), oauthView), 2, page));
 
         mvc.perform(get("/admin/sources"))
@@ -294,12 +294,13 @@ class ToolSourceAdminControllerTest {
     @Test
     void listPassesPagingAndFiltersToSyncService() throws Exception {
         PageQuery page = PageQuery.of(2, 20);
-        when(sync.pageSources(page, "book", "OK", true))
+        when(sync.pageSources(page, "book", "OK", true, "shared-service-account"))
                 .thenReturn(PageResult.of(List.of(view("booking")), 21, page));
 
         mvc.perform(get("/admin/sources")
                         .param("page", "2").param("size", "20")
-                        .param("keyword", "book").param("status", "OK").param("enabled", "true"))
+                        .param("keyword", "book").param("status", "OK").param("enabled", "true")
+                        .param("identityMode", "shared-service-account"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(21))
                 .andExpect(jsonPath("$.data.page").value(2))
@@ -311,7 +312,6 @@ class ToolSourceAdminControllerTest {
         source.setSourceKey(key);
         source.setGatewayId("gw1");
         source.setContractUrl("http://h/v3/api-docs");
-        source.setOrigin(ToolSource.ORIGIN_ADMIN);
         source.setEnabled(1);
         source.setStatus(ToolSource.STATUS_OK);
         return source;

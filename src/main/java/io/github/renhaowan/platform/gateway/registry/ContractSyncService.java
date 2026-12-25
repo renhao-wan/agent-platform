@@ -16,7 +16,7 @@ import java.util.Optional;
  * <p>
  * 参照 Kubernetes controller 的 reconciliation 模型：拉取失败时保留 last-known-good，
  * 成功拉取后才允许把"契约里已不存在的工具"下线。各来源独立对账，互不牵连。
- * 来源清单来自 {@link SourceRegistryService}（配置种子 + 管理端注册），不再直接读配置。
+ * 来源清单来自 {@link SourceRegistryService}（管理端在数据库中登记），不读配置文件。
  */
 public interface ContractSyncService {
 
@@ -37,7 +37,7 @@ public interface ContractSyncService {
 
     /** 管理端展示的来源状态。凭证只披露"是否已配置"与公开配置，不回显任何敏感值。 */
     record SourceView(String sourceKey, String gatewayId, String contractUrl, String baseUrl,
-                      String origin, boolean enabled,
+                      boolean enabled,
                       String status,
                       String contractHash, int toolCount, int lastAdded, int lastUpdated,
                       int lastStale, int lastBreaking,
@@ -88,7 +88,9 @@ public interface ContractSyncService {
     List<SourceView> sources();
 
     /**
-     * 管理端分页来源列表：keyword 匹配来源标识/契约地址，status 为对账状态，enabled 为启停状态。
+     * 管理端分页来源列表：keyword 匹配来源标识/契约地址，status 为对账状态，enabled 为启停状态，
+     * identityMode 按来源出站身份模式筛选（值来自 source_connection）。
      */
-    PageResult<SourceView> pageSources(PageQuery page, String keyword, String status, Boolean enabled);
+    PageResult<SourceView> pageSources(PageQuery page, String keyword, String status, Boolean enabled,
+                                       String identityMode);
 }

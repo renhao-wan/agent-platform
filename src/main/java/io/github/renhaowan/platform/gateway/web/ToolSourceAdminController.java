@@ -105,9 +105,10 @@ public class ToolSourceAdminController {
             @RequestParam(required = false) Integer size,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) Boolean enabled) {
+            @RequestParam(required = false) Boolean enabled,
+            @RequestParam(required = false) String identityMode) {
         return ApiResponse.ok(contractSyncService.pageSources(
-                PageQuery.of(page, size), keyword, status, enabled));
+                PageQuery.of(page, size), keyword, status, enabled, identityMode));
     }
 
     /** 新建来源并立即对账；抓取失败不回滚来源，状态会记为 FAILED 供管理端观察。 */
@@ -119,7 +120,7 @@ public class ToolSourceAdminController {
         return ApiResponse.ok(viewOf(source.getSourceKey()));
     }
 
-    /** 编辑来源。编辑会把来源提升为 ADMIN，此后配置文件的种子不再覆盖它。 */
+    /** 编辑来源的连接配置、凭证与契约地址。 */
     @PutMapping("/{sourceKey}")
     public ResponseEntity<ApiResponse<ContractSyncService.SourceView>> update(
             @PathVariable String sourceKey,

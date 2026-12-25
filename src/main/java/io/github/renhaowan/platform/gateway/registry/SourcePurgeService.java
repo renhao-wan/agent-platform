@@ -21,8 +21,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 彻底删除已下线的管理端来源：删除来源记录及其工具、连接配置、凭证、业务映射与个人令牌。
- * <p>配置管理的来源不允许删除；来源必须先下线，避免误删仍在使用的来源。
+ * 彻底删除已下线的来源：删除来源记录及其工具、连接配置、凭证、业务映射与个人令牌。
+ * <p>来源必须先下线，避免误删仍在使用的来源。
  */
 @Service
 @RequiredArgsConstructor
@@ -43,10 +43,6 @@ public class SourcePurgeService {
         ToolSource source = sourceMapper.selectById(sourceKey);
         if (source == null) {
             return false;
-        }
-        if (ToolSource.ORIGIN_CONFIG.equals(source.getOrigin())) {
-            throw new SourceConflictException(
-                    "来源 " + sourceKey + " 由配置文件管理，请在 platform.gateway.sources 中移除");
         }
         if (!ToolSource.STATUS_RETIRED.equals(source.getStatus())) {
             throw new SourceConflictException("请先下线来源，再彻底删除");

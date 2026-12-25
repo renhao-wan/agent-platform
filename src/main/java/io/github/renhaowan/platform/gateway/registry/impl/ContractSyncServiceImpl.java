@@ -261,7 +261,8 @@ public class ContractSyncServiceImpl implements ContractSyncService {
     }
 
     @Override
-    public PageResult<SourceView> pageSources(PageQuery page, String keyword, String status, Boolean enabled) {
+    public PageResult<SourceView> pageSources(PageQuery page, String keyword, String status, Boolean enabled,
+                                              String identityMode) {
         QueryWrapper<ToolSource> query = new QueryWrapper<>();
         String k = QueryKeywords.normalized(keyword);
         if (!k.isEmpty()) {
@@ -274,6 +275,10 @@ public class ContractSyncServiceImpl implements ContractSyncService {
         }
         if (enabled != null) {
             query.eq("enabled", enabled ? 1 : 0);
+        }
+        if (identityMode != null && !identityMode.isBlank()) {
+            query.apply("source_key IN (SELECT source_key FROM source_connection WHERE identity_mode = {0})",
+                    identityMode.strip());
         }
         long total = QueryKeywords.countOf(sourceMapper.selectCount(query));
         if (total == 0) {
@@ -415,7 +420,6 @@ public class ContractSyncServiceImpl implements ContractSyncService {
         created.setGatewayId(agentProperties.getGatewayId());
         created.setContractUrl(spec.contractUrl());
         created.setBaseUrl(spec.baseUrl());
-        created.setOrigin(ToolSource.ORIGIN_ADMIN);
         created.setEnabled(1);
         created.setStatus(ToolSource.STATUS_PENDING);
         created.setToolCount(0);
