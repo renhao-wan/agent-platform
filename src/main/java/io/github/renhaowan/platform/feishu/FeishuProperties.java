@@ -30,6 +30,8 @@ public class FeishuProperties {
     private long cardFlushIntervalMs = 500;
     /** 卡片正文元素文本上限（UTF-8 字节）：整张卡上限 30KB，留出卡片结构余量。 */
     private int answerMaxBytes = 16_000;
+    /** 收尾折叠面板里的过程文本上限（UTF-8 字节）：过程与最终回答同处一张卡，避免合计超出 30KB。 */
+    private int processMaxBytes = 8_000;
     /** 长回答超出卡片正文后，剩余内容按块补发文本消息的每块字节上限。 */
     private int answerChunkMaxBytes = 20_000;
 

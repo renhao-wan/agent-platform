@@ -33,8 +33,8 @@ public class ClientSecretCallerAuthStrategy implements CallerAuthStrategy {
     }
 
     @Override
-    public boolean manuallyToggleable() {
-        return true;
+    public boolean platformManaged() {
+        return false;
     }
 
     @Override

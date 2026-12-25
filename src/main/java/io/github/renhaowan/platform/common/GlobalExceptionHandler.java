@@ -41,6 +41,15 @@ public class GlobalExceptionHandler {
         return ApiResponse.error(401, e.getMessage());
     }
 
+    /** 调用方已停用：其对话入口统一 503 服务暂不可用（对外不暴露停用细节，日志留调用方标识）。 */
+    @ExceptionHandler(io.github.renhaowan.platform.agent.auth.CallerDisabledException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ApiResponse<Void> handleCallerDisabled(
+            io.github.renhaowan.platform.agent.auth.CallerDisabledException e) {
+        log.warn("调用方不可用，拒绝请求：{}", e.getMessage());
+        return ApiResponse.error(503, "服务暂不可用");
+    }
+
     /** 登录失败次数过多：429，提示稍后再试（不透露账号是否存在）。 */
     @ExceptionHandler(io.github.renhaowan.platform.agent.auth.TooManyLoginAttemptsException.class)
     @ResponseStatus(HttpStatus.TOO_MANY_REQUESTS)

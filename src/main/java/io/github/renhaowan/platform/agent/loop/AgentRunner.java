@@ -119,7 +119,7 @@ public class AgentRunner {
             long llmStartedAt = System.nanoTime();
             ChatResponse response;
             try {
-                response = planner.decide(history, tools);
+                response = planner.decide(history, tools, events::answerDelta);
             } catch (RuntimeException e) {
                 recordLlmCall(model, "failure", System.nanoTime() - llmStartedAt);
                 throw e;

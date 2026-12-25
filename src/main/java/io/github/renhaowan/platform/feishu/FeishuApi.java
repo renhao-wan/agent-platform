@@ -23,4 +23,7 @@ public interface FeishuApi {
 
     /** 关闭卡片流式更新模式（streaming_mode=false）；sequence 与同卡其它操作连续递增。 */
     void closeCardStreaming(String cardId, int sequence);
+
+    /** 全量更新卡片实体内容（关流式后的最终态重绘，如把过程段落收进折叠面板）；sequence 同卡严格递增。 */
+    void updateCard(String cardId, String cardJson, int sequence);
 }

@@ -1,5 +1,6 @@
 package io.github.renhaowan.platform.agent.chat;
 
+import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
 import io.github.renhaowan.platform.agent.event.AgentEventListener;
 import io.github.renhaowan.platform.agent.loop.AgentRunner;
@@ -49,6 +50,7 @@ public class ChatTurnService {
     private final AgentRunner agentRunner;
     private final AgentSessionService sessionService;
     private final SessionLockRegistry sessionLocks;
+    private final ApiClientService apiClientService;
     private final MeterRegistry meterRegistry;
 
     /** 循环执行线程池：参数见 ChatController 历史注释（核心 4 / 上限 8 / 队列 64 / AbortPolicy）。 */
@@ -74,6 +76,8 @@ public class ChatTurnService {
 
     public SubmitResult submit(UserPrincipal principal, String requestedSessionKey, String message,
                                AgentEventListener events, Runnable onFinished) {
+        // 对话领域的统一入口：停用的调用方（console/feishu/第三方）不能开始或继续任何对话轮次
+        apiClientService.requireEnabled(principal.clientId());
         String traceId = TraceContext.currentTraceId();
         if (traceId == null || traceId.isBlank()) {
             traceId = TraceContext.newTraceId();

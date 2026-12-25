@@ -63,6 +63,16 @@ class AuthExchangeTest {
     }
 
     @Test
+    void disabledCallerGetsCallerDisabledExceptionNotCredentialError() {
+        when(apiClientService.authenticate("feishu-app", "client-secret"))
+                .thenThrow(new io.github.renhaowan.platform.agent.auth.CallerDisabledException("feishu-app"));
+
+        assertThatThrownBy(() -> service.exchange(request()))
+                .isInstanceOf(io.github.renhaowan.platform.agent.auth.CallerDisabledException.class);
+        verify(feishuProvider, never()).verify(any());
+    }
+
+    @Test
     void invalidClientCredentialsAreRejectedBeforeTouchingProvider() {
         when(apiClientService.authenticate("feishu-app", "client-secret")).thenReturn(false);
 

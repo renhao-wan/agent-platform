@@ -28,9 +28,12 @@ class FeishuStreamingCardServiceTest {
         final List<Update> updates = new CopyOnWriteArrayList<>();
         final List<Integer> closeSequences = new CopyOnWriteArrayList<>();
         final List<Integer> allSequences = new CopyOnWriteArrayList<>();
+        final List<String> updatedCards = new CopyOnWriteArrayList<>();
+        final List<Integer> updatedCardSequences = new CopyOnWriteArrayList<>();
         final AtomicInteger cardSeq = new AtomicInteger();
         volatile boolean failCreate;
         volatile String failElementId;
+        volatile boolean failCardUpdate;
 
         record Update(String cardId, String elementId, String content, int sequence) {
         }
@@ -68,6 +71,16 @@ class FeishuStreamingCardServiceTest {
         @Override
         public void closeCardStreaming(String cardId, int sequence) {
             closeSequences.add(sequence);
+            allSequences.add(sequence);
+        }
+
+        @Override
+        public void updateCard(String cardId, String cardJson, int sequence) {
+            if (failCardUpdate) {
+                throw new FeishuApiException("update card failed");
+            }
+            updatedCards.add(cardJson);
+            updatedCardSequences.add(sequence);
             allSequences.add(sequence);
         }
     }
@@ -140,12 +153,13 @@ class FeishuStreamingCardServiceTest {
         session.plan(List.of("search_rooms", "book_room"));
         session.toolCall("search_rooms", "{\"date\":\"2026-12-21\"}");
         session.toolResult("search_rooms", "{\"rooms\":[{\"id\":1}]}");
-        session.answer("初版答案");
-        // 高频更新合并：不等刷新连续更新多次
+        session.answerDelta("初版");
+        // 高频更新合并：不等刷新连续推送增量
         for (int i = 0; i < 20; i++) {
-            session.answer("答案版本 " + i);
+            session.answerDelta("片段");
         }
-        session.answer("最终答案");
+        String finalAnswer = "初版" + "片段".repeat(20);
+        session.answer(finalAnswer);
         session.done(2, 1234, 100, 20);
 
         await(() -> !api.closeSequences.isEmpty(), 3000);
@@ -164,7 +178,7 @@ class FeishuStreamingCardServiceTest {
         FakeFeishuApi.Update lastAnswer = api.updates.stream()
                 .filter(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()))
                 .reduce((a, b) -> b).orElseThrow();
-        assertThat(lastAnswer.content()).isEqualTo("最终答案");
+        assertThat(lastAnswer.content()).isEqualTo(finalAnswer);
         assertThat(api.updates).allMatch(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()));
 
         // 同一张卡的所有操作 sequence 严格递增，关闭流式的 sequence 最大
@@ -173,6 +187,70 @@ class FeishuStreamingCardServiceTest {
         }
         assertThat(api.closeSequences.get(0))
                 .isEqualTo(api.allSequences.get(api.allSequences.size() - 1));
+    }
+
+    @Test
+    void streamedDeltasReachCardBeforeFinalAnswer() throws Exception {
+        createService(new ConfirmManagerImpl(), fastProperties());
+        FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-delta");
+
+        session.answerDelta("第一段");
+        session.answerDelta("第二段");
+        await(() -> api.updates.stream().anyMatch(u -> "第一段第二段".equals(u.content())), 2000);
+
+        session.answer("第一段第二段");
+        session.done();
+        await(() -> !api.closeSequences.isEmpty(), 3000);
+    }
+
+    @Test
+    void processTextRoundIsFoldedIntoPanelBeforeFinalAnswer() throws Exception {
+        createService(new ConfirmManagerImpl(), fastProperties());
+        FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-process");
+
+        session.answerDelta("我先查一下");
+        session.toolCall("search_rooms", "{}");
+        session.toolResult("search_rooms", "{}");
+        session.answerDelta("查到了");
+        session.answer("查到了");
+        session.done(2, 800, 100, 20);
+
+        await(() -> !api.updatedCards.isEmpty(), 3000);
+        assertThat(api.closeSequences).hasSize(1);
+        assertThat(api.updatedCards).hasSize(1);
+        String folded = api.updatedCards.get(0);
+        assertThat(folded).contains("\"tag\":\"collapsible_panel\"")
+                .contains("\"element_id\":\"process_1\"")
+                .contains("\"expanded\":false")
+                .contains("我先查一下")
+                .contains("\"element_id\":\"answer_1\"")
+                .contains("查到了");
+        // 关闭流式之后才做折叠重绘，sequence 仍严格递增
+        assertThat(api.updatedCardSequences.get(0)).isGreaterThan(api.closeSequences.get(0));
+        for (int i = 1; i < api.allSequences.size(); i++) {
+            assertThat(api.allSequences.get(i)).isGreaterThan(api.allSequences.get(i - 1));
+        }
+    }
+
+    @Test
+    void foldCardFailureKeepsFinalAnswerOnCard() throws Exception {
+        createService(new ConfirmManagerImpl(), fastProperties());
+        api.failCardUpdate = true;
+        FeishuCardSession session = service.openStreamingSession("oc_chat", "ou_user", "trace-fold-fail");
+
+        session.answerDelta("我先查一下");
+        session.toolCall("search_rooms", "{}");
+        session.answerDelta("查到了");
+        session.answer("查到了");
+        session.done();
+
+        await(() -> !api.closeSequences.isEmpty(), 3000);
+        // 折叠重绘失败不影响收尾：卡片正文已同步为最终回答
+        FakeFeishuApi.Update lastAnswer = api.updates.stream()
+                .filter(u -> FeishuCardTemplates.ANSWER_ELEMENT_ID.equals(u.elementId()))
+                .reduce((a, b) -> b).orElseThrow();
+        assertThat(lastAnswer.content()).isEqualTo("查到了");
+        assertThat(api.sentTexts).isEmpty();
     }
 
     @Test

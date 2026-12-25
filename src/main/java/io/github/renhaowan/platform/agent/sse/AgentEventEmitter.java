@@ -14,7 +14,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
- * 类型化 SSE 事件发射器：事件名见 {@link EventType} 常量（session/plan/tool_call/tool_result/confirm_request/answer/error/done）。
+ * 类型化 SSE 事件发射器：事件名见 {@link EventType} 常量（session/plan/tool_call/tool_result/confirm_request/answer_delta/answer/error/done）。
+ * answer_delta 为流式正文增量（可多次到达），answer 为最终回答定稿；前端据此区分过程文本与最终回答。
  * 前端按 event 名路由渲染；连接中断后静默丢弃后续事件（循环继续跑完并落库，前端重连可查历史）。
  *
  * <p>空闲期每 15 秒发一条 SSE comment 保活：确认等待最长 5 分钟、模型单次生成最长 120 秒，
@@ -44,6 +45,7 @@ public class AgentEventEmitter implements AgentEventListener {
         public static final String TOOL_CALL = "tool_call";
         public static final String TOOL_RESULT = "tool_result";
         public static final String CONFIRM_REQUEST = "confirm_request";
+        public static final String ANSWER_DELTA = "answer_delta";
         public static final String ANSWER = "answer";
         public static final String ERROR = "error";
         public static final String DONE = "done";
@@ -169,6 +171,11 @@ public class AgentEventEmitter implements AgentEventListener {
     /** 敏感操作确认请求：前端渲染确认按钮，用户点击后经 ConfirmController 恢复挂起的循环。 */
     public void confirmRequest(String token, String message) {
         send(EventType.CONFIRM_REQUEST, Map.of("confirmToken", token, "message", message));
+    }
+
+    @Override
+    public void answerDelta(String delta) {
+        send(EventType.ANSWER_DELTA, Map.of("delta", delta));
     }
 
     public void answer(String content) {

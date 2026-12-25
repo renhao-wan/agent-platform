@@ -24,7 +24,7 @@ public class AccountSessionCallerAuthStrategy implements CallerAuthStrategy {
     }
 
     @Override
-    public boolean manuallyToggleable() {
-        return false;
+    public boolean platformManaged() {
+        return true;
     }
 }

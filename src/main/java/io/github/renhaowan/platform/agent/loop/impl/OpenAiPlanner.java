@@ -6,9 +6,12 @@ import io.github.renhaowan.platform.aimodel.AiModelConfigService.ModelConfig;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.MessageAggregator;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Component;
@@ -20,6 +23,10 @@ import org.springframework.stereotype.Component;
  * <p>
  * 兼容性：各家模型供应商的额外请求字段（如思考开关）不写死在平台代码里，
  * 由管理员在模型配置的 {@code extra_body} 中维护，这里原样透传给 OpenAI 兼容请求体。
+ * <p>
+ * 流式：每步用 stream 读模型响应，正文增量经 {@code textDelta} 回调实时下发；
+ * 流结束后由 {@link MessageAggregator} 聚合成完整决策（文本 + toolCalls + usage），
+ * 之后是否执行工具仍由 AgentRunner 判断，流式不改变循环控制权。
  */
 @Component
 public class OpenAiPlanner implements Planner {
@@ -68,24 +75,47 @@ public class OpenAiPlanner implements Planner {
      *       模型的原始决策（AssistantMessage.toolCalls），执行权完全在 AgentRunner 显式循环手里。</li>
      * </ul>
      *
-     * @param history 含 system 前缀、历史消息与本轮用户输入的完整上下文
-     * @param tools   本轮允许模型选择的工具（前置路由粗筛后的子集）
+     * @param history   含 system 前缀、历史消息与本轮用户输入的完整上下文
+     * @param tools     本轮允许模型选择的工具（前置路由粗筛后的子集）
+     * @param textDelta 模型正文增量回调：流式边收边推，可能对应过程说明或最终回答
      * @return 模型单轮决策：要么带 toolCalls（要调工具），要么带文本（最终回答）
      */
     @Override
-    public ChatResponse decide(List<Message> history, List<ToolCallback> tools) {
+    public ChatResponse decide(List<Message> history, List<ToolCallback> tools, Consumer<String> textDelta) {
         ModelConfig config = configService.chat();
         OpenAiChatOptions.Builder options = OpenAiChatOptions.builder()
                 .toolCallbacks(tools)
-                .internalToolExecutionEnabled(false);
+                .internalToolExecutionEnabled(false)
+                .streamUsage(true);
         Map<String, Object> extraBody = config.extraBody();
         if (extraBody != null && !extraBody.isEmpty()) {
             options.extraBody(extraBody);
         }
-        return chatClient().prompt()
-                .messages(history)
-                .options(options.build())
-                .call()
-                .chatResponse();
+        // 流式只改变模型响应的读取方式：文本增量即时回调；完整 AssistantMessage
+        // （聚合文本 + toolCalls + usage）由 MessageAggregator 收集，流结束后再交回 AgentRunner 决策
+        AtomicReference<ChatResponse> aggregated = new AtomicReference<>();
+        new MessageAggregator()
+                .aggregate(chatClient().prompt()
+                        .messages(history)
+                        .options(options.build())
+                        .stream()
+                        .chatResponse(), aggregated::set)
+                .doOnNext(chunk -> emitTextDelta(chunk, textDelta))
+                .blockLast();
+        ChatResponse response = aggregated.get();
+        if (response == null) {
+            throw new IllegalStateException("模型流式响应未返回内容");
+        }
+        return response;
+    }
+
+    private static void emitTextDelta(ChatResponse chunk, Consumer<String> textDelta) {
+        if (chunk == null || chunk.getResult() == null || chunk.getResult().getOutput() == null) {
+            return;
+        }
+        String text = chunk.getResult().getOutput().getText();
+        if (text != null && !text.isEmpty()) {
+            textDelta.accept(text);
+        }
     }
 }

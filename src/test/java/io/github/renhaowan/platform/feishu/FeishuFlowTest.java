@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.IdentityBindService;
 import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
@@ -78,6 +79,10 @@ class FeishuFlowTest {
         public void closeCardStreaming(String cardId, int sequence) {
             closeSequences.add(sequence);
         }
+
+        @Override
+        public void updateCard(String cardId, String cardJson, int sequence) {
+        }
     }
 
     private FeishuCardService cardService;
@@ -104,8 +109,11 @@ class FeishuFlowTest {
         AgentSessionService sessionService = mock(AgentSessionService.class);
         when(sessionService.createSession(2L, "feishu")).thenReturn("session-feishu-1");
         when(sessionService.ownsSession("session-feishu-1", 2L)).thenReturn(true);
+        ApiClientService apiClientService = mock(ApiClientService.class);
+        when(apiClientService.findEnabled("feishu"))
+                .thenReturn(Optional.of(new io.github.renhaowan.platform.agent.auth.entity.ApiClient()));
         chatTurnService = new ChatTurnService(agentRunner, sessionService, new SessionLockRegistry(),
-                new SimpleMeterRegistry());
+                apiClientService, new SimpleMeterRegistry());
 
         FeishuConversationMapper conversationMapper = mock(FeishuConversationMapper.class);
         when(conversationMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
@@ -134,7 +142,7 @@ class FeishuFlowTest {
                 identityService, rbacService,
                 conversationService, cardService, chatTurnService, new ObjectMapper(),
                 mock(io.github.renhaowan.platform.gateway.usertoken.UserTokenService.class),
-                mock(IdentityBindService.class));
+                mock(IdentityBindService.class), apiClientService);
         handler.handle(new FeishuMessageEvent("evt-1", "msg-1", "user", "ou_user", "oc_chat",
                 "p2p", "text", "{\"text\":\"明天下午有哪些会议室\"}"));
 

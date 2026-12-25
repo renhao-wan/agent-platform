@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.IdentityBindService;
 import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
@@ -39,17 +40,20 @@ class FeishuMessageHandlerTest {
     private final FeishuCardSession cardSession = mock(FeishuCardSession.class);
     private final UserTokenService userTokenService = mock(UserTokenService.class);
     private final IdentityBindService identityBindService = mock(IdentityBindService.class);
+    private final ApiClientService apiClientService = mock(ApiClientService.class);
     private FeishuMessageHandler handler;
 
     @BeforeEach
     void setUp() {
         FeishuProperties properties = new FeishuProperties();
+        when(apiClientService.findEnabled("feishu"))
+                .thenReturn(Optional.of(new io.github.renhaowan.platform.agent.auth.entity.ApiClient()));
         handler = new FeishuMessageHandler(api,
                 new FeishuEventDeduplicator(properties),
                 new FeishuUserRateLimiter(properties),
                 identityService, rbacService,
                 conversationService, cardService, chatTurnService, new ObjectMapper(), userTokenService,
-                identityBindService);
+                identityBindService, apiClientService);
     }
 
     private FeishuMessageEvent event(String messageType, String content) {
@@ -70,6 +74,18 @@ class FeishuMessageHandlerTest {
         row.setUserId(2L);
         row.setSessionKey("session-1");
         return row;
+    }
+
+    @Test
+    void disabledFeishuCallerIsRejectedWithServiceUnavailableText() {
+        when(apiClientService.findEnabled("feishu")).thenReturn(Optional.empty());
+
+        handler.handle(event("text", "{\"text\":\"你好\"}"));
+
+        verify(api).sendText("oc_chat", "服务暂不可用，请稍后再试");
+        verify(cardService, never()).openStreamingSession(anyString(), anyString(), anyString());
+        verify(chatTurnService, never()).submit(any(), any(), any(), any(), any());
+        assertThat(TraceContext.currentTraceId()).isNull();
     }
 
     @Test

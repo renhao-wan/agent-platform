@@ -24,7 +24,7 @@ public class FeishuEventCallerAuthStrategy implements CallerAuthStrategy {
     }
 
     @Override
-    public boolean manuallyToggleable() {
-        return false;
+    public boolean platformManaged() {
+        return true;
     }
 }

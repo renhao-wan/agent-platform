@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -42,8 +43,10 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -111,7 +114,7 @@ class AgentRunnerTest {
     @Test
     void toolCallThenAnswerProducesFullEventSequence() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
-        when(planner.decide(anyList(), any()))
+        when(planner.decide(anyList(), any(), any()))
                 .thenReturn(toolCallResponse("c1", "search_rooms", "{\"date\":\"2026-10-01\"}"),
                         answerResponse("已为你找到 3 间可用会议室"));
         when(toolRegistry.requireConfirm(eq("search_rooms"))).thenReturn(false);
@@ -135,7 +138,7 @@ class AgentRunnerTest {
     @Test
     void recallToolRunsLocallyAndNeverTouchesBusinessSystems() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
-        when(planner.decide(anyList(), any()))
+        when(planner.decide(anyList(), any(), any()))
                 .thenReturn(toolCallResponse("c1", "platform__recall_history", "{\"keyword\":\"B305\"}"),
                         answerResponse("你之前查过 B305，当时还有空位"));
         when(toolRegistry.descriptors()).thenReturn(List.of());
@@ -152,7 +155,7 @@ class AgentRunnerTest {
         // 内置工具本地执行：工具层零调用；统一工具目录下内置工具与其他工具一起下发给模型
         verify(toolGateway, never()).callToolWithStatus(anyString(), anyString(), any());
         verify(planner, atLeast(1)).decide(anyList(), argThat(tools -> tools.stream()
-                .anyMatch(t -> HistoryRecallTool.TOOL_NAME.equals(t.getToolDefinition().name()))));
+                .anyMatch(t -> HistoryRecallTool.TOOL_NAME.equals(t.getToolDefinition().name()))), any());
         verify(events).toolCall(eq("platform__recall_history"), contains("B305"));
         verify(sessionService).appendMessage(eq("s1"), eq(ChatMessage.ROLE_TOOL),
                 contains("B305"), eq("platform__recall_history"), any());
@@ -162,14 +165,14 @@ class AgentRunnerTest {
     @Test
     void unifiedCatalogExposesBuiltinToolAlongsideBusinessTools() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
-        when(planner.decide(anyList(), any())).thenReturn(answerResponse("好的"));
+        when(planner.decide(anyList(), any(), any())).thenReturn(answerResponse("好的"));
         when(toolRegistry.descriptors()).thenReturn(List.of());
 
         runner(List.of(new HistoryRecallTool(chatMessageMapper, checkpointMapper)))
                 .run("s1", "帮我订一间会议室", events, staff);
 
         verify(planner).decide(anyList(), argThat(tools -> tools.stream()
-                .anyMatch(t -> HistoryRecallTool.TOOL_NAME.equals(t.getToolDefinition().name()))));
+                .anyMatch(t -> HistoryRecallTool.TOOL_NAME.equals(t.getToolDefinition().name()))), any());
         verify(events).answer("好的");
     }
 
@@ -177,7 +180,7 @@ class AgentRunnerTest {
     void sensitiveToolWaitsForUserApprovalThenExecutes() throws Exception {
         properties.setConfirmTimeoutSeconds(5);
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
-        when(planner.decide(anyList(), any()))
+        when(planner.decide(anyList(), any(), any()))
                 .thenReturn(toolCallResponse("c1", "cancel_booking", "{\"id\":42}"),
                         answerResponse("已取消"));
         when(toolRegistry.requireConfirm(eq("cancel_booking"))).thenReturn(true);
@@ -209,7 +212,7 @@ class AgentRunnerTest {
     void userRejectedSensitiveToolSkipsExecution() throws Exception {
         properties.setConfirmTimeoutSeconds(5);
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
-        when(planner.decide(anyList(), any()))
+        when(planner.decide(anyList(), any(), any()))
                 .thenReturn(toolCallResponse("c1", "cancel_booking", "{\"id\":42}"),
                         answerResponse("好的，未取消"));
         when(toolRegistry.requireConfirm(eq("cancel_booking"))).thenReturn(true);
@@ -241,7 +244,7 @@ class AgentRunnerTest {
     void connectionClosedDuringConfirmCancelsWaitAndSkipsTool() {
         properties.setConfirmTimeoutSeconds(10);
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
-        when(planner.decide(anyList(), any()))
+        when(planner.decide(anyList(), any(), any()))
                 .thenReturn(toolCallResponse("c1", "cancel_booking", "{\"id\":42}"));
         when(toolRegistry.requireConfirm(eq("cancel_booking"))).thenReturn(true);
         when(toolRegistry.descriptors()).thenReturn(List.of());
@@ -269,7 +272,7 @@ class AgentRunnerTest {
     @Test
     void roleDenialSkipsConfirmAndNeverExecutes() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
-        when(planner.decide(anyList(), any()))
+        when(planner.decide(anyList(), any(), any()))
                 .thenReturn(toolCallResponse("c1", "cancel_booking", "{\"id\":42}"),
                         answerResponse("这个操作需要管理员权限"));
         when(toolRegistry.requireConfirm(eq("cancel_booking"))).thenReturn(true);
@@ -293,7 +296,7 @@ class AgentRunnerTest {
         properties.setMaxSteps(3);
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
         AtomicInteger counter = new AtomicInteger();
-        when(planner.decide(anyList(), any()))
+        when(planner.decide(anyList(), any(), any()))
                 .thenAnswer(inv -> toolCallResponse("c" + counter.incrementAndGet(), "search_rooms", "{}"));
         when(toolRegistry.requireConfirm(anyString())).thenReturn(false);
         when(toolRegistry.descriptors()).thenReturn(List.of());
@@ -310,7 +313,7 @@ class AgentRunnerTest {
     @Test
     void recordsTurnAndLlmSuccessMetrics() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
-        when(planner.decide(anyList(), any())).thenReturn(answerResponse("好的"));
+        when(planner.decide(anyList(), any(), any())).thenReturn(answerResponse("好的"));
         when(toolRegistry.descriptors()).thenReturn(List.of());
 
         runner().run("s1", "你好", events, staff);
@@ -323,9 +326,61 @@ class AgentRunnerTest {
     }
 
     @Test
+    void streamingDeltasAreForwardedThenAnswerIsFinalized() {
+        when(sessionService.loadHistory("s1")).thenReturn(List.of());
+        when(planner.decide(anyList(), any(), any()))
+                .thenAnswer(inv -> {
+                    Consumer<String> delta = inv.getArgument(2);
+                    delta.accept("你好");
+                    delta.accept("，世界");
+                    return answerResponse("你好，世界");
+                });
+        when(toolRegistry.descriptors()).thenReturn(List.of());
+
+        runner().run("s1", "你好", events, staff);
+
+        InOrder order = inOrder(events);
+        order.verify(events).answerDelta("你好");
+        order.verify(events).answerDelta("，世界");
+        order.verify(events).answer("你好，世界");
+        order.verify(events).done(anyInt(), anyLong(), anyInt(), anyInt());
+    }
+
+    @Test
+    void processTextBeforeToolCallIsStreamedThenFinalAnswerFollows() {
+        when(sessionService.loadHistory("s1")).thenReturn(List.of());
+        when(planner.decide(anyList(), any(), any()))
+                .thenAnswer(inv -> {
+                    Consumer<String> delta = inv.getArgument(2);
+                    delta.accept("我先查一下");
+                    return toolCallResponse("c1", "search_rooms", "{}");
+                })
+                .thenAnswer(inv -> {
+                    Consumer<String> delta = inv.getArgument(2);
+                    delta.accept("查到了");
+                    return answerResponse("查到了");
+                });
+        when(toolRegistry.requireConfirm(eq("search_rooms"))).thenReturn(false);
+        when(toolRegistry.descriptors()).thenReturn(List.of());
+        when(toolGateway.callToolWithStatus(eq("search_rooms"), anyString(), any()))
+                .thenReturn(new ToolGateway.ToolOutcome(false, false, "{\"rooms\":3}"));
+
+        runner().run("s1", "查一下会议室", events, staff);
+
+        InOrder order = inOrder(events);
+        order.verify(events).answerDelta("我先查一下");
+        order.verify(events).plan(List.of("search_rooms"));
+        order.verify(events).toolCall(eq("search_rooms"), anyString());
+        order.verify(events).toolResult(eq("search_rooms"), anyString(), eq(false), eq(false));
+        order.verify(events).answerDelta("查到了");
+        order.verify(events).answer("查到了");
+        order.verify(events).done(anyInt(), anyLong(), anyInt(), anyInt());
+    }
+
+    @Test
     void llmFailureIsCountedAndPropagated() {
         when(sessionService.loadHistory("s1")).thenReturn(List.of());
-        when(planner.decide(anyList(), any())).thenThrow(new IllegalStateException("401 unauthorized"));
+        when(planner.decide(anyList(), any(), any())).thenThrow(new IllegalStateException("401 unauthorized"));
         when(toolRegistry.descriptors()).thenReturn(List.of());
 
         assertThatThrownBy(() -> runner().run("s1", "你好", events, staff))

@@ -3,6 +3,7 @@ package io.github.renhaowan.platform.agent.auth.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.CallerAuthStrategy;
+import io.github.renhaowan.platform.agent.auth.CallerDisabledException;
 import io.github.renhaowan.platform.agent.auth.RbacAuditService;
 import io.github.renhaowan.platform.agent.auth.entity.ApiClient;
 import io.github.renhaowan.platform.agent.auth.mapper.ApiClientMapper;
@@ -40,13 +41,23 @@ public class ApiClientServiceImpl implements ApiClientService {
     }
 
     @Override
+    public void requireEnabled(String clientId) {
+        if (findEnabled(clientId).isEmpty()) {
+            throw new CallerDisabledException(clientId);
+        }
+    }
+
+    @Override
     public boolean authenticate(String clientId, String clientSecret) {
         if (clientId == null || clientId.isBlank() || clientSecret == null || clientSecret.isBlank()) {
             return false;
         }
         ApiClient client = clientMapper.selectById(clientId);
-        if (client == null || client.getEnabled() == null || client.getEnabled() != ApiClient.STATUS_ENABLED) {
+        if (client == null) {
             return false;
+        }
+        if (client.getEnabled() == null || client.getEnabled() != ApiClient.STATUS_ENABLED) {
+            throw new CallerDisabledException(clientId);
         }
         CallerAuthStrategy strategy = strategyRegistry.find(client.getAuthType()).orElse(null);
         if (strategy == null || !strategy.secretCredential()) {
@@ -114,13 +125,15 @@ public class ApiClientServiceImpl implements ApiClientService {
         if (client == null) {
             return false;
         }
-        CallerAuthStrategy strategy = strategyRegistry.find(client.getAuthType()).orElse(null);
-        if (!enabled && (strategy == null || !strategy.manuallyToggleable())) {
-            throw new IllegalArgumentException("该调用方的认证方式由平台维护，不能在此停用");
+        boolean currentlyEnabled = client.getEnabled() != null && client.getEnabled() == ApiClient.STATUS_ENABLED;
+        if (currentlyEnabled == enabled) {
+            return true;
         }
         client.setEnabled(enabled ? ApiClient.STATUS_ENABLED : 0);
         client.setUpdatedAt(LocalDateTime.now());
         clientMapper.updateById(client);
+        auditService.record(enabled ? "client.enable" : "client.disable", "client", clientId,
+                (enabled ? "启用调用方 " : "停用调用方 ") + clientId + "（历史会话与用量保留）", null);
         return true;
     }
 
@@ -135,8 +148,8 @@ public class ApiClientServiceImpl implements ApiClientService {
             return false;
         }
         CallerAuthStrategy strategy = strategyRegistry.find(client.getAuthType()).orElse(null);
-        if (strategy == null || !strategy.manuallyToggleable()) {
-            throw new IllegalArgumentException("该调用方的认证方式由平台维护，不能删除");
+        if (strategy == null || strategy.platformManaged()) {
+            throw new IllegalArgumentException("平台内置调用方不能删除，只能停用");
         }
         if (client.getEnabled() != null && client.getEnabled() == ApiClient.STATUS_ENABLED) {
             throw new IllegalArgumentException("请先停用调用方再删除");
@@ -153,7 +166,7 @@ public class ApiClientServiceImpl implements ApiClientService {
                 client.getAuthType(),
                 strategy == null ? client.getAuthType() : strategy.label(),
                 strategy != null && strategy.secretCredential(),
-                strategy != null && strategy.manuallyToggleable(),
+                strategy != null && !strategy.platformManaged(),
                 client.getEnabled() != null && client.getEnabled() == ApiClient.STATUS_ENABLED,
                 client.getSecretHash() != null && !client.getSecretHash().isBlank(),
                 client.getCreatedAt());

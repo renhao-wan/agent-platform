@@ -25,6 +25,9 @@ public interface AgentEventListener {
     /** 敏感操作确认请求：消费者负责展示确认入口，并把结果提交给 ConfirmManager。 */
     void confirmRequest(String token, String message);
 
+    /** 模型正文增量（流式输出）：同一轮可多次到达；最终回答以 {@link #answer(String)} 定稿为准。 */
+    void answerDelta(String delta);
+
     void answer(String content);
 
     void error(String message);

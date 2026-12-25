@@ -18,8 +18,8 @@ public interface CallerAuthStrategy {
     /** 该认证方式是否使用调用方密钥进行凭证校验。 */
     boolean secretCredential();
 
-    /** 是否允许在管理端手工启停该认证方式的调用方。 */
-    boolean manuallyToggleable();
+    /** 平台内置、由种子维护的认证方式：对应调用方不可删除；启停与其他调用方一致。 */
+    boolean platformManaged();
 
     /** 校验调用方提供的凭证；不使用调用方密钥的认证方式返回 false。 */
     default boolean verifyCredential(String storedHash, String providedSecret) {

@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.renhaowan.platform.agent.auth.ApiClientService;
+import io.github.renhaowan.platform.agent.auth.CallerDisabledException;
 import io.github.renhaowan.platform.agent.auth.RbacAuditService;
 import io.github.renhaowan.platform.agent.auth.entity.ApiClient;
 import io.github.renhaowan.platform.agent.auth.mapper.ApiClientMapper;
@@ -52,7 +53,7 @@ class ApiClientServiceImplTest {
         assertThat(created.client().authType()).isEqualTo(ApiClientService.AUTH_CLIENT_SECRET);
         assertThat(created.client().authTypeLabel()).isEqualTo("调用方密钥");
         assertThat(created.client().secretBased()).isTrue();
-        assertThat(created.client().toggleable()).isTrue();
+        assertThat(created.client().deletable()).isTrue();
         assertThat(created.client().secretConfigured()).isTrue();
     }
 
@@ -72,14 +73,15 @@ class ApiClientServiceImplTest {
     }
 
     @Test
-    void disabledOrSecretlessClientCannotAuthenticate() {
+    void disabledClientIsServiceUnavailableAndSecretlessClientCannotAuthenticate() {
         ApiClient disabled = new ApiClient();
         disabled.setClientId("crm-portal");
         disabled.setAuthType(ApiClientService.AUTH_CLIENT_SECRET);
         disabled.setEnabled(0);
         disabled.setSecretHash(ClientSecretCallerAuthStrategy.hashSecret("s3cret"));
         when(clientMapper.selectById("crm-portal")).thenReturn(disabled);
-        assertThat(service().authenticate("crm-portal", "s3cret")).isFalse();
+        assertThatThrownBy(() -> service().authenticate("crm-portal", "s3cret"))
+                .isInstanceOf(CallerDisabledException.class);
 
         ApiClient console = new ApiClient();
         console.setClientId("console");
@@ -91,26 +93,43 @@ class ApiClientServiceImplTest {
     }
 
     @Test
-    void platformManagedAuthTypesCannotBeDisabledButSecretClientsCan() {
+    void requireEnabledRejectsMissingOrDisabledCallers() {
+        ApiClient console = new ApiClient();
+        console.setClientId("console");
+        console.setAuthType(ApiClientService.AUTH_ACCOUNT_SESSION);
+        console.setEnabled(ApiClient.STATUS_ENABLED);
+        when(clientMapper.selectById("console")).thenReturn(console);
+        service().requireEnabled("console");
+
+        console.setEnabled(0);
+        assertThatThrownBy(() -> service().requireEnabled("console"))
+                .isInstanceOf(CallerDisabledException.class);
+        assertThatThrownBy(() -> service().requireEnabled("missing"))
+                .isInstanceOf(CallerDisabledException.class);
+    }
+
+    @Test
+    void everyCallerCanBeToggledAndAuditedRegardlessOfAuthType() {
         ApiClient console = new ApiClient();
         console.setClientId(ApiClientService.CONSOLE_CLIENT_ID);
         console.setAuthType(ApiClientService.AUTH_ACCOUNT_SESSION);
         console.setEnabled(ApiClient.STATUS_ENABLED);
         when(clientMapper.selectById("console")).thenReturn(console);
 
-        assertThatThrownBy(() -> service().setEnabled("console", false))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("平台维护");
-        verify(clientMapper, never()).updateById(any(ApiClient.class));
+        assertThat(service().setEnabled("console", false)).isTrue();
+        assertThat(console.getEnabled()).isZero();
+        verify(clientMapper).updateById(console);
+        verify(auditService).record(org.mockito.ArgumentMatchers.eq("client.disable"),
+                org.mockito.ArgumentMatchers.eq("client"), org.mockito.ArgumentMatchers.eq("console"),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(null));
 
-        ApiClient external = new ApiClient();
-        external.setClientId("crm-portal");
-        external.setAuthType(ApiClientService.AUTH_CLIENT_SECRET);
-        external.setEnabled(ApiClient.STATUS_ENABLED);
-        when(clientMapper.selectById("crm-portal")).thenReturn(external);
-        assertThat(service().setEnabled("crm-portal", false)).isTrue();
-        assertThat(external.getEnabled()).isZero();
-        verify(clientMapper).updateById(external);
+        assertThat(service().setEnabled("console", true)).isTrue();
+        assertThat(console.getEnabled()).isEqualTo(ApiClient.STATUS_ENABLED);
+        verify(auditService).record(org.mockito.ArgumentMatchers.eq("client.enable"),
+                org.mockito.ArgumentMatchers.eq("client"), org.mockito.ArgumentMatchers.eq("console"),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(null));
+
+        assertThat(service().setEnabled("missing", false)).isFalse();
     }
 
     @Test
@@ -122,7 +141,7 @@ class ApiClientServiceImplTest {
         when(clientMapper.selectById("console")).thenReturn(console);
         assertThatThrownBy(() -> service().delete("console"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("平台维护");
+                .hasMessageContaining("平台内置");
         verify(clientMapper, never()).deleteById(anyString());
 
         ApiClient enabled = new ApiClient();

@@ -10,6 +10,8 @@ import java.util.Map;
 public final class FeishuCardTemplates {
 
     public static final String ANSWER_ELEMENT_ID = "answer_1";
+    public static final String PROCESS_ELEMENT_ID = "process_1";
+    public static final String PROCESS_TEXT_ELEMENT_ID = "process_text_1";
     public static final String CONFIRM_MSG_ELEMENT_ID = "confirm_msg";
     public static final String CONFIRM_EXPIRED_TEXT = "⏰ 已超时，本次确认已失效，请重新发起请求";
     public static final String INITIAL_ANSWER = "⏳ 正在思考…";
@@ -48,6 +50,35 @@ public final class FeishuCardTemplates {
         card.put("body", Map.of("elements", List.of(
                 markdownElement(ANSWER_ELEMENT_ID, INITIAL_ANSWER))));
         return toJson(card);
+    }
+
+    /** 收尾折叠态卡片：过程文本收进默认折叠的面板，正文区只保留最终回答。 */
+    public static String foldedCard(String processText, String answerText) {
+        Map<String, Object> card = new LinkedHashMap<>();
+        card.put("schema", "2.0");
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("update_multi", true);
+        card.put("config", config);
+        card.put("body", Map.of("elements", List.of(
+                processPanel(processText),
+                markdownElement(ANSWER_ELEMENT_ID, answerText))));
+        return toJson(card);
+    }
+
+    private static Map<String, Object> processPanel(String content) {
+        Map<String, Object> panel = new LinkedHashMap<>();
+        panel.put("tag", "collapsible_panel");
+        panel.put("element_id", PROCESS_ELEMENT_ID);
+        panel.put("expanded", false);
+        Map<String, Object> title = new LinkedHashMap<>();
+        title.put("tag", "plain_text");
+        title.put("content", "过程");
+        Map<String, Object> header = new LinkedHashMap<>();
+        header.put("title", title);
+        header.put("vertical_align", "center");
+        panel.put("header", header);
+        panel.put("elements", List.of(markdownElement(PROCESS_TEXT_ELEMENT_ID, content)));
+        return panel;
     }
 
     /**

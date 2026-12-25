@@ -24,7 +24,13 @@ public interface ApiClientService {
 
     Optional<ApiClient> findEnabled(String clientId);
 
-    /** 仅 client-secret 认证方式：常量时间比对 clientId + secret。 */
+    /**
+     * 对话领域前置校验：调用方必须存在且启用，否则抛 {@link CallerDisabledException}（对外 503 服务暂不可用）。
+     * 只拦截对话轮次与确认，不影响登录、管理接口与角色权限。
+     */
+    void requireEnabled(String clientId);
+
+    /** 仅 client-secret 认证方式：常量时间比对 clientId + secret；调用方已停用抛 {@link CallerDisabledException}。 */
     boolean authenticate(String clientId, String clientSecret);
 
     /** 新建使用调用方密钥认证的调用方，并生成随机密钥（明文只在此返回一次）。 */
@@ -33,17 +39,17 @@ public interface ApiClientService {
     /** 分页 + 筛选调用方：keyword 匹配调用方标识或名称，enabled 为启停状态。 */
     PageResult<ClientView> page(PageQuery page, String keyword, Boolean enabled);
 
-    /** 启停调用方；不存在返回 false，非调用方密钥认证方式不允许停用。 */
+    /** 启停调用方（所有调用方一视同仁，与认证方式和角色无关）；不存在返回 false；启停变更写审计。 */
     boolean setEnabled(String clientId, boolean enabled);
 
     /**
-     * 删除调用方记录：必须先停用，且平台维护的认证方式不允许删除。
+     * 删除调用方记录：必须先停用，且平台内置调用方（种子维护、不可重建）不允许删除。
      * 不存在返回 false；历史会话与用量保留，仅由保留期清理。
      */
     boolean delete(String clientId);
 
     record ClientView(String clientId, String name, String authType, String authTypeLabel,
-                      boolean secretBased, boolean toggleable, boolean enabled,
+                      boolean secretBased, boolean deletable, boolean enabled,
                       boolean secretConfigured, LocalDateTime createdAt) {
     }
 

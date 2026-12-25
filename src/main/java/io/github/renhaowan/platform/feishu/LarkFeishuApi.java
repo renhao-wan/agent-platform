@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lark.oapi.Client;
 import com.lark.oapi.core.response.BaseResponse;
+import com.lark.oapi.service.cardkit.v1.model.Card;
 import com.lark.oapi.service.cardkit.v1.model.ContentCardElementReq;
 import com.lark.oapi.service.cardkit.v1.model.ContentCardElementReqBody;
 import com.lark.oapi.service.cardkit.v1.model.ContentCardElementResp;
@@ -13,6 +14,9 @@ import com.lark.oapi.service.cardkit.v1.model.CreateCardResp;
 import com.lark.oapi.service.cardkit.v1.model.SettingsCardReq;
 import com.lark.oapi.service.cardkit.v1.model.SettingsCardReqBody;
 import com.lark.oapi.service.cardkit.v1.model.SettingsCardResp;
+import com.lark.oapi.service.cardkit.v1.model.UpdateCardReq;
+import com.lark.oapi.service.cardkit.v1.model.UpdateCardReqBody;
+import com.lark.oapi.service.cardkit.v1.model.UpdateCardResp;
 import com.lark.oapi.service.im.v1.model.CreateMessageReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReqBody;
 import com.lark.oapi.service.im.v1.model.CreateMessageResp;
@@ -133,6 +137,23 @@ public class LarkFeishuApi implements FeishuApi {
                     .build();
             SettingsCardResp resp = client.cardkit().v1().card().settings(req);
             requireSuccess(resp, "关闭卡片流式更新");
+            return null;
+        });
+    }
+
+    @Override
+    public void updateCard(String cardId, String cardJson, int sequence) {
+        execute("全量更新卡片", () -> {
+            UpdateCardReq req = UpdateCardReq.newBuilder()
+                    .cardId(cardId)
+                    .updateCardReqBody(UpdateCardReqBody.newBuilder()
+                            .card(Card.newBuilder().type("card_json").data(cardJson).build())
+                            .sequence(sequence)
+                            .uuid(UUID.randomUUID().toString())
+                            .build())
+                    .build();
+            UpdateCardResp resp = client.cardkit().v1().card().update(req);
+            requireSuccess(resp, "全量更新卡片");
             return null;
         });
     }

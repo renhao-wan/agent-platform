@@ -51,7 +51,13 @@ public class ChatController {
 
         // ThreadLocal 不跨线程池：在 HTTP 线程把身份取出，之后全程显式传参
         UserPrincipal principal = UserContext.get();
-        chatTurnService.submit(principal, request.sessionKey(), request.message(), events, emitter::complete);
+        try {
+            chatTurnService.submit(principal, request.sessionKey(), request.message(), events, emitter::complete);
+        } catch (RuntimeException e) {
+            // 提交即被拒绝（如调用方已停用）：关闭保活并交给全局异常处理（503 服务暂不可用）
+            events.close();
+            throw e;
+        }
         return emitter;
     }
 }

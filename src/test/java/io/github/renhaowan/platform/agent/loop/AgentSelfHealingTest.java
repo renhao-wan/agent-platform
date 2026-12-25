@@ -206,7 +206,7 @@ class AgentSelfHealingTest {
         when(registryService.find("gw1", "create_booking")).thenReturn(Optional.of(createBookingTool()));
         when(userMappingService.findExternalUserId("booking", 1L)).thenReturn(Optional.of("101"));
         stubBookingConnection();
-        when(planner.decide(anyList(), any()))
+        when(planner.decide(anyList(), any(), any()))
                 .thenReturn(toolCall("c1", "{\"roomId\":2}"),
                         toolCall("c2", "{\"roomId\":2}"),
                         answer("已改到 15:00，预订成功，编号 7"));

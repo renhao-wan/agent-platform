@@ -38,6 +38,12 @@ class FeishuStreamingCardSession implements FeishuCardSession {
     private final Object apiLock = new Object();
 
     private final StringBuilder answer = new StringBuilder();
+    /** 当前模型轮的增量累积：answer() 定稿时按全文替换，toolCall() 时收束为过程文本。 */
+    private final StringBuilder round = new StringBuilder();
+    /** 已完成过程轮的文本（toolCall 收束时归档）；收尾时放进折叠面板。 */
+    private final StringBuilder process = new StringBuilder();
+    /** answer() 定稿的最终回答；未定稿（错误收尾等）为 null，收尾不做折叠重绘。 */
+    private String finalAnswer;
     private final Set<String> confirmTokens = new LinkedHashSet<>();
 
     private String cardId;
@@ -105,7 +111,11 @@ class FeishuStreamingCardSession implements FeishuCardSession {
 
     @Override
     public void toolCall(String tool, String argumentsJson) {
-        // 卡片只展示正文，工具调用进度不展示
+        // 卡片只展示正文；进入工具调用意味着本轮文本是过程说明，收束成独立段落
+        synchronized (stateLock) {
+            appendRoundBreakLocked();
+        }
+        scheduleFlushIfDirty();
     }
 
     @Override
@@ -122,12 +132,27 @@ class FeishuStreamingCardSession implements FeishuCardSession {
     }
 
     @Override
-    public void answer(String content) {
+    public void answerDelta(String delta) {
+        if (delta == null || delta.isEmpty()) {
+            return;
+        }
         synchronized (stateLock) {
-            answer.setLength(0);
-            if (content != null) {
-                answer.append(content);
-            }
+            answer.append(delta);
+            round.append(delta);
+            version++;
+        }
+        scheduleFlushIfDirty();
+    }
+
+    @Override
+    public void answer(String content) {
+        String text = content == null ? "" : content;
+        synchronized (stateLock) {
+            // 本轮增量已实时上过卡：定稿时用完整文本替换本轮累积
+            answer.setLength(answer.length() - round.length());
+            answer.append(text);
+            round.setLength(0);
+            finalAnswer = text;
             version++;
         }
         scheduleFlushIfDirty();
@@ -137,6 +162,7 @@ class FeishuStreamingCardSession implements FeishuCardSession {
     public void error(String message) {
         String line = "⚠️ " + (message == null || message.isBlank() ? "发生未知错误" : message);
         synchronized (stateLock) {
+            round.setLength(0);
             if (answer.length() > 0) {
                 answer.append("\n\n");
             }
@@ -144,6 +170,18 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             version++;
         }
         scheduleFlushIfDirty();
+    }
+
+    private void appendRoundBreakLocked() {
+        if (round.length() > 0) {
+            if (process.length() > 0) {
+                process.append("\n\n");
+            }
+            process.append(round);
+            round.setLength(0);
+            answer.append("\n\n");
+            version++;
+        }
     }
 
     @Override
@@ -241,6 +279,8 @@ class FeishuStreamingCardSession implements FeishuCardSession {
     private void finalizeCard() {
         String cid;
         String fullAnswerText;
+        String finalText;
+        String processText;
         List<String> tokens;
         synchronized (stateLock) {
             if (finalized) {
@@ -249,6 +289,8 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             finalized = true;
             cid = cardId;
             fullAnswerText = answer.toString();
+            finalText = finalAnswer;
+            processText = process.toString().trim();
             tokens = new ArrayList<>(confirmTokens);
         }
         service.forgetConfirms(tokens);
@@ -257,13 +299,16 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             sendFallbackTexts(fullAnswerText.isBlank() ? FeishuCardTemplates.EMPTY_ANSWER : fullAnswerText);
             return;
         }
-        boolean hasAnswer = !fullAnswerText.isBlank();
+        // 有过程轮且最终回答已定稿：收尾把过程收进折叠面板，正文区只保留最终回答
+        boolean foldProcess = finalText != null && !processText.isBlank();
+        String bodyText = foldProcess ? finalText : fullAnswerText;
+        boolean hasAnswer = !bodyText.isBlank();
         String answerText;
         String answerRemainder = "";
         if (!hasAnswer) {
             answerText = FeishuCardTemplates.EMPTY_ANSWER;
         } else {
-            FeishuTexts.Split split = FeishuTexts.splitUtf8(fullAnswerText,
+            FeishuTexts.Split split = FeishuTexts.splitUtf8(bodyText,
                     properties.getAnswerMaxBytes(), FeishuCardTemplates.ANSWER_CONTINUED_MARKER);
             answerText = split.shown();
             answerRemainder = split.remainder();
@@ -281,10 +326,20 @@ class FeishuStreamingCardSession implements FeishuCardSession {
             } catch (Exception e) {
                 log.warn("关闭飞书卡片流式失败 traceId={}：{}", traceId, e.getMessage());
             }
+            if (answerSynced && foldProcess) {
+                try {
+                    String processShown = FeishuTexts.truncateUtf8(processText, properties.getProcessMaxBytes());
+                    api.updateCard(cid,
+                            FeishuCardTemplates.foldedCard(processShown, answerText), ++sequence);
+                } catch (Exception e) {
+                    // 重绘失败只损失折叠效果（卡片仍是最终回答），不降级也不打断流程
+                    log.warn("收尾折叠过程卡片失败 traceId={}：{}", traceId, e.getMessage());
+                }
+            }
         }
         if (!answerSynced) {
             log.warn("收尾更新答案区失败，改发文本兜底 traceId={}", traceId);
-            sendFallbackTexts(hasAnswer ? fullAnswerText : FeishuCardTemplates.EMPTY_ANSWER);
+            sendFallbackTexts(fullAnswerText.isBlank() ? FeishuCardTemplates.EMPTY_ANSWER : fullAnswerText);
             return;
         }
         if (!answerRemainder.isBlank()) {

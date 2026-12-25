@@ -2,6 +2,7 @@ package io.github.renhaowan.platform.feishu;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.IdentityBindService;
 import io.github.renhaowan.platform.agent.auth.RbacService;
 import io.github.renhaowan.platform.agent.auth.UserIdentityService;
@@ -34,6 +35,7 @@ public class FeishuMessageHandler {
     private final FeishuUserRateLimiter rateLimiter;
     private final UserTokenService userTokenService;
     private final IdentityBindService identityBindService;
+    private final ApiClientService apiClientService;
 
     public FeishuMessageHandler(FeishuApi api,
                                 FeishuEventDeduplicator deduplicator,
@@ -45,7 +47,9 @@ public class FeishuMessageHandler {
                                 ChatTurnService chatTurnService,
                                 ObjectMapper mapper,
                                 UserTokenService userTokenService,
-                                IdentityBindService identityBindService) {
+                                IdentityBindService identityBindService,
+                                ApiClientService apiClientService) {
+        this.apiClientService = apiClientService;
         this.api = api;
         this.userIdentityService = userIdentityService;
         this.rbacService = rbacService;
@@ -67,6 +71,12 @@ public class FeishuMessageHandler {
         TraceContext.set(traceId);
         FeishuCardSession card = null;
         try {
+            if (apiClientService.findEnabled(FeishuConstants.CLIENT_ID).isEmpty()) {
+                // 入口停用：不建会话、不开卡片、不调用模型；只回复一句服务不可用
+                log.info("飞书调用方已停用，忽略消息 traceId={} messageId={}", traceId, event.messageId());
+                sendTextSafe(event.chatId(), "服务暂不可用，请稍后再试");
+                return;
+            }
             Optional<TurnRequest> prepared = prepareTurn(event);
             if (prepared.isEmpty()) {
                 return;

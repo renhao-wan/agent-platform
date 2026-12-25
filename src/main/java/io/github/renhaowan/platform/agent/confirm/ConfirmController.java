@@ -1,5 +1,6 @@
 package io.github.renhaowan.platform.agent.confirm;
 
+import io.github.renhaowan.platform.agent.auth.ApiClientService;
 import io.github.renhaowan.platform.agent.auth.UserContext;
 import io.github.renhaowan.platform.agent.auth.UserPrincipal;
 import jakarta.validation.Valid;
@@ -24,9 +25,11 @@ public class ConfirmController {
     }
 
     private final ConfirmManager confirmManager;
+    private final ApiClientService apiClientService;
 
-    public ConfirmController(ConfirmManager confirmManager) {
+    public ConfirmController(ConfirmManager confirmManager, ApiClientService apiClientService) {
         this.confirmManager = confirmManager;
+        this.apiClientService = apiClientService;
     }
 
     @PostMapping
@@ -38,6 +41,8 @@ public class ConfirmController {
         if (pending == null || me == null || pending.userId() != me.uid()) {
             return new ConfirmResult(false);
         }
+        // 停用的调用方不能再继续对话（含恢复挂起的确认）；异常由全局处理返回 503
+        apiClientService.requireEnabled(me.clientId());
         return new ConfirmResult(confirmManager.complete(request.confirmToken(), request.approved()));
     }
 }
