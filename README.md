@@ -2,7 +2,7 @@
 
 基于 Java / Spring Boot 3 的 AI 助手平台。后台服务提供一份 OpenAPI 文档，接口即可注册为大模型工具；Agent 运行时在越权拦截、敏感确认和上下文裁剪的约束下调用这些工具完成业务操作，推理过程通过 SSE 实时推送。
 
-当前形态是自带管理后台与飞书机器人门面的单企业入口：管理后台（Vue 3 + Element Plus）只服务管理员、运维与对话调试，终端用户侧走飞书机器人；业务系统不做 AI 改造，面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。连接凭证与出站身份已分离（决策 16）：凭证加密存储（`CREDENTIAL_ENCRYPTION_KEY` 必填、支持密钥轮换），来源显式声明身份模式（代表用户头 / 共享服务账号 / 每用户令牌），出站策略支持 `none` / `static-header` / `form-login-token`（登录换令牌、内存缓存、401 刷新重试一次）与 `per-user-token`（飞书 `/bind` 一次性链接绑定个人令牌或可选 OAuth2 授权码绑定、401 失效/403 权限不足、不回退连接凭证），支持 OpenAPI 3 / Swagger 2.0 契约导入；其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。2026-12-22 已统一调用方与入站身份模型，并完成四批后端架构收敛（策略边界、转发管线、令牌状态与长服务拆分、执行链路与飞书适配整理），设计模式与当前组件见 [DESIGN-PATTERNS.md](docs/architecture/DESIGN-PATTERNS.md)。2026-12-23 收敛工具模型：业务工具与平台内置工具归一为同一种 `ToolDescriptor`，不再按类型拆分描述，也不保存触发关键词；`ToolSelectionService` 当前将全部启用工具放入同一候选通道全量下发，具体选择策略后续统一设计。2026-12-24 补齐删除生命周期：用户注销、已下线管理端来源彻底删除、自定义调用方删除均要求先停用/下线并做服务端级联保护，匿名用量与审计日志保留（见 [决策 21](docs/decisions/21-实体删除与生命周期分层.md)）。
+当前形态是自带管理后台与飞书机器人门面的单企业入口：管理后台（Vue 3 + Element Plus）只服务管理员、运维与对话调试，终端用户侧走飞书机器人；业务系统不做 AI 改造，面向已有多套存量业务系统的企业，验证"存量系统接 AI"的接入模式。产品定位是**单企业、单飞书机器人**——一套部署服务一家企业，只装配一套飞书自建应用凭证；多机器人、多租户 SaaS 属于后续可拓展方向，不在当前定位内。演进方向是 AI 接入中间件——身份联邦（`user_identity` + `/api/v1/auth/exchange`）、用户映射（`user_mapping`）、调用方隔离（`api_client` + JWT `cid`）三项前提已具备，飞书机器人门面已在阶段 4 接入（同进程长连接 + CardKit 流式卡片 + 确认卡片，见 [决策 13](docs/decisions/13-飞书门面.md)）。连接凭证与出站身份已分离（决策 16）：凭证加密存储（`CREDENTIAL_ENCRYPTION_KEY` 必填、支持密钥轮换），来源显式声明身份模式（代表用户头 / 共享服务账号 / 每用户令牌），出站策略支持 `none` / `static-header` / `form-login-token`（登录换令牌、内存缓存、401 刷新重试一次）与 `per-user-token`（飞书 `/bind` 一次性链接绑定个人令牌或可选 OAuth2 授权码绑定、401 失效/403 权限不足、不回退连接凭证），支持 OpenAPI 3 / Swagger 2.0 契约导入；其余能力属于明确的非目标，见 [docs/architecture/ARCHITECTURE.md §8](docs/architecture/ARCHITECTURE.md)。2026-12-22 已统一调用方与入站身份模型，并完成四批后端架构收敛（策略边界、转发管线、令牌状态与长服务拆分、执行链路与飞书适配整理），设计模式与当前组件见 [DESIGN-PATTERNS.md](docs/architecture/DESIGN-PATTERNS.md)。2026-12-23 收敛工具模型：业务工具与平台内置工具归一为同一种 `ToolDescriptor`，不再按类型拆分描述，也不保存触发关键词；`ToolSelectionService` 当前将全部启用工具放入同一候选通道全量下发，具体选择策略后续统一设计。2026-12-24 补齐删除生命周期：用户注销、已下线管理端来源彻底删除、自定义调用方删除均要求先停用/下线并做服务端级联保护，匿名用量与审计日志保留（见 [决策 21](docs/decisions/21-实体删除与生命周期分层.md)）。
 
 管理后台工程在独立仓库 `agent-platform-admin-ui`（Vue 3 + Vite + Element Plus），镜像只托管静态页面；入口网关（TLS、Basic Auth、`/api/`、`/admin/` 反代、`/api/v1/chat` SSE 不缓冲）与 compose/监控/证书目录约定在独立部署仓库 `agent-platform-deploy`。本仓库只包含后端源码、测试与平台镜像构建，不托管静态页面，也不保存部署编排与服务器密钥，见 [决策 14](docs/decisions/14-管理后台与入口.md)。
 
@@ -26,14 +26,14 @@
 └─────────┬───────────────────────────────────┘
           │ 泛化 HTTP 转发
           ▼
-   业务系统（meeting-booking 等任意 OpenAPI 服务）
+   业务系统（任意 OpenAPI 服务，契约可由业务系统提供或静态托管）
 ```
 
 ## 核心特性
 
 1. **进程内工具调用**：Agent 与工具层同进程，越权校验、泛化转发、结果回喂都在一次方法调用内完成，不经过协议层，也没有网络跳转。
 2. **零代码工具接入**：存量 OpenAPI 接口自动解析并注册为 Tool，path/query/body 参数转成 inputSchema，文档内的 `$ref` 就地展开给模型；新导入工具默认不启用，启用哪些工具、需要什么权限、是否人工确认由管理员在工具目录治理；平台内置工具在统一工具目录中只读展示（不可启停或编辑治理策略）。两类工具共用一种统一描述（名称、描述、参数 Schema、来源类型与模型可见权限要求），不保存触发关键词；业务工具的来源与治理信息留在管理接口的业务详情里。契约里的 `x-required-permission` / `x-require-confirm` 是可选的建议声明，没有声明或业务系统不能改源码时管理员仍可配置权限与确认，平台不猜测接口语义。业务后端需要满足的条件，以及不满足时平台的行为，见 [接入规范](docs/integration/BUSINESS-SYSTEM-INTEGRATION.md)。
-3. **ReAct 显式循环**：按规划、执行、反思逐步推进，SSE 分阶段推送 plan / tool_call / tool_result / confirm_request / answer 事件。
+3. **ReAct 显式循环**：按规划、执行、反思逐步推进，SSE 分阶段推送 plan / tool_call / tool_result / confirm_request / answer_delta / answer 事件（answer_delta 为模型流式正文增量，answer 为本轮最终回答定稿）。
 4. **上下文工程**：上下文超出窗口时按滑动窗口与工具轨迹摘要混合裁剪，Token 用量全链路记录。
 5. **轻量 RBAC 与三道权限闸门**：JWT 只带身份（uid + 调用方 cid），角色与权限在每次请求时回库加载，停用或降权在下一个请求生效；管理端提供角色-权限矩阵与工具治理（启用 / 权限要求 / 人工确认，管理员设置优先于契约声明）。三道闸门分别是清单组装、执行点鉴权和敏感操作人工确认。清单组装把能力与生效权限要求一并下发给模型，不按权限裁剪，否则模型会把权限问题答成能力问题；执行点鉴权是真正的安全边界；敏感操作需要人工二次确认。校验依据是代码里的用户权限集合，与模型输出无关。
 6. **中间件三前提与出站身份**：出站映射 `user_mapping` 按来源把平台用户映射为业务系统用户号，仅「代表用户头」身份模式使用（无映射 fail-closed，不再依赖"同 id"假设；后端同时拒绝为非该模式来源写映射）；「共享服务账号」来源不查映射、不附代表用户头；「每用户令牌」来源用用户自行绑定的个人令牌替代连接凭证，用户在飞书发送 `/bind` 获取限时一次性链接并在受保护页面粘贴令牌，管理员只能查看状态/后台用户名并撤销；调用返回 401 标记失效并提示重新绑定、403 不标记失效，未绑定/失效绝不回退连接凭证。`api_client` 统一管理所有调用方（管理后台、飞书机器人、第三方系统），按认证方式（平台账号登录 / 飞书事件验签 / 调用方密钥）识别，并由 JWT 调用方标识 `cid` 让会话与用量按调用方隔离；`user_identity` 统一承接所有身份提供方：本地身份随平台账号自动创建（只读），飞书等外部身份按提供方扩展，`/api/v1/auth/exchange` 支持受信任的外部身份换取平台 JWT（`IdentityProvider` 扩展点已实现 local / feishu）。连接凭证按来源加密存储，密钥轮换幂等重加密；`form-login-token` 动态令牌只在内存按来源缓存并单飞、收到 401 刷新后重发原请求一次（403 不刷新、刷新失败 fail-closed），凭证更新或来源停用即失效。管理接口 `/admin/mappings`、`/admin/clients`、`/admin/identities`、`/admin/user-tokens`，见 [决策 11](docs/decisions/11-调用方隔离与身份联邦.md) 与 [连接凭证与出站身份](docs/architecture/CREDENTIALS-AND-IDENTITY.md)。

@@ -14,7 +14,9 @@
 - 对员工：只提供一个入口，用自然语言跨系统办事，过程可见。
 - 对平台：模型统一供给，用量统一管控，危险操作统一拦截。
 
-平台不是智能客服。客服回答问题，本系统执行操作，产出是真实的数据库变更，不是一段话。它不跨企业边界，接入方须为本公司内部系统，员工走统一身份。当前形态是自带管理后台（含对话调试）的单企业入口，还不是可被任意前端直接复用的通用中间件；演进方向是接入中间件，原因与前提见下。
+平台不是智能客服。客服回答问题，本系统执行操作，产出是真实的数据库变更，不是一段话。它不跨企业边界，接入方须为本企业使用的系统（含自部署的开源系统），员工走统一身份。当前形态是自带管理后台（含对话调试）的单企业入口，还不是可被任意前端直接复用的通用中间件；演进方向是接入中间件，原因与前提见下。
+
+**产品定位**：当前明确做**单企业、单飞书机器人**——一套部署只服务一家企业，只配置一套飞书自建应用凭证，后台只对应一个机器人门面。这是有意的部署边界，不是阶段性的临时限制；多机器人、多租户 SaaS 作为后续可拓展方向保留，不进入当前设计范围。业务系统本身不限于企业内部自研：自部署的开源系统等只要提供 OpenAPI 契约、可经 HTTP 调用，同样可以作为来源接入；平台当前的边界是企业范围，而不是"只能接内网遗留系统"。
 
 ### 1.1 部署形态：当前是单企业入口，演进方向是接入中间件
 
@@ -80,9 +82,9 @@
        Prometheus 抓 8081/actuator/prometheus → Alertmanager → 独立飞书转发器；Promtail → Loki → Grafana（决策 12）
 ```
 
-三个系统都在 `/v3/api-docs` 暴露契约，平台按来源注册表持续对账：启动时一次，之后默认每 5 分钟一次，也可手工触发。契约可访问就等于工具可用，且接口新增、修改、删除都会收敛，不必重启平台（决策 08）。来源清单存在 `tool_source` 表，来源连接配置与加密凭证分别在 `source_connection` / `source_credential`（决策 16）；`platform.gateway.sources` 只是启动种子，管理员可在运行时通过 `POST/PUT/DELETE /admin/sources` 增删改（决策 09 演进路径的第一步）。编辑过的来源归管理端所有，配置不再覆盖；移除来源会把它名下的工具软下线。
+契约来源统一由管理后台「契约来源」页登记，持久化在 `tool_source` 表（不再从配置文件读取来源种子，也不区分来源所有权）；来源连接配置与加密凭证分别在 `source_connection` / `source_credential`（决策 16）。管理员通过 `POST/PUT/DELETE /admin/sources` 新增、编辑、下线来源；平台按来源注册表持续对账：启动时一次，之后默认每 5 分钟一次，也可手工触发，契约可访问就等于工具可用，且接口新增、修改、删除都会收敛，不必重启平台（决策 08）。下线后名下工具立即软下线，已下线来源可彻底删除。契约地址既可以是业务系统的 `/v3/api-docs`，也可以是 gateway 静态托管的 `contracts/` 文件。
 
-两个模拟系统用 WireMock 实现，只写 mappings 和一份 OpenAPI，不写业务代码。它们的作用是提供"同一用户在不同系统权限不同"的对照面（闸门 2 只有跨系统才有说服力），以及失败语义的对照面：它们和真实单体一样用标准状态码表达失败（缺身份 401、他人数据 403、目标不存在 404、状态不允许 409），而不是对任何输入都回 200。
+业务系统（真实后台或本地联调服务）用标准状态码表达失败：缺身份 401、他人数据 403、目标不存在 404、状态不允许 409，平台据此保留失败语义并区分写操作结果是否未知。
 
 分层职责：
 
@@ -158,7 +160,7 @@
 ### 3.1 当前代码中的执行边界
 
 - `ChatTurnService` 负责会话归属、会话锁、线程池与 traceId 跨线程；SSE 与飞书只提供不同的 `AgentEventListener` 和完成回调。
-- `AgentRunner.runLoop` 负责上下文裁剪、模型决策、步数上限与 `ToolResponseMessage` 回填；`DynamicToolRegistry` 缓存业务描述，`BuiltinToolRegistry` 提供内置工具，`DefaultToolCatalogService` 归一为统一的 `ToolDescriptor`（名称、描述、输入 Schema、来源类型与模型可见权限要求）。`ToolSelectionService` 收口本轮工具清单并物化 `ToolCallback` 广告位（`call()` 永不执行）；当前 `DefaultToolSelectionService` 将全部启用工具放入同一候选通道全量下发，具体选择策略后置、不按类型拆链。`executeToolCall` 负责权限预判、敏感确认、按 `ToolDescriptor.origin` 分派内置工具本地执行或网关调用；`awaitApproval` 在连接关闭时立即按拒绝处理。
+- `AgentRunner.runLoop` 负责上下文裁剪、模型决策、步数上限与 `ToolResponseMessage` 回填；模型调用走流式：`OpenAiPlanner.decide` 边收边把正文增量经 `AgentEventListener.answerDelta` 下发（SSE `answer_delta` / 飞书卡片正文区），流结束后由 `MessageAggregator` 聚合出完整决策（文本 + toolCalls + usage）再交回循环判断——有 toolCalls 的轮次里先流出的文本按「过程」展示，收尾时自动折叠（管理后台「过程」节点保留展开/收起，飞书卡片用 `collapsible_panel` 默认收起），最终 `answer` 事件定稿最后一轮回答；流式不改变执行权与闸门顺序；`DynamicToolRegistry` 缓存业务描述，`BuiltinToolRegistry` 提供内置工具，`DefaultToolCatalogService` 归一为统一的 `ToolDescriptor`（名称、描述、输入 Schema、来源类型与模型可见权限要求）。`ToolSelectionService` 收口本轮工具清单并物化 `ToolCallback` 广告位（`call()` 永不执行）；当前 `DefaultToolSelectionService` 将全部启用工具放入同一候选通道全量下发，具体选择策略后置、不按类型拆链。`executeToolCall` 负责权限预判、敏感确认、按 `ToolDescriptor.origin` 分派内置工具本地执行或网关调用；`awaitApproval` 在连接关闭时立即按拒绝处理。
 - 工具执行进入 `ToolAccessService`：参数 JSON 与 schema 校验 → 闸门 2 → 按来源配置解析出站身份；出站身份策略只负责得出代表用户头/共享账号/个人令牌身份，不一致时 fail-closed 且不发请求。
 - `GenericHttpForwarder` 再准备来源凭证或用户令牌、构造请求、发送并处理响应：每用户令牌 401 标记失效、403 不标记；来源凭证 401 在策略支持刷新时只重发一次，403 不刷新；传输失败按未送达/结果未知/调用未发出三态回喂。
 
