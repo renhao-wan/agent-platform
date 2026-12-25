@@ -53,7 +53,7 @@ cd ../agent-platform-admin-ui && docker build -t agent-platform-admin-ui:local .
 cd ../agent-platform-deploy && cp .env.example .env
 #    编辑 .env，填入 JWT_SECRET（至少 32 字节）：openssl rand -base64 48
 #    CREDENTIAL_ENCRYPTION_KEY（32 字节 Base64）必填：openssl rand -base64 32；加密业务系统连接凭证与模型 API Key
-#    对话模型（地址/模型/API Key）在启动后到管理后台「模型配置」填写，存数据库即时生效
+#    对话模型在启动后到管理后台「模型配置」填写（可保存多份，支持测试连接与主备降级），存数据库即时生效
 #    需要飞书机器人门面/身份交换时填 FEISHU_APP_ID / FEISHU_APP_SECRET；留空则飞书门面不装配
 #    每用户令牌绑定链接的根地址可选填 PLATFORM_PUBLIC_BASE_URL（生产填用户可达域名，默认 http://localhost）
 #    DB_PASSWORD 必填（compose 用 :? 校验）：生产用强密码 openssl rand -base64 24；PostgreSQL 5433 只绑回环
