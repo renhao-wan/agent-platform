@@ -21,7 +21,7 @@ INSERT INTO user_identity (provider, external_user_id, user_id)
 SELECT 'platform', username, id FROM app_user
 ON CONFLICT (provider, external_user_id) DO NOTHING;
 
--- 模型配置种子：保留默认供应商地址与模型名，密钥为空（由管理员在管理后台「模型配置」填写）。
-INSERT INTO ai_model_config (capability, base_url, api_key, model)
-VALUES ('chat', 'https://api.deepseek.com', '', 'deepseek-flash')
-ON CONFLICT (capability) DO NOTHING;
+-- 模型配置种子：仅当一条配置都没有时补一条未启用的默认配置（密钥为空，由管理员在「模型配置」填写后启用）。
+INSERT INTO ai_model_config (name, base_url, api_key, model, priority, enabled)
+SELECT '默认对话模型', 'https://api.deepseek.com', '', 'deepseek-flash', 100, 0
+WHERE NOT EXISTS (SELECT 1 FROM ai_model_config);

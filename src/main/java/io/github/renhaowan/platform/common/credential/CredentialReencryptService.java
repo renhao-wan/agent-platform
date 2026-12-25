@@ -113,15 +113,15 @@ public class CredentialReencryptService implements ApplicationRunner {
 
     private static ReencryptTable modelKeyTable() {
         return new ReencryptTable(
-                "SELECT capability, api_key FROM ai_model_config "
+                "SELECT id, name, api_key FROM ai_model_config "
                         + "WHERE api_key IS NOT NULL AND api_key <> ''",
                 List.of(new ColumnRule(
                         "api_key",
                         "SELECT api_key FROM ai_model_config WHERE api_key IS NOT NULL AND api_key <> ''",
-                        "UPDATE ai_model_config SET api_key = ? WHERE capability = ? AND api_key = ?",
-                        row -> CredentialAad.aiModel(stringValue(row, "capability")),
-                        row -> stringValue(row, "capability"))),
-                row -> "模型能力 " + row.get("capability"));
+                        "UPDATE ai_model_config SET api_key = ? WHERE id = ? AND api_key = ?",
+                        row -> CredentialAad.aiModel(String.valueOf(row.get("id"))),
+                        row -> numberValue(row, "id"))),
+                row -> "模型配置 " + row.get("name") + "（id=" + row.get("id") + "）");
     }
 
     private static ReencryptTable userTokenTable() {

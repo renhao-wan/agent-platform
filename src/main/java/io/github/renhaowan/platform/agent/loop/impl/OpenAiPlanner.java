@@ -1,19 +1,27 @@
 package io.github.renhaowan.platform.agent.loop.impl;
 
+import io.github.renhaowan.platform.agent.AgentProperties;
 import io.github.renhaowan.platform.agent.loop.Planner;
 import io.github.renhaowan.platform.aimodel.AiModelConfigService;
 import io.github.renhaowan.platform.aimodel.AiModelConfigService.ModelConfig;
-
+import io.github.renhaowan.platform.aimodel.impl.ModelClientFactory;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.MessageAggregator;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.retry.TransientAiException;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Component;
 
 /**
@@ -27,37 +35,41 @@ import org.springframework.stereotype.Component;
  * 流式：每步用 stream 读模型响应，正文增量经 {@code textDelta} 回调实时下发；
  * 流结束后由 {@link MessageAggregator} 聚合成完整决策（文本 + toolCalls + usage），
  * 之后是否执行工具仍由 AgentRunner 判断，流式不改变循环控制权。
+ * <p>
+ * 降级：按配置优先级依次尝试启用的模型配置（第一条为主模型）。单次决策失败且尚未向用户输出任何
+ * 文本增量时，换下一个配置重试同一轮决策；决策本身无副作用，换模型重试不会重复执行工具。
+ * 若已经流式输出过内容（无法撤回），则不再换模型，直接失败。工具执行始终只由 AgentRunner 做一次。
  */
+@Slf4j
 @Component
 public class OpenAiPlanner implements Planner {
 
-    private final DynamicChatModel chatModel;
-    private final AiModelConfigService configService;
-    private volatile ChatClient chatClient;
+    private static final String NO_CANDIDATE_MESSAGE =
+            "未配置可用的对话模型：请在管理后台「模型配置」填写 API Key 并启用至少一个配置";
+    private static final int RETRY_MAX_ATTEMPTS = 3;
 
-    public OpenAiPlanner(DynamicChatModel chatModel, AiModelConfigService configService) {
-        this.chatModel = chatModel;
-        this.configService = configService;
+    private final ModelClientFactory clientFactory;
+    private final AiModelConfigService configService;
+    private final AgentProperties properties;
+    private final Map<Long, CachedClient> clients = new ConcurrentHashMap<>();
+
+    private record CachedClient(ModelConfig config, ChatClient client) {
     }
 
-    /** 首次决策时再构建 ChatClient（构建会读取模型默认参数，避免应用启动期访问数据库）。 */
-    private ChatClient chatClient() {
-        ChatClient client = chatClient;
-        if (client == null) {
-            synchronized (this) {
-                client = chatClient;
-                if (client == null) {
-                    client = ChatClient.builder(chatModel).build();
-                    chatClient = client;
-                }
-            }
-        }
-        return client;
+    public OpenAiPlanner(ModelClientFactory clientFactory, AiModelConfigService configService,
+                         AgentProperties properties) {
+        this.clientFactory = clientFactory;
+        this.configService = configService;
+        this.properties = properties;
     }
 
     @Override
     public String modelName() {
-        String model = configService.chat().model();
+        List<ModelConfig> candidates = configService.chatCandidates();
+        if (candidates.isEmpty()) {
+            return "unknown";
+        }
+        String model = candidates.get(0).model();
         return model == null || model.isBlank() ? "unknown" : model;
     }
 
@@ -82,7 +94,38 @@ public class OpenAiPlanner implements Planner {
      */
     @Override
     public ChatResponse decide(List<Message> history, List<ToolCallback> tools, Consumer<String> textDelta) {
-        ModelConfig config = configService.chat();
+        List<ModelConfig> candidates = configService.chatCandidates();
+        evictStaleClients(candidates);
+        if (candidates.isEmpty()) {
+            throw new IllegalStateException(NO_CANDIDATE_MESSAGE);
+        }
+        RuntimeException lastFailure = null;
+        for (int i = 0; i < candidates.size(); i++) {
+            ModelConfig config = candidates.get(i);
+            AtomicBoolean emitted = new AtomicBoolean(false);
+            try {
+                return decideWith(config, history, tools, delta -> {
+                    emitted.set(true);
+                    textDelta.accept(delta);
+                });
+            } catch (RuntimeException e) {
+                lastFailure = e;
+                if (emitted.get()) {
+                    // 已经流式输出给用户的内容收不回来，不换模型重试
+                    throw e;
+                }
+                if (i + 1 < candidates.size()) {
+                    log.warn("模型调用失败，降级到下一配置：{}({}) → {}({}), 原因：{}",
+                            config.name(), config.model(), candidates.get(i + 1).name(),
+                            candidates.get(i + 1).model(), failureReason(e));
+                }
+            }
+        }
+        throw lastFailure;
+    }
+
+    private ChatResponse decideWith(ModelConfig config, List<Message> history, List<ToolCallback> tools,
+                                    Consumer<String> textDelta) {
         OpenAiChatOptions.Builder options = OpenAiChatOptions.builder()
                 .toolCallbacks(tools)
                 .internalToolExecutionEnabled(false)
@@ -95,7 +138,7 @@ public class OpenAiPlanner implements Planner {
         // （聚合文本 + toolCalls + usage）由 MessageAggregator 收集，流结束后再交回 AgentRunner 决策
         AtomicReference<ChatResponse> aggregated = new AtomicReference<>();
         new MessageAggregator()
-                .aggregate(chatClient().prompt()
+                .aggregate(clientFor(config).prompt()
                         .messages(history)
                         .options(options.build())
                         .stream()
@@ -107,6 +150,40 @@ public class OpenAiPlanner implements Planner {
             throw new IllegalStateException("模型流式响应未返回内容");
         }
         return response;
+    }
+
+    /** 按配置 id 缓存客户端；同一配置内容（地址/密钥/模型/额外参数）变化时重建。 */
+    private ChatClient clientFor(ModelConfig config) {
+        CachedClient cached = clients.get(config.id());
+        if (cached != null && cached.config().equals(config)) {
+            return cached.client();
+        }
+        ChatClient client = clientFactory.chatClient(config, properties.getLlmConnectTimeoutMs(),
+                properties.getLlmReadTimeoutMs(), retryTemplate());
+        clients.put(config.id(), new CachedClient(config, client));
+        return client;
+    }
+
+    private void evictStaleClients(List<ModelConfig> candidates) {
+        Set<Long> candidateIds = candidates.stream().map(ModelConfig::id).collect(Collectors.toSet());
+        clients.keySet().removeIf(id -> !candidateIds.contains(id));
+    }
+
+    /**
+     * 重试策略：只重试供应商限流/5xx（TransientAiException）；读超时/连接失败不重试，
+     * 避免供应商挂起时在 loop 线程里反复等待把一次对话拖到分钟级。重试耗尽再走降级换下一个配置。
+     */
+    private static RetryTemplate retryTemplate() {
+        return RetryTemplate.builder()
+                .maxAttempts(RETRY_MAX_ATTEMPTS)
+                .retryOn(TransientAiException.class)
+                .exponentialBackoff(500, 2.0, 4000)
+                .build();
+    }
+
+    private static String failureReason(RuntimeException e) {
+        String message = e.getMessage();
+        return message == null || message.isBlank() ? e.getClass().getSimpleName() : message;
     }
 
     private static void emitTextDelta(ChatResponse chunk, Consumer<String> textDelta) {

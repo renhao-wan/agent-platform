@@ -10,8 +10,8 @@ public final class CredentialAad {
         return "source-credential:" + sourceKey + ":" + purpose;
     }
 
-    public static String aiModel(String capability) {
-        return "ai-model:" + capability;
+    public static String aiModel(String modelId) {
+        return "ai-model:" + modelId;
     }
 
     public static String userToken(String sourceKey, Long userId) {

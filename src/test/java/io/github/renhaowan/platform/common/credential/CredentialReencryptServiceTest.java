@@ -38,17 +38,18 @@ class CredentialReencryptServiceTest {
     @Test
     void reencryptsOldSourceAndModelSecretsToCurrentKey() {
         String sourceAad = CredentialAad.sourceCredential("booking", "invoke");
-        String modelAad = CredentialAad.aiModel("chat");
+        String modelAadOne = CredentialAad.aiModel("1");
+        String modelAadTwo = CredentialAad.aiModel("2");
         String oldSource = oldEncryption.encrypt("source-secret", sourceAad);
-        String oldModel = oldEncryption.encrypt("model-secret", modelAad);
+        String oldModel = oldEncryption.encrypt("model-secret", modelAadOne);
         String plainModel = "legacy-plain";
 
         when(jdbcTemplate.queryForList(contains("SELECT id, source_key"))).thenReturn(List.of(
                 Map.of("id", 10L, "source_key", "booking", "purpose", "invoke",
                         "secret_ciphertext", oldSource)));
-        when(jdbcTemplate.queryForList(contains("SELECT capability, api_key"))).thenReturn(List.of(
-                Map.of("capability", "chat", "api_key", oldModel),
-                Map.of("capability", "other", "api_key", plainModel)));
+        when(jdbcTemplate.queryForList(contains("SELECT id, name, api_key"))).thenReturn(List.of(
+                Map.of("id", 1L, "name", "主模型", "api_key", oldModel),
+                Map.of("id", 2L, "name", "备选", "api_key", plainModel)));
         List<List<Object>> updates = new ArrayList<>();
         when(jdbcTemplate.update(anyString(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
@@ -59,8 +60,8 @@ class CredentialReencryptServiceTest {
         when(jdbcTemplate.queryForList(contains("SELECT secret_ciphertext"), eq(String.class))).thenReturn(List.of(
                 encryption.encrypt("source-secret", sourceAad)));
         when(jdbcTemplate.queryForList(contains("SELECT api_key FROM ai_model_config"), eq(String.class))).thenReturn(List.of(
-                encryption.encrypt("model-secret", modelAad),
-                encryption.encrypt("legacy-plain", modelAad)));
+                encryption.encrypt("model-secret", modelAadOne),
+                encryption.encrypt("legacy-plain", modelAadTwo)));
 
         CredentialReencryptService.Report report = service.reencryptAll();
 
@@ -73,25 +74,26 @@ class CredentialReencryptServiceTest {
         assertThat((String) updates.get(0).get(1)).startsWith("enc:v1:").doesNotContain("source-secret");
         assertThat(encryption.decrypt((String) updates.get(0).get(1), sourceAad)).isEqualTo("source-secret");
         assertThat(updates.get(0).get(3)).isEqualTo(oldSource);
-        assertThat(encryption.decrypt((String) updates.get(1).get(1), modelAad)).isEqualTo("model-secret");
+        assertThat((String) updates.get(1).get(0)).contains("UPDATE ai_model_config SET api_key = ? WHERE id = ?");
+        assertThat(updates.get(1).get(2)).isEqualTo(1L);
+        assertThat(encryption.decrypt((String) updates.get(1).get(1), modelAadOne)).isEqualTo("model-secret");
         assertThat(updates.get(1).get(3)).isEqualTo(oldModel);
-        assertThat((String) updates.get(2).get(0)).contains("UPDATE ai_model_config");
-        assertThat(encryption.decrypt((String) updates.get(2).get(1), CredentialAad.aiModel("other")))
-                .isEqualTo("legacy-plain");
+        assertThat(updates.get(2).get(2)).isEqualTo(2L);
+        assertThat(encryption.decrypt((String) updates.get(2).get(1), modelAadTwo)).isEqualTo("legacy-plain");
         assertThat(updates.get(2).get(3)).isEqualTo(plainModel);
     }
 
     @Test
     void alreadyCurrentRecordsAreSkippedSoRerunIsIdempotent() {
         String sourceAad = CredentialAad.sourceCredential("booking", "invoke");
-        String modelAad = CredentialAad.aiModel("chat");
+        String modelAad = CredentialAad.aiModel("1");
         String currentSource = encryption.encrypt("source-secret", sourceAad);
         String currentModel = encryption.encrypt("model-secret", modelAad);
         when(jdbcTemplate.queryForList(contains("SELECT id, source_key"))).thenReturn(List.of(
                 Map.of("id", 10L, "source_key", "booking", "purpose", "invoke",
                         "secret_ciphertext", currentSource)));
-        when(jdbcTemplate.queryForList(contains("SELECT capability, api_key"))).thenReturn(List.of(
-                Map.of("capability", "chat", "api_key", currentModel)));
+        when(jdbcTemplate.queryForList(contains("SELECT id, name, api_key"))).thenReturn(List.of(
+                Map.of("id", 1L, "name", "主模型", "api_key", currentModel)));
         when(jdbcTemplate.queryForList(contains("SELECT secret_ciphertext"), eq(String.class))).thenReturn(List.of(currentSource));
         when(jdbcTemplate.queryForList(contains("SELECT api_key FROM ai_model_config"), eq(String.class)))
                 .thenReturn(List.of(currentModel));
@@ -110,12 +112,12 @@ class CredentialReencryptServiceTest {
     void undecryptableRecordsAreSkippedAndCountedWithoutThrowing() {
         String badSource = "enc:v1:deadbeef:AAAAAAAAAAAAAAAAAAAAAA==";
         String unknownKeyModel = new CredentialEncryption(key('c'), "")
-                .encrypt("model-secret", CredentialAad.aiModel("chat"));
+                .encrypt("model-secret", CredentialAad.aiModel("1"));
         when(jdbcTemplate.queryForList(contains("SELECT id, source_key"))).thenReturn(List.of(
                 Map.of("id", 10L, "source_key", "booking", "purpose", "invoke",
                         "secret_ciphertext", badSource)));
-        when(jdbcTemplate.queryForList(contains("SELECT capability, api_key"))).thenReturn(List.of(
-                Map.of("capability", "chat", "api_key", unknownKeyModel)));
+        when(jdbcTemplate.queryForList(contains("SELECT id, name, api_key"))).thenReturn(List.of(
+                Map.of("id", 1L, "name", "主模型", "api_key", unknownKeyModel)));
         when(jdbcTemplate.queryForList(contains("SELECT secret_ciphertext"), eq(String.class))).thenReturn(List.of(badSource));
         when(jdbcTemplate.queryForList(contains("SELECT api_key FROM ai_model_config"), eq(String.class)))
                 .thenReturn(List.of(unknownKeyModel));
